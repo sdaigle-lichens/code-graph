@@ -55,7 +55,7 @@
   },
   {
     "id": "task-3-preflight-exit-codes",
-    "provenance": "Written after the SQLite migration. The original expectation named checkServerReachable, which the migration deleted along with exit code 2, so this task's expectations are NOT validated against pre-migration output.",
+    "provenance": "Written after the SQLite migration. The original expectation named checkServerReachable, which the migration deleted along with exit code 2, so this task's expectations are NOT validated against pre-migration output. checkSchemaVersion became storedSchemaVersion in 0.3.44 (2d70eeb); a stale store row kept the old name passing until a rebuild.",
     "prompt": "preflight config and schema version checks",
     "mode": "search",
     "expected": {
@@ -68,7 +68,7 @@
           "k": 5
         },
         {
-          "name": "checkSchemaVersion",
+          "name": "storedSchemaVersion",
           "k": 5
         },
         {
