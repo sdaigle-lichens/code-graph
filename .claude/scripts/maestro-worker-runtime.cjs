@@ -89,6 +89,34 @@ function imageExists(tag) {
   return spawnSync("docker", ["image", "inspect", tag], { stdio: "ignore" }).status === 0;
 }
 
+// `184`: the newest image of THIS project (other than `exceptTag`) that records its tag inputs in a
+// label, as { tag, inputs }, or null (no docker answer, none labelled, an older image without the label).
+function newestLabelledImage(exceptTag) {
+  const listed = dockerQuery(["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"]);
+  if (!listed.lines) return null;
+  let best = null;
+  for (const ref of listed.lines) {
+    if (ref === exceptTag || !ref.startsWith(rt.WORKER_IMAGE_PREFIX) || ref.endsWith(":<none>")) continue;
+    const q = dockerQuery(["image", "inspect", "--format", "{{.Created}}|{{json .Config}}", ref]);
+    const line = q.lines && q.lines[0];
+    const bar = line ? line.indexOf("|") : -1;
+    if (bar < 0) continue;
+    let labels = null;
+    try {
+      const config = JSON.parse(line.slice(bar + 1));
+      labels = config && typeof config === "object" ? config.Labels : null;
+    } catch {
+      continue;
+    }
+    if (!labels || labels[rt.PROJECT_LABEL] !== rt.projectLabelFor(root)) continue;
+    const inputs = rt.parseTagInputsLabel(labels[rt.TAG_INPUTS_LABEL]);
+    if (!inputs) continue;
+    const created = line.slice(0, bar);
+    if (!best || created > best.created) best = { tag: ref, inputs, created };
+  }
+  return best ? { tag: best.tag, inputs: best.inputs } : null;
+}
+
 // `179`: the project's own verify command, so the image can carry what it needs.
 function verifyCommandOf(root) {
   try {
@@ -325,7 +353,17 @@ try {
           process.stdout.write(`building maestro worker image ${tag}\n`);
           const b = spawnSync(
             "docker",
-            ["build", "-t", tag, "--label", `${rt.PROJECT_LABEL}=${rt.projectLabelFor(root)}`, ctx],
+            [
+              "build",
+              "-t",
+              tag,
+              "--label",
+              `${rt.PROJECT_LABEL}=${rt.projectLabelFor(root)}`,
+              // `184`: the tag inputs, so a later launch can say which of them changed.
+              "--label",
+              `${rt.TAG_INPUTS_LABEL}=${rt.tagInputsLabelValue(spec)}`,
+              ctx,
+            ],
             { stdio: "inherit" }
           );
           if (b.status !== 0) fail(`docker build failed (exit ${b.status})`);
@@ -353,10 +391,7 @@ try {
       requireDocker();
       const spec = specFor(root, []);
       const tag = rt.imageTag(spec);
-      if (!imageExists(tag))
-        fail(
-          `the worker image ${tag} does not exist. Build it first: node .claude/scripts/maestro-worker-runtime.cjs image`
-        );
+      if (!imageExists(tag)) fail(rt.missingImageMessage(tag, newestLabelledImage(tag), rt.imageTagInputs(spec)));
 
       // `176`: refuse an image that lacks a plugin the host session has enabled, instead of a worker
       // that stops mid-run on a missing agent. Shell-only: nothing of claude runs.

@@ -59,7 +59,9 @@
 //       Run right after a successful `claim` (`074`). If ANOTHER live session holds a claim, create a
 //       sibling git worktree (<parent>/<repo>-task-NNN) on branch task-NNN for this session and
 //       redirect this session's per-session state into it (a worktree.json pointer in the main
-//       checkout's session directory). With no live foreign claim it does nothing and says so. The
+//       checkout's session directory). `184`: it also creates one, claim or no claim, for a task whose
+//       status.json entry has an epic and for any containerized worker (MAESTRO_WORKER_RUNTIME=docker).
+//       Otherwise, with no live foreign claim it does nothing and says so. The
 //       queue (status.json, claims/) stays in the main checkout either way. A worktree path or branch
 //       that already exists is reported, never reused or overwritten. Never merges, pushes or removes.
 //
@@ -421,6 +423,31 @@ function liveFreeformSession(sessionId, now) {
   return null;
 }
 
+// `184`: why a containerized worker needs its own worktree (the manager and the user share the main
+// checkout), or null on a host.
+function containerWorkerReason() {
+  try {
+    const { isContainerWorker } = require("./lib/maestro-epic.cjs");
+    if (isContainerWorker()) return "this is a containerized worker, which never edits the shared main checkout";
+  } catch {
+    // no epic lib: not a container install
+  }
+  return null;
+}
+
+// `184`: why a task of an epic needs its own worktree, or null when its status.json entry has no epic.
+function epicTaskReason(filename) {
+  try {
+    const map = JSON.parse(fs.readFileSync(path.join(tasksDir(projectDir), "status.json"), "utf8")) || {};
+    const epic = map[filename] && map[filename].epic;
+    if (typeof epic === "string" && epic.trim())
+      return `"${filename}" belongs to epic ${epic}, whose manager and the user share the main checkout`;
+  } catch {
+    // no queue: not an epic task
+  }
+  return null;
+}
+
 // `freeform-check`: the worktree decision for a run with no task file (`098`, `103`). There is no task
 // number to name a worktree after, so the name comes from the session id (freeform-<short id>). The
 // rule is the same as for a task session: nobody else live means the main checkout; another live
@@ -435,23 +462,26 @@ function freeformCheck(sessionId) {
     return;
   }
   const foreign = liveForeignClaim(sessionId, Date.now());
-  if (!foreign) {
+  // `184`: a containerized worker always gets its own worktree, claim or no claim.
+  const forced = containerWorkerReason();
+  if (!foreign && !forced) {
     process.stdout.write(
       "Maestro tasks: no other live session is working — no worktree needed, work in the main checkout\n"
     );
     return;
   }
+  const why = foreign ? `another session (${foreign.sessionId}) is active` : forced;
   const branch = freeformBranchFor(sessionId);
   const wtPath = freeformWorktreePathFor(projectDir, sessionId);
   if (!branch || !wtPath) {
     process.stdout.write(
-      `Maestro tasks: another session (${foreign.sessionId}) is active but this session id has no usable characters to name a worktree — tell the user and work in the main checkout only if they agree\n`
+      `Maestro tasks: ${why} but this session id has no usable characters to name a worktree — tell the user and work in the main checkout only if they agree\n`
     );
     return;
   }
   provisionWorktree({
     sessionId,
-    foreign,
+    why,
     branch,
     wtPath,
     subject: "this freeform run",
@@ -496,23 +526,27 @@ function setupWorktree(filename, sessionId) {
     return;
   }
   const foreign = liveForeignClaim(sessionId, Date.now());
-  if (!foreign) {
+  // `184`: an epic task and any containerized worker always get their own worktree, because the
+  // manager and the user share the main checkout; only other tasks keep the claim-based rule.
+  const forced = containerWorkerReason() || epicTaskReason(filename);
+  if (!foreign && !forced) {
     process.stdout.write(
       "Maestro tasks: no other live session is working — no worktree needed, work in the main checkout\n"
     );
     return;
   }
+  const why = foreign ? `another live session (${foreign.sessionId}) is active` : forced;
   const branch = worktreeBranchFor(filename);
   const wtPath = worktreePathFor(projectDir, filename);
   if (!branch || !wtPath) {
     process.stdout.write(
-      `Maestro tasks: "${filename}" has no task number, so no worktree can be named for it — tell the user another session (${foreign.sessionId}) is active and work in the main checkout only if they agree\n`
+      `Maestro tasks: "${filename}" has no task number, so no worktree can be named for it — tell the user ${why} and work in the main checkout only if they agree\n`
     );
     return;
   }
   provisionWorktree({
     sessionId,
-    foreign,
+    why,
     branch,
     wtPath,
     subject: `"${filename}"`,
@@ -524,7 +558,7 @@ function setupWorktree(filename, sessionId) {
 // Create `wtPath` on `branch` and move this session's state into it. Shared by a task session
 // (`worktree`) and a freeform run (`freeform-check`, `103`): same git commands, same pointer, same
 // refusals. `subject` is how the messages name the work.
-function provisionWorktree({ sessionId, foreign, branch, wtPath, subject, pointerTask, freeform }) {
+function provisionWorktree({ sessionId, why, branch, wtPath, subject, pointerTask, freeform }) {
   const claudeDir = path.join(projectDir, ".claude");
   const pathTaken = fs.existsSync(wtPath);
   const branchTaken = branchExists(branch);
@@ -533,7 +567,7 @@ function provisionWorktree({ sessionId, foreign, branch, wtPath, subject, pointe
       .filter(Boolean)
       .join(" and ");
     process.stdout.write(
-      `Maestro tasks: another session (${foreign.sessionId}) is active, so ${subject} should run in its own worktree, but ${what} already exists. ` +
+      `Maestro tasks: ${why}, so ${subject} should run in its own worktree, but ${what} already exists. ` +
         `It was NOT reused or overwritten. Tell the user, and ask them to merge/remove the old worktree or branch ${freeform ? "" : "(or choose another task) "}before continuing. Do not start the work in the main checkout.\n`
     );
     return;
@@ -613,7 +647,7 @@ function provisionWorktree({ sessionId, foreign, branch, wtPath, subject, pointe
   fs.writeFileSync(path.join(mainSessionDir, SESSION_WORKTREE_NAME), `${JSON.stringify(pointer, null, 2)}\n`);
 
   process.stdout.write(
-    `Maestro tasks: another live session (${foreign.sessionId}) is active, so ${subject} runs in its own worktree.\n` +
+    `Maestro tasks: ${why}, so ${subject} runs in its own worktree.\n` +
       `  worktree: ${wtPath}\n  branch:   ${branch} (started from ${def}, the default branch from origin/HEAD)\n` +
       "Do ALL of this session's work there: tell every subagent to use that directory as its working directory and absolute paths under it, " +
       `and never edit the main checkout (${projectDir}). The task queue and this task's .claude/channels/<scope>/ lanes stay in the main checkout (${projectDir}/.claude/...). ` +

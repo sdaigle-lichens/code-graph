@@ -284,6 +284,22 @@
           },
           "sourceHandle": "right",
           "targetHandle": "top"
+        },
+        {
+          "from": "test",
+          "to": "backend",
+          "kind": "condition",
+          "label": "FAIL: backend code (a test exposes a defect)",
+          "sourceHandle": "left",
+          "targetHandle": "top"
+        },
+        {
+          "from": "test",
+          "to": "frontend",
+          "kind": "condition",
+          "label": "FAIL: frontend code (a test exposes a defect)",
+          "sourceHandle": "right",
+          "targetHandle": "top"
         }
       ]
     },
@@ -708,6 +724,14 @@
           "label": "fix applied; re-run the tests",
           "sourceHandle": "left",
           "targetHandle": "top"
+        },
+        {
+          "from": "test",
+          "to": "backend",
+          "kind": "condition",
+          "label": "FAIL: backend code (a test exposes a defect)",
+          "sourceHandle": "left",
+          "targetHandle": "top"
         }
       ]
     },
@@ -883,6 +907,14 @@
             "x": -110,
             "y": 0
           }
+        },
+        {
+          "from": "test",
+          "to": "frontend",
+          "kind": "condition",
+          "label": "FAIL: frontend code (a test exposes a defect)",
+          "sourceHandle": "right",
+          "targetHandle": "top"
         }
       ]
     },
@@ -1058,6 +1090,14 @@
             "x": -110,
             "y": 0
           }
+        },
+        {
+          "from": "test",
+          "to": "backend",
+          "kind": "condition",
+          "label": "FAIL: backend code (a test exposes a defect)",
+          "sourceHandle": "left",
+          "targetHandle": "top"
         }
       ]
     }
@@ -1067,7 +1107,7 @@
     "backend",
     "frontend"
   ],
-  "runtimeVersion": "0.15.17",
+  "runtimeVersion": "0.15.18",
   "reports": {
     "backend": {
       "id": "backend",
@@ -1188,6 +1228,20 @@
       "syncedFrom": {
         "version": 2,
         "hash": "5d7e6cff4ba0fc31e0469400ff373435a566cd04b995d39261b0f481ebaea59c"
+      }
+    },
+    "test/backend": {
+      "id": "test/backend",
+      "syncedFrom": {
+        "version": 2,
+        "hash": "a6ad894f8f7aff72cd0f28d17f1669b322d2f7b318e4072ea1d8b4ca7e377c1a"
+      }
+    },
+    "test/frontend": {
+      "id": "test/frontend",
+      "syncedFrom": {
+        "version": 2,
+        "hash": "20ee63410cb19589b140a0f19cf538df7ed82161efa79178e2335445828bb8de"
       }
     }
   },

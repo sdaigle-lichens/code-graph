@@ -805,6 +805,10 @@ function dockerLaunchCommandFor(name, filename, model) {
   const flag = model?.trim() ? ` --model ${shellQuote(model.trim())}` : "";
   return `node ${WORKER_RUNTIME_SCRIPT} run --name ${shellQuote(name)}${flag} ${shellQuote(rel)}`;
 }
+var CONTAINER_SETTINGS_OVERRIDE = JSON.stringify({
+  permissions: { blockReadsOutsideWorkingDirectories: false },
+  sandbox: { enabled: false }
+});
 var SCAN_MAX_BYTES = 8 * 1024 * 1024;
 
 // src/core/epics.ts

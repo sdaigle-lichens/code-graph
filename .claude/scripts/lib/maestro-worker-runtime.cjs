@@ -34,10 +34,12 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 var maestro_worker_runtime_exports = {};
 __export(maestro_worker_runtime_exports, {
   CONTAINER_APPROVALS_DIR: () => CONTAINER_APPROVALS_DIR,
+  CONTAINER_SETTINGS_OVERRIDE: () => CONTAINER_SETTINGS_OVERRIDE,
   EMPTY_TOOLCHAIN: () => EMPTY_TOOLCHAIN,
   KNOWN_HOOK_PACKAGES: () => KNOWN_HOOK_PACKAGES,
   PROJECT_LABEL: () => PROJECT_LABEL,
   READONLY_PATHS: () => READONLY_PATHS,
+  TAG_INPUTS_LABEL: () => TAG_INPUTS_LABEL,
   WORKER_IMAGE_PREFIX: () => WORKER_IMAGE_PREFIX,
   WORKER_LOCK_REL: () => WORKER_LOCK_REL,
   WORKER_LOCK_TIMEOUT_MS: () => WORKER_LOCK_TIMEOUT_MS,
@@ -51,6 +53,7 @@ __export(maestro_worker_runtime_exports, {
   describeLockHolder: () => describeLockHolder,
   detectHookPackages: () => detectHookPackages,
   detectToolchain: () => detectToolchain,
+  diffTagInputs: () => diffTagInputs,
   dockerLaunchCommandFor: () => dockerLaunchCommandFor,
   dockerfileFor: () => dockerfileFor,
   dockerignoreText: () => dockerignoreText,
@@ -71,12 +74,14 @@ __export(maestro_worker_runtime_exports, {
   isProcessAlive: () => isProcessAlive,
   knownMarketplacesJsonFor: () => knownMarketplacesJsonFor,
   managedSettingsJson: () => managedSettingsJson,
+  missingImageMessage: () => missingImageMessage,
   missingPluginMessage: () => missingPluginMessage,
   mountArg: () => mountArg,
   packageManagerInstall: () => packageManagerInstall,
   parsePackageManager: () => parsePackageManager,
   parsePackageSpecs: () => parsePackageSpecs,
   parseProbeOutput: () => parseProbeOutput,
+  parseTagInputsLabel: () => parseTagInputsLabel,
   pinPlugins: () => pinPlugins,
   planPrune: () => planPrune,
   projectLabelFor: () => projectLabelFor,
@@ -85,6 +90,7 @@ __export(maestro_worker_runtime_exports, {
   refreshRuntimeWords: () => refreshRuntimeWords,
   resolveManagerApproval: () => resolveManagerApproval,
   resolveWorkerRuntime: () => resolveWorkerRuntime,
+  tagInputsLabelValue: () => tagInputsLabelValue,
   tokenSetupMessage: () => tokenSetupMessage,
   trustedPaths: () => trustedPaths,
   userSettingsJsonFor: () => userSettingsJsonFor,
@@ -195,6 +201,10 @@ function workerMounts(input) {
 function mountArg(m) {
   return `${m.source}:${m.target}${m.readonly ? ":ro" : ""}`;
 }
+var CONTAINER_SETTINGS_OVERRIDE = JSON.stringify({
+  permissions: { blockReadsOutsideWorkingDirectories: false },
+  sandbox: { enabled: false }
+});
 function containerNameFor(name) {
   return `maestro-worker-${name.replace(/[^A-Za-z0-9_.-]/g, "-")}`;
 }
@@ -207,7 +217,7 @@ function workerRunArgs(o) {
   if (id?.name) args.push("-e", `GIT_AUTHOR_NAME=${id.name}`, "-e", `GIT_COMMITTER_NAME=${id.name}`);
   if (id?.email) args.push("-e", `GIT_AUTHOR_EMAIL=${id.email}`, "-e", `GIT_COMMITTER_EMAIL=${id.email}`);
   for (const m of o.mounts) args.push("-v", mountArg(m));
-  args.push("-w", o.repoRoot, o.tag, "claude", "-n", o.name);
+  args.push("-w", o.repoRoot, o.tag, "claude", "-n", o.name, "--settings", CONTAINER_SETTINGS_OVERRIDE);
   if (o.model?.trim()) args.push("--model", o.model.trim());
   args.push(`/maestro ${o.taskRel}`);
   return args;
@@ -399,6 +409,49 @@ function imageTagInputs(spec) {
     plugins: spec.plugins.map((p) => `${p.id}@${p.version}`).sort(),
     npm: Object.entries(spec.npmPackages).map(([n, v]) => `${n}@${v}`).sort()
   };
+}
+var TAG_INPUTS_LABEL = "maestro.worker.inputs";
+function tagInputsLabelValue(spec) {
+  return JSON.stringify(imageTagInputs(spec));
+}
+function parseTagInputsLabel(value) {
+  if (typeof value !== "string" || !value.trim()) return null;
+  try {
+    const parsed = JSON.parse(value);
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+function briefValue(v) {
+  const text = typeof v === "string" ? v : JSON.stringify(v) ?? "none";
+  return text.length > 120 ? `${text.slice(0, 117)}...` : text;
+}
+function diffTagInputs(older, current) {
+  const out = [];
+  for (const key of [.../* @__PURE__ */ new Set([...Object.keys(older), ...Object.keys(current)])].sort()) {
+    const a = older[key];
+    const b = current[key];
+    if (JSON.stringify(a) === JSON.stringify(b)) continue;
+    if (Array.isArray(a) && Array.isArray(b) && [...a, ...b].every((x) => typeof x === "string")) {
+      const was = new Set(a);
+      const now = new Set(b);
+      const parts = [
+        ...[...was].filter((x) => !now.has(x)).map((x) => `-${x}`),
+        ...[...now].filter((x) => !was.has(x)).map((x) => `+${x}`)
+      ];
+      out.push(`${key}: ${briefValue(parts.join(" "))}`);
+    } else {
+      out.push(`${key}: ${briefValue(a)} -> ${briefValue(b)}`);
+    }
+  }
+  return out;
+}
+function missingImageMessage(tag, older, current) {
+  const base = `the worker image ${tag} does not exist. Build it first: node .claude/scripts/maestro-worker-runtime.cjs image`;
+  const diffs = older ? diffTagInputs(older.inputs, current) : [];
+  if (!older || !diffs.length) return base;
+  return `${base}. This project's older image ${older.tag} was built from different inputs, so a rebuild is expected. Inputs that changed since then: ${diffs.join("; ")}`;
 }
 function imageTag(spec) {
   const hash = import_node_crypto.default.createHash("sha256").update(JSON.stringify(imageTagInputs(spec))).digest("hex").slice(0, 12);
@@ -850,10 +903,12 @@ function acquireWorkerLock(dir, opts) {
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   CONTAINER_APPROVALS_DIR,
+  CONTAINER_SETTINGS_OVERRIDE,
   EMPTY_TOOLCHAIN,
   KNOWN_HOOK_PACKAGES,
   PROJECT_LABEL,
   READONLY_PATHS,
+  TAG_INPUTS_LABEL,
   WORKER_IMAGE_PREFIX,
   WORKER_LOCK_REL,
   WORKER_LOCK_TIMEOUT_MS,
@@ -867,6 +922,7 @@ function acquireWorkerLock(dir, opts) {
   describeLockHolder,
   detectHookPackages,
   detectToolchain,
+  diffTagInputs,
   dockerLaunchCommandFor,
   dockerfileFor,
   dockerignoreText,
@@ -887,12 +943,14 @@ function acquireWorkerLock(dir, opts) {
   isProcessAlive,
   knownMarketplacesJsonFor,
   managedSettingsJson,
+  missingImageMessage,
   missingPluginMessage,
   mountArg,
   packageManagerInstall,
   parsePackageManager,
   parsePackageSpecs,
   parseProbeOutput,
+  parseTagInputsLabel,
   pinPlugins,
   planPrune,
   projectLabelFor,
@@ -901,6 +959,7 @@ function acquireWorkerLock(dir, opts) {
   refreshRuntimeWords,
   resolveManagerApproval,
   resolveWorkerRuntime,
+  tagInputsLabelValue,
   tokenSetupMessage,
   trustedPaths,
   userSettingsJsonFor,
