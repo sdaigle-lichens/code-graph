@@ -9,10 +9,10 @@
     {
       "name": "maestro-079",
       "task": "079-harden-the-unattended-concept-skill-update-run.md",
-      "pane": "w2:pV",
       "added_at": "2026-11-19T01:11:16.249Z",
       "runtime": "host",
-      "manager_approval": false
+      "manager_approval": false,
+      "finished_at": "2026-11-19T02:11:02.197Z"
     }
   ],
   "log": [
