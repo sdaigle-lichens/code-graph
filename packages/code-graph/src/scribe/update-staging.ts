@@ -116,12 +116,16 @@ export async function installStaged(o: {
   cli: CliRun;
   /** scribe.config.json as the run found it and the concepts it declared; a concept the run created is rolled back when the run fails. */
   configBefore?: { text: string; concepts: string[] };
+  /** Concepts the runner stamps itself (their SKILL.md moved with the code), with the commits that justified it. */
+  selfStamped?: { id: string; commits: { sha: string; subject: string }[] }[];
+  /** No session ran (every behind concept was self-stamped): no manifest is expected. */
+  noSession?: boolean;
 }): Promise<InstallResult> {
   const root = o.config.configRoot;
   const problems: string[] = [];
   const notes: string[] = [];
   const refused: RefusedWrite[] = [];
-  const manifest = readStagingManifest(o.stagingDir);
+  const manifest = o.noSession ? [] : readStagingManifest(o.stagingDir);
   if (!manifest) problems.push(`no valid ${STAGING_MANIFEST} in the staging directory: nothing was installed`);
   const entries = manifest ?? [];
   const listed = new Set(entries.map((e) => e.id));
@@ -177,6 +181,26 @@ export async function installStaged(o: {
     (e.action === "created" ? created : revised).push(e.id);
     notes.push(`${e.id}: ${e.action}, installed ${rel}`);
   }
+  // Concepts the runner stamps itself: remember each SKILL.md's bytes so a failed graph refresh puts it back.
+  const selfIds: string[] = [];
+  const selfLines: string[] = [];
+  for (const s of o.selfStamped ?? []) {
+    const concept = o.config.concepts[s.id];
+    const rel = concept ? await resolveConceptSkillPath(root, s.id, concept.skill, o.config.skillsDir) : null;
+    if (!rel) {
+      problems.push(`${s.id}: no SKILL.md path to stamp without a session`);
+      continue;
+    }
+    try {
+      before.set(s.id, { rel, bytes: readFileSync(join(root, rel)) });
+    } catch (err) {
+      problems.push(`${s.id}: could not read ${rel}: ${(err as Error).message}`);
+      continue;
+    }
+    selfIds.push(s.id);
+    selfLines.push(`- ${s.id}: ${s.commits.length} commit(s) touched its files and its SKILL.md`);
+    for (const c of s.commits) selfLines.push(`  - ${c.sha} ${c.subject}`);
+  }
 
   const restored = new Set<string>();
   const restoreInstalled = (id: string) => {
@@ -225,7 +249,10 @@ export async function installStaged(o: {
       "--reviewed",
     ]);
   }
-  const installed = [...revised, ...created];
+  if (selfIds.length > 0) {
+    await step(`skills stamp ${selfIds.join(" ")}`, ["skills", "stamp", ...selfIds, "--bump", "minor", "--reviewed"]);
+  }
+  const installed = [...revised, ...created, ...selfIds];
   if (installed.length > 0 && existsSync(o.dbPath)) {
     const refreshed =
       (await step(`extract ${installed.join(" ")}`, ["extract", ...installed])) &&
@@ -272,6 +299,15 @@ export async function installStaged(o: {
     ...problems.map((p) => `- failed: ${p}`),
     ...refused.map((r) => `- refused: ${r.code} on ${r.path}`),
     ...(refused.length > 0 ? [`- ${SANDBOXED_RUNNER}`] : []),
+    ...(selfLines.length > 0
+      ? [
+          "",
+          "## Stamped without a session",
+          "",
+          "The SKILL.md moved with the code in every commit below.",
+          ...selfLines,
+        ]
+      : []),
   ];
   return { complete, lines, ...(refused.length > 0 ? { refused } : {}) };
 }

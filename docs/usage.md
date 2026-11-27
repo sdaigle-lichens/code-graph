@@ -222,6 +222,15 @@ The run leaves its changes uncommitted and writes its report to `scribe-output/u
 - `CODE_GRAPH_AUTO_UPDATE=0` (also `false`, `off`, `no`), or the hook runs inside an unattended run
   (`CODE_GRAPH_UNATTENDED=1`).
 
+Before it starts `claude`, the runner checks each concept behind HEAD with plain git (no model): when
+every commit since its `last-update` that touched the concept's mapped files also touched its SKILL.md,
+and the mapped files have no uncommitted change, the runner stamps that concept itself (`skills stamp
+--bump minor --reviewed`, then `extract` + `apply` when a store exists) and leaves it out of the session.
+When every behind concept qualifies, no `claude -p` session starts. A concept with a commit that changed
+its files but not its SKILL.md still goes to the session. The report's section "Stamped without a
+session" lists each such concept with the commits that justified it; a failure there leaves the
+repo-level record unadvanced, like a failed install.
+
 A headless session cannot write under the project's `.claude/` (the sandbox and Claude Code's own
 protection refuse it in every permission mode), so the hook's run writes no SKILL.md itself. The
 prompt names a staging directory, `scribe-output/update-staging/` (emptied before each run). The session

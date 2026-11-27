@@ -49,6 +49,11 @@ since the previous `last-update`, SKILL.md unchanged in that window and in the w
 (`warning` in the JSON), still writes, never refuses, and rides along with exit 9; `--reviewed` suppresses it.
 Skipped for unstamped, glob-less or unknown/malformed-sha skills.
 
+`selfStampable(projectRoot, concepts)` (`skills/report.ts`) is the update runner's pre-check, the opposite of
+`blindStampWarning`: a concept qualifies when it is behind HEAD, every commit since its `last-update` that touched
+a mapped file also touched its SKILL.md, and the mapped files have no uncommitted change. `runUpdate` stamps those
+itself (no `claude -p` session) and reports them under "Stamped without a session"; anything undecidable is left out.
+
 `skills status --summary` (implies JSON) is the compact form the update flows read: `summarizeStatus`
 in `skills/report.ts` keeps only `head`, `list {v, at, commits}` and per concept `id, v, at, commits,
 files, graph? {vertices, enriched, changed, stale}`; `commits: null` = window not countable.

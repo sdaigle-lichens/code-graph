@@ -19,6 +19,7 @@ import { delimiter, dirname, join, relative } from "node:path";
 import { dbPathFor, tryLoadConfig } from "../config.js";
 import { pendingRenamesSection } from "./pending-renames.js";
 import { isWriteBlocked } from "../skills/concept-skills.js";
+import type { JustifyingCommit } from "../skills/report.js";
 import {
   type CliRun,
   type InstallResult,
@@ -308,6 +309,11 @@ export function finishSessionRun(root: string, now: number = Date.now()): { fini
   return { finished: true, pending };
 }
 
+async function defaultSelfStamp(root: string, concepts: string[]): Promise<Map<string, JustifyingCommit[]>> {
+  const { selfStampable } = await import("../skills/report.js");
+  return selfStampable(root, concepts);
+}
+
 /** Concept keys whose skill's `last-update` is behind HEAD over its globs (countable windows only). */
 export async function conceptsBehindHead(root: string): Promise<string[]> {
   const { conceptSkillsStatus } = await import("../skills/report.js");
@@ -529,14 +535,33 @@ export async function runUpdate(
   root: string,
   lockToken: string,
   concepts: string[],
-  o: { claude?: ClaudeRun; env?: NodeJS.ProcessEnv; cliScript?: string; cli?: CliRun } = {}
+  o: {
+    claude?: ClaudeRun;
+    env?: NodeJS.ProcessEnv;
+    cliScript?: string;
+    cli?: CliRun;
+    /** Which of `concepts` already moved their SKILL.md with the code (defaults to `selfStampable`). */
+    selfStamp?: (root: string, concepts: string[]) => Promise<Map<string, JustifyingCommit[]>>;
+  } = {}
 ): Promise<number | null> {
+  const originalConcepts = concepts;
   const config = tryLoadConfig(root);
   const configRoot = config?.configRoot ?? root;
   const stateDir = config ? dirname(dbPathFor(config)) : join(root, "scribe-output");
   const cliScript = o.cliScript ?? process.argv[1] ?? "";
   const lockPath = join(stateDir, LOCK_FILE);
   const stagingDir = stagingDirFor(stateDir);
+  // Concepts whose SKILL.md moved with the code are stamped by the runner itself, without a session.
+  let selfStamped: { id: string; commits: JustifyingCommit[] }[] = [];
+  try {
+    const scope = concepts.length > 0 ? concepts : await conceptsBehindHead(root);
+    const found = await (o.selfStamp ?? defaultSelfStamp)(root, scope);
+    selfStamped = [...found].map(([id, commits]) => ({ id, commits }));
+    if (selfStamped.length > 0) concepts = scope.filter((c) => !found.has(c));
+  } catch {
+    selfStamped = []; // the check is an optimisation: any failure sends everything to the session
+  }
+  const noSession = selfStamped.length > 0 && concepts.length === 0;
   // A runner that cannot even reset its staging dir is sandboxed (or on a read-only tree): claude is
   // not started (no tokens spent on a run whose files could not be installed).
   let refusedStaging: RefusedWrite | null = null;
@@ -548,7 +573,7 @@ export async function runUpdate(
     // no readable config: nothing to roll back to
   }
   try {
-    resetStaging(stagingDir);
+    if (!noSession) resetStaging(stagingDir);
   } catch (err) {
     if (isWriteBlocked(err)) refusedStaging = { code: err.code ?? "EPERM", path: stagingDir };
     // any other failure shows up below as a missing manifest
@@ -581,6 +606,8 @@ export async function runUpdate(
   let result: { code: number | null; stdout: string; stderr: string };
   if (refusedStaging) {
     result = { code: null, stdout: "", stderr: `${refusedStaging.code}: could not reset ${refusedStaging.path}` };
+  } else if (noSession) {
+    result = { code: 0, stdout: "", stderr: "" };
   } else {
     try {
       result = await (o.claude ?? runClaude)(args, { cwd: root, env, timeoutMs: MAX_UPDATE_RUN_MINUTES * 60_000 });
@@ -633,6 +660,8 @@ export async function runUpdate(
           inScope: concepts,
           cli: o.cli ?? nodeCli(cliScript, configRoot),
           ...(configBefore ? { configBefore } : {}),
+          ...(selfStamped.length > 0 ? { selfStamped } : {}),
+          ...(noSession ? { noSession } : {}),
         });
       } catch (err) {
         install = {
@@ -646,11 +675,11 @@ export async function runUpdate(
       ``,
       `- started by: the code-graph Stop/SubagentStop hook`,
       `- finished: ${new Date().toISOString()}`,
-      `- concepts behind HEAD: ${concepts.join(", ") || "(all)"}`,
+      `- concepts behind HEAD: ${originalConcepts.join(", ") || "(all)"}`,
       `- model: ${updateModelLabel(env)}`,
       `- permissions: ${UNATTENDED_PERMISSION_MODE}; file edits only under ${relative(configRoot, stagingDir)}/ and scribe.config.json; git diff|log|show only through code-graph git, which refuses --output`,
       `- trigger: ${AUTO_UPDATE_OFF_HINT}; until then, a stop with a concept behind HEAD may start a token-spending run (at most one per interval)`,
-      `- claude exit: ${result.code ?? "did not start"}`,
+      `- claude exit: ${noSession ? "not started (every concept was stamped without a session)" : (result.code ?? "did not start")}`,
       `- result: ${install.complete ? "complete" : 'INCOMPLETE (see "Installed by the runner")'}`,
       ...(install.refused && install.refused.length > 0
         ? [
@@ -663,9 +692,7 @@ export async function runUpdate(
       ``,
       ...install.lines,
       ``,
-      `## Session report`,
-      ``,
-      result.stdout.trim() || "(no output)",
+      ...(noSession ? [] : [`## Session report`, ``, result.stdout.trim() || "(no output)"]),
     ];
     if (result.code !== 0 && result.stderr.trim()) {
       lines.push("", "## stderr (last lines)", "", ...result.stderr.trim().split("\n").slice(-20));
