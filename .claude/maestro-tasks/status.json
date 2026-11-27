@@ -480,7 +480,7 @@
     "epic": "concept-skills-auto-update"
   },
   "080-stamp-a-concept-without-starting-a-headless-claude-run-when-its-skill-md-already-moved-with-the-code.md": {
-    "status": "ready",
+    "status": "done",
     "blockedBy": [],
     "epic": "concept-skills-auto-update"
   }

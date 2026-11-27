@@ -13,6 +13,14 @@
       "runtime": "host",
       "manager_approval": false,
       "finished_at": "2026-11-19T02:11:02.197Z"
+    },
+    {
+      "name": "concept-skills-auto-update-080",
+      "task": "080-stamp-a-concept-without-starting-a-headless-claude-run-when-its-skill-md-already-moved-with-the-code.md",
+      "pane": "w2:pW",
+      "added_at": "2026-11-19T19:17:01.739Z",
+      "runtime": "host",
+      "manager_approval": false
     }
   ],
   "log": [
@@ -48,6 +56,32 @@
       "file": "inbox/r001-079-harden-the-unattended-concept-skill-update-run.md",
       "at": "2026-11-19T01:56:33.387Z",
       "by": "concept-skills-auto-update-manager"
+    },
+    {
+      "kind": "review",
+      "id": "m002",
+      "task": "080-stamp-a-concept-without-starting-a-headless-claude-run-when-its-skill-md-already-moved-with-the-code.md",
+      "round": 1,
+      "file": ".claude/maestro-tasks/080-stamp-a-concept-without-starting-a-headless-claude-run-when-its-skill-md-already-moved-with-the-code.review.md",
+      "at": "2026-11-19T19:51:56.502Z",
+      "from": "concept-skills-auto-update-080"
+    },
+    {
+      "kind": "verdict",
+      "id": "m002",
+      "task": "080-stamp-a-concept-without-starting-a-headless-claude-run-when-its-skill-md-already-moved-with-the-code.md",
+      "verdict": "on-track",
+      "effective": "on-track",
+      "at": "2026-11-19T19:52:43.663Z",
+      "by": "concept-skills-auto-update-080"
+    },
+    {
+      "kind": "report",
+      "id": "r002",
+      "task": "080-stamp-a-concept-without-starting-a-headless-claude-run-when-its-skill-md-already-moved-with-the-code.md",
+      "file": "inbox/r002-080-stamp-a-concept-without-starting-a-headless-claude-run-when-its-skill-md-already-moved-with-the-code.md",
+      "at": "2026-11-27T18:56:37.881Z",
+      "from": "concept-skills-auto-update-080"
     }
   ]
 }
