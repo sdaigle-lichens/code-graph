@@ -299,6 +299,56 @@ export function blindStampWarning(projectRoot: string, skill: ConceptSkill): Bli
   return { reason: "mapped-files-changed-skill-unchanged", files: window.filesChanged };
 }
 
+/** A commit that justified stamping a concept without a session. */
+export interface JustifyingCommit {
+  sha: string;
+  subject: string;
+}
+
+/**
+ * The concepts (among `concepts`) whose SKILL.md already moved with the code: behind HEAD, and every
+ * commit since `last-update` that touched a mapped file also touched the SKILL.md, with no uncommitted
+ * change under the mapped files. "Touched" is git's own pathspec view, as in `blindStampWarning`. Keyed by
+ * concept, valued with the commits that touched the mapped files (all of which also touched the SKILL.md).
+ * Anything that cannot be decided (unstamped, no globs, unusable sha, no git) is left out.
+ */
+export async function selfStampable(projectRoot: string, concepts: string[]): Promise<Map<string, JustifyingCommit[]>> {
+  const out = new Map<string, JustifyingCommit[]>();
+  const wanted = new Set(concepts);
+  const skills = await discoverConceptSkills(projectRoot);
+  for (const m of matchConcepts(projectRoot, skills)) {
+    if (!wanted.has(m.concept)) continue;
+    const skill = m.byPath ?? m.byName;
+    if (!skill?.lastUpdate || m.config.globs.length === 0) continue;
+    const window = gitWindow(projectRoot, skill.lastUpdate, m.config.globs);
+    if (window.commitsSince === null || window.commitsSince <= 0) continue;
+    const pathspecs = ["--", ...m.config.globs.map((g) => `:(glob)${g}`)];
+    const pending = git(projectRoot, ["status", "--porcelain", ...pathspecs]);
+    if (pending === null || pending.trim()) continue;
+    const codeLog = git(projectRoot, ["log", "--format=%H%x09%h%x09%s", `${skill.lastUpdate}..HEAD`, ...pathspecs]);
+    const skillLog = git(projectRoot, [
+      "rev-list",
+      `${skill.lastUpdate}..HEAD`,
+      "--",
+      rel(projectRoot, skill.skillPath),
+    ]);
+    if (codeLog === null || skillLog === null) continue;
+    const withSkill = new Set(skillLog.split("\n").filter(Boolean));
+    const commits: JustifyingCommit[] = [];
+    let ok = true;
+    for (const line of codeLog.split("\n").filter(Boolean)) {
+      const [full = "", short = "", ...subject] = line.split("\t");
+      if (!withSkill.has(full)) {
+        ok = false;
+        break;
+      }
+      commits.push({ sha: short, subject: subject.join("\t") });
+    }
+    if (ok && commits.length > 0) out.set(m.concept, commits);
+  }
+  return out;
+}
+
 /** One concept's status for `skills status <skill>`, matched like `stamp` (id, directory or SKILL.md path). */
 export function findConceptStatus(
   projectRoot: string,

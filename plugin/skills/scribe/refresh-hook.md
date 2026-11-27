@@ -26,7 +26,9 @@ unfinished, or within the minimum interval since the last one started (60 minute
 anything else is denied. The headless run cannot write `.claude/`, so it
 stages its SKILL.md files and a manifest in `scribe-output/update-staging/`. The runner installs and
 stamps them afterwards, and reports the run as incomplete (repo-level record untouched) when any concept
-failed. Its prompt carries `claimed: by the runner`: the runner already holds the claim and the lock,
+failed. Before starting `claude`, the runner stamps by itself (no session) every concept whose SKILL.md
+already moved with its code (each commit touching its files also touched the SKILL.md, no uncommitted
+change to them); with none left, no `claude -p` session starts. Its prompt carries `claimed: by the runner`: the runner already holds the claim and the lock,
 so that session runs neither `--claim-update` nor `--finish-update` (the headless session cannot read
 its environment, so the prompt line is the only signal). A session's own update claims the same lock and
 interval (`refresh-skills --claim-update`), so a scribe run followed by its SubagentStop does the work

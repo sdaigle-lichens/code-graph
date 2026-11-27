@@ -13,8 +13,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { type ClaudeRun, claimUpdateRun, runUpdate, UPDATE_REPORT_FILE } from "./update-run.js";
 import { type CliRun, nodeCli, stagingDirFor } from "./update-staging.js";
+import type { JustifyingCommit } from "../skills/report.js";
 import {
   ALPHA_SKILL,
+  ALPHA_SRC,
+  BETA_SKILL,
+  BETA_SRC,
   DIST,
   assertDist,
   buildBehindProject,
@@ -22,12 +26,16 @@ import {
   cleanEnv,
   enrich,
   enrichedKeys,
+  git,
+  gitInitCommit,
   makeBase,
+  mustCg,
   readRel,
   stagingFromPrompt,
   stateOf,
   stageSkill,
   writeManifest,
+  writeProjectFiles,
   writeRel,
 } from "./update-fixture.js";
 
@@ -460,6 +468,300 @@ describe("automatic adds, removals and renames keep their enriched data", () => 
       !JSON.parse(fs.readFileSync(path.join(root, "scribe.config.json"), "utf8")).concepts.beta,
       "beta left the config"
     );
+  });
+});
+
+describe("a concept whose SKILL.md moved with the code is stamped without a session", () => {
+  type Move = "both" | "code" | "none";
+  const BETA_REVISED = BETA_SKILL + "\nThe label is trimmed as well.\n";
+  const ALPHA_CODE =
+    ALPHA_SRC +
+    "\n/** Total after a percentage discount. */\nexport function computeDiscountedTotal(prices: number[], percent: number): number {\n" +
+    "  return computeTotal(prices) * (1 - percent / 100);\n}\n";
+  const BETA_CODE =
+    BETA_SRC +
+    "\n/** Trims a label. */\nexport function trimLabel(label: string): string {\n  return label.trim();\n}\n";
+  // The SKILL.md edit appends a body note to the file as the stamp left it, so its metadata (version, last-update) survives.
+  const EDITS: Record<"alpha" | "beta", { file: string; code: string; note: string }> = {
+    alpha: {
+      file: "src/alpha/a.ts",
+      code: ALPHA_CODE,
+      note: "The total is the sum of the line prices, before any discount.\n",
+    },
+    beta: { file: "src/beta/b.ts", code: BETA_CODE, note: "The label is trimmed as well.\n" },
+  };
+
+  /**
+   * A stamped project (alpha and beta at 1.0, graph built) with one commit per concept after the stamp:
+   * `both` changes the concept's code and its SKILL.md together, `code` changes the code alone, `none` adds nothing.
+   */
+  function buildStampedProject(moves: Record<"alpha" | "beta", Move>): string {
+    const project = path.join(base, "self");
+    fs.mkdirSync(project, { recursive: true });
+    writeProjectFiles(project);
+    gitInitCommit(project, "initial: alpha and beta");
+    mustCg(project, ["skills", "stamp", "alpha", "beta", "--bump", "initial"]);
+    mustCg(project, ["skills", "stamp", "--bump", "initial"]);
+    mustCg(project, ["extract", "alpha", "beta"]);
+    mustCg(project, ["apply", "alpha", "beta"]);
+    git(project, "add", "-A");
+    git(project, "commit", "-q", "-m", "stamp concept skills 1.0 and graph");
+    for (const id of ["alpha", "beta"] as const) {
+      const move = moves[id];
+      if (move === "none") continue;
+      writeRel(project, EDITS[id].file, EDITS[id].code);
+      if (move === "both") {
+        const skillPath = path.join(project, ".claude", "skills", id, "SKILL.md");
+        const stamped = fs.readFileSync(skillPath, "utf8");
+        writeRel(project, `.claude/skills/${id}/SKILL.md`, stamped.replace(/\n?$/, "\n") + EDITS[id].note);
+      }
+      git(project, "add", "-A");
+      git(project, "commit", "-q", "-m", `${id}: change its code${move === "both" ? " and its SKILL.md" : ""}`);
+    }
+    return project;
+  }
+
+  interface Ran {
+    code: number | null;
+    report: string;
+    state: Record<string, unknown> | null;
+    lockExists: boolean;
+    prompts: string[];
+    calls: string[][];
+  }
+
+  /**
+   * One runner pass over `project`, claimed the way the hook claims it. Each claude call is recorded as a
+   * prompt and runs `session` (which stages what a session would); `failStep` may refuse a CLI step by
+   * returning its result, otherwise the real built CLI runs.
+   */
+  async function runProject(
+    project: string,
+    concepts: string[],
+    o: {
+      session?: (staging: string) => void;
+      failStep?: (args: string[]) => { code: number; stdout: string; stderr: string } | null;
+      selfStamp?: (root: string, concepts: string[]) => Promise<Map<string, JustifyingCommit[]>>;
+    } = {}
+  ): Promise<Ran> {
+    const sd = path.join(project, "scribe-output");
+    const prompts: string[] = [];
+    const calls: string[][] = [];
+    const real = nodeCli(DIST, project);
+    const claim = claimUpdateRun(sd, {
+      by: "hook",
+      concepts: ["alpha", "beta"],
+      now: Date.now(),
+      interval: 0,
+      keepLock: true,
+    });
+    assert.equal(claim.claimed, true, claim.claimed ? "" : claim.reason);
+    const claude: ClaudeRun = async (args) => {
+      const prompt = args[args.indexOf("-p") + 1] as string;
+      prompts.push(prompt);
+      o.session?.(stagingFromPrompt(prompt));
+      return { code: 0, stdout: "session output", stderr: "" };
+    };
+    const cli: CliRun = async (args) => {
+      calls.push(args);
+      const forced = o.failStep?.(args);
+      return forced ?? real(args);
+    };
+    const code = await runUpdate(project, claim.token, concepts, {
+      claude,
+      cli,
+      env: cleanEnv(),
+      cliScript: DIST,
+      ...(o.selfStamp ? { selfStamp: o.selfStamp } : {}),
+    });
+    return {
+      code,
+      report: readRel(project, path.join("scribe-output", UPDATE_REPORT_FILE)),
+      state: stateOf(project),
+      lockExists: fs.existsSync(path.join(sd, ".refresh-skills.lock")),
+      prompts,
+      calls,
+    };
+  }
+
+  /** The concepts named in a prompt's scope (`concepts behind HEAD: a, b;`). */
+  const scopeOf = (prompt: string | undefined): string | undefined =>
+    /concepts behind HEAD: ([^;]+);/.exec(prompt ?? "")?.[1];
+
+  /** `git log` lines (`<short sha> <subject>`), newest first. */
+  const logLines = (project: string): string[] => git(project, "log", "--format=%h %s").trim().split("\n");
+
+  it("every behind concept qualifies: claude is never started, both are stamped, and the record advances last", async () => {
+    const project = buildStampedProject({ alpha: "both", beta: "both" });
+    const [betaLine, alphaLine] = logLines(project);
+    const r = await runProject(project, ["alpha", "beta"]);
+
+    assert.equal(r.prompts.length, 0, "no claude -p session was started");
+    assert.equal(r.code, 0);
+    assert.match(r.report, /^- claude exit: not started \(every concept was stamped without a session\)$/m);
+    assert.match(r.report, /^- result: complete$/m);
+    assert.match(r.report, /^## Stamped without a session$/m);
+    assert.match(r.report, /^- alpha: 1 commit\(s\) touched its files and its SKILL\.md$/m);
+    assert.match(r.report, /^- beta: 1 commit\(s\) touched its files and its SKILL\.md$/m);
+    assert.ok(r.report.includes(`  - ${alphaLine}`), "alpha's justifying commit is listed");
+    assert.ok(r.report.includes(`  - ${betaLine}`), "beta's justifying commit is listed");
+    assert.doesNotMatch(r.report, /^## Session report$/m, "there is no session report");
+
+    const stampBoth = r.calls.find((a) => a[0] === "skills" && a[1] === "stamp" && a.includes("--reviewed"));
+    assert.ok(stampBoth?.includes("alpha") && stampBoth.includes("beta"), "both are stamped together, with --reviewed");
+    assert.ok(stampBoth?.includes("minor"), "each is stamped minor, as a staged revision is");
+    assert.ok(
+      r.calls.some((a) => a[0] === "extract" && a.includes("alpha") && a.includes("beta")),
+      "extract ran on the stamped concepts"
+    );
+    assert.deepEqual(
+      r.calls[r.calls.length - 1],
+      ["skills", "stamp", "--bump", "minor"],
+      "the repo-level record is the last call"
+    );
+    assert.ok(
+      r.calls.indexOf(stampBoth as string[]) < r.calls.findIndex((a) => a[0] === "extract"),
+      "the stamp goes in before the extract"
+    );
+    assert.match(readRel(project, ".claude/skills/alpha/SKILL.md"), /1\.1/, "alpha was stamped minor");
+    assert.match(
+      readRel(project, ".claude/skills/beta/SKILL.md"),
+      new RegExp(`last-update: ${git(project, "rev-parse", "HEAD").trim()}`),
+      "beta's last-update moved to HEAD"
+    );
+    assert.equal(r.state?.complete, true, "the run is complete");
+    assert.equal(r.lockExists, false, "the lock is released");
+    assert.equal(fs.existsSync(stagingDirFor(path.join(project, "scribe-output"))), false, "no staging dir is left");
+  });
+
+  for (const concepts of [[], ["alpha", "beta"]] as string[][]) {
+    const label = concepts.length > 0 ? concepts.join(", ") : "all (resolved from HEAD)";
+    it(`a mix in one run (${label}): only the concept whose SKILL.md did not move reaches the session`, async () => {
+      const project = buildStampedProject({ alpha: "both", beta: "code" });
+      const r = await runProject(project, concepts, {
+        session: (staging) => {
+          stageSkill(staging, "beta", BETA_REVISED);
+          writeManifest(staging, [{ id: "beta", action: "revised" }]);
+        },
+      });
+
+      assert.equal(r.prompts.length, 1, "one claude session, for the one concept that needs it");
+      assert.equal(scopeOf(r.prompts[0]), "beta", "the session prompt is scoped to beta alone");
+      assert.doesNotMatch(r.report, /missing from the manifest/, "alpha is not expected in the manifest");
+      assert.match(r.report, /^## Stamped without a session$/m);
+      assert.match(r.report, /^- alpha: 1 commit\(s\) touched its files and its SKILL\.md$/m);
+      assert.doesNotMatch(r.report, /^- beta: 1 commit/m, "beta was not stamped without a session");
+      assert.match(r.report, /^## Session report$/m, "the session ran");
+      assert.match(r.report, /session output/);
+      assert.match(r.report, /^- result: complete$/m);
+      assert.equal(r.state?.complete, true);
+
+      const alphaStamp = r.calls.find((a) => a[0] === "skills" && a[1] === "stamp" && a.includes("--reviewed"));
+      assert.ok(alphaStamp?.includes("alpha") && !alphaStamp.includes("beta"), "alpha alone is self-stamped");
+      assert.ok(
+        r.calls.some((a) => a[0] === "skills" && a[1] === "stamp" && a.includes("beta") && a.includes("minor")),
+        "beta is stamped as the session's revision"
+      );
+      assert.ok(readRel(project, ".claude/skills/beta/SKILL.md").includes("The label is trimmed as well."));
+      assert.deepEqual(r.calls[r.calls.length - 1], ["skills", "stamp", "--bump", "minor"], "record advances last");
+    });
+  }
+
+  it("an uncommitted change to a mapped file sends that concept to the session, the other is still stamped", async () => {
+    const project = buildStampedProject({ alpha: "both", beta: "both" });
+    writeRel(project, "src/alpha/a.ts", ALPHA_CODE + "// edited after the commit\n");
+    const r = await runProject(project, ["alpha", "beta"], {
+      session: (staging) => writeManifest(staging, [{ id: "alpha", action: "untouched" }]),
+    });
+
+    assert.equal(r.prompts.length, 1, "one session, for alpha");
+    assert.equal(scopeOf(r.prompts[0]), "alpha", "alpha, with the uncommitted change, is the one in the session");
+    assert.match(r.report, /^- beta: 1 commit\(s\) touched its files and its SKILL\.md$/m);
+    assert.doesNotMatch(r.report, /^- alpha: 1 commit/m, "alpha was not stamped without a session");
+  });
+
+  it("when the self-check throws, every behind concept goes to the session", async () => {
+    const project = buildStampedProject({ alpha: "both", beta: "both" });
+    const before = {
+      alpha: readRel(project, ".claude/skills/alpha/SKILL.md"),
+      beta: readRel(project, ".claude/skills/beta/SKILL.md"),
+    };
+    const r = await runProject(project, ["alpha", "beta"], {
+      selfStamp: async () => {
+        throw new Error("selfStamp broke");
+      },
+      session: (staging) =>
+        writeManifest(staging, [
+          { id: "alpha", action: "untouched" },
+          { id: "beta", action: "untouched" },
+        ]),
+    });
+
+    assert.equal(r.prompts.length, 1, "the session started");
+    assert.equal(scopeOf(r.prompts[0]), "alpha, beta", "both concepts are in the session's scope");
+    assert.match(r.report, /^- claude exit: 0$/m);
+    assert.match(r.report, /^## Session report$/m);
+    assert.doesNotMatch(r.report, /Stamped without a session/, "nothing was stamped without a session");
+    assert.equal(readRel(project, ".claude/skills/alpha/SKILL.md"), before.alpha, "the runner did not stamp alpha");
+    assert.equal(readRel(project, ".claude/skills/beta/SKILL.md"), before.beta, "the runner did not stamp beta");
+    assert.equal(r.calls.filter((a) => a.includes("--reviewed")).length, 0, "no self-stamp step ran");
+  });
+
+  it("a self-stamp that fails leaves the record unadvanced and the SKILL.md files as they were", async () => {
+    const project = buildStampedProject({ alpha: "both", beta: "both" });
+    const before = {
+      alpha: readRel(project, ".claude/skills/alpha/SKILL.md"),
+      beta: readRel(project, ".claude/skills/beta/SKILL.md"),
+    };
+    const r = await runProject(project, ["alpha", "beta"], {
+      failStep: (args) =>
+        args[0] === "skills" && args.includes("--reviewed")
+          ? { code: 1, stdout: "", stderr: "error: stamp broke" }
+          : null,
+    });
+
+    assert.equal(r.prompts.length, 0, "no session was started");
+    assert.match(r.report, /^- result: INCOMPLETE/m);
+    assert.match(r.report, /^- failed: skills stamp alpha beta exited 1: error: stamp broke$/m);
+    assert.equal(readRel(project, ".claude/skills/alpha/SKILL.md"), before.alpha, "alpha's SKILL.md is unchanged");
+    assert.equal(readRel(project, ".claude/skills/beta/SKILL.md"), before.beta, "beta's SKILL.md is unchanged");
+    assert.equal(
+      r.calls.filter((a) => a[0] === "skills" && a[1] === "stamp" && !a.includes("alpha") && !a.includes("beta"))
+        .length,
+      0,
+      "the repo-level record was not advanced"
+    );
+    assert.equal(r.state?.complete, false);
+    assert.equal(r.lockExists, false);
+  });
+
+  it("a graph refresh that fails after the self-stamp restores each SKILL.md (stamp included) and leaves the record alone", async () => {
+    const project = buildStampedProject({ alpha: "both", beta: "both" });
+    const before = {
+      alpha: readRel(project, ".claude/skills/alpha/SKILL.md"),
+      beta: readRel(project, ".claude/skills/beta/SKILL.md"),
+    };
+    const r = await runProject(project, ["alpha", "beta"], {
+      failStep: (args) => (args[0] === "extract" ? { code: 1, stdout: "", stderr: "error: extract broke" } : null),
+    });
+
+    assert.ok(
+      r.calls.some((a) => a[0] === "skills" && a[1] === "stamp" && a.includes("--reviewed")),
+      "the self-stamp ran before the refresh"
+    );
+    assert.match(r.report, /^- result: INCOMPLETE/m);
+    assert.match(r.report, /^- failed: extract alpha beta exited 1: error: extract broke$/m);
+    assert.match(r.report, /^- alpha: \.claude\/skills\/alpha\/SKILL\.md restored, not stamped/m);
+    assert.match(r.report, /^- beta: \.claude\/skills\/beta\/SKILL\.md restored, not stamped/m);
+    assert.equal(readRel(project, ".claude/skills/alpha/SKILL.md"), before.alpha, "no fresh stamp is left on alpha");
+    assert.equal(readRel(project, ".claude/skills/beta/SKILL.md"), before.beta, "no fresh stamp is left on beta");
+    assert.equal(
+      r.calls.filter((a) => a[0] === "skills" && a[1] === "stamp" && !a.includes("alpha") && !a.includes("beta"))
+        .length,
+      0,
+      "the repo-level record was not advanced"
+    );
+    assert.equal(r.state?.complete, false);
   });
 });
 
