@@ -11,9 +11,14 @@
 
 import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import type { ScribeConfig } from "../config.js";
-import { isWriteBlocked, resolveConceptSkillPath } from "../skills/concept-skills.js";
+import {
+  findConceptSkill,
+  isWriteBlocked,
+  resolveConceptSkillPath,
+  resolveSkillPath,
+} from "../skills/concept-skills.js";
 
 /** Next to graph.db; reset before each hook-started run. */
 export const STAGING_DIR = "update-staging";
@@ -83,7 +88,18 @@ export type InstallResult = {
   lines: string[];
   /** Writes refused by the filesystem: the runner was sandboxed (or the tree is read-only). */
   refused?: RefusedWrite[];
+  /** The concepts an incomplete run left to finish, for the report's "To finish" section. */
+  unfinished?: UnfinishedConcept[];
 };
+
+/**
+ * What is left to do for a concept an incomplete run did not finish: `revise` (no revision to trust),
+ * `install` (the staged revision still has to be put in place), `stamp` (the SKILL.md is in place),
+ * `reviewed` (its prose already holds or moved with the code: only the stamp is missing), `refresh` (it
+ * is stamped: only extract and apply are missing).
+ */
+export type UnfinishedStep = "revise" | "install" | "stamp" | "reviewed" | "refresh";
+export type UnfinishedConcept = { id: string; why: string; step: UnfinishedStep };
 
 /** The report line for a refused write. */
 export const SANDBOXED_RUNNER =
@@ -125,11 +141,25 @@ export async function installStaged(o: {
   const problems: string[] = [];
   const notes: string[] = [];
   const refused: RefusedWrite[] = [];
+  const unfinished = new Map<string, UnfinishedConcept>();
+  /** Marks a concept as left to finish; the first reason given for it stays. */
+  const leave = (id: string, step: UnfinishedStep, why: string) => {
+    if (!unfinished.has(id)) unfinished.set(id, { id, step, why });
+  };
+  /** A problem with one concept: reported, and the concept is left to finish. */
+  const failConcept = (id: string, step: UnfinishedStep, why: string) => {
+    problems.push(`${id}: ${why}`);
+    leave(id, step, why);
+  };
   const manifest = o.noSession ? [] : readStagingManifest(o.stagingDir);
-  if (!manifest) problems.push(`no valid ${STAGING_MANIFEST} in the staging directory: nothing was installed`);
+  if (!manifest) {
+    const why = `no valid ${STAGING_MANIFEST} in the staging directory: nothing was installed`;
+    problems.push(why);
+    for (const c of o.inScope) leave(c, "revise", why);
+  }
   const entries = manifest ?? [];
   const listed = new Set(entries.map((e) => e.id));
-  for (const c of o.inScope) if (manifest && !listed.has(c)) problems.push(`${c}: missing from the manifest`);
+  for (const c of o.inScope) if (manifest && !listed.has(c)) failConcept(c, "revise", "missing from the manifest");
 
   const revised: string[] = [];
   const created: string[] = [];
@@ -140,7 +170,7 @@ export async function installStaged(o: {
   for (const e of entries) {
     const why = e.reason ? `: ${e.reason}` : "";
     if (e.action === "failed") {
-      problems.push(`${e.id}: the session could not revise it${why}`);
+      failConcept(e.id, "revise", `the session could not revise it${why}`);
       continue;
     }
     if (e.action === "untouched") {
@@ -154,17 +184,17 @@ export async function installStaged(o: {
     }
     const staged = join(o.stagingDir, e.id, "SKILL.md");
     if (!existsSync(staged)) {
-      problems.push(`${e.id}: ${e.action} in the manifest but no staged ${e.id}/SKILL.md`);
+      failConcept(e.id, "revise", `${e.action} in the manifest but no staged ${e.id}/SKILL.md`);
       continue;
     }
     const concept = o.config.concepts[e.id];
     if (!concept) {
-      problems.push(`${e.id}: not a concept in scribe.config.json`);
+      failConcept(e.id, "install", "not a concept in scribe.config.json");
       continue;
     }
     const rel = await resolveConceptSkillPath(root, e.id, concept.skill, o.config.skillsDir);
     if (!rel) {
-      problems.push(`${e.id}: no SKILL.md path (declare concepts.${e.id}.skill)`);
+      failConcept(e.id, "install", `no SKILL.md path (declare concepts.${e.id}.skill)`);
       continue;
     }
     try {
@@ -175,7 +205,7 @@ export async function installStaged(o: {
       before.set(e.id, { rel, bytes: prior });
     } catch (err) {
       if (isWriteBlocked(err)) refused.push({ code: err.code ?? "EPERM", path: join(root, rel) });
-      problems.push(`${e.id}: could not write ${rel}: ${(err as Error).message}`);
+      failConcept(e.id, "install", `could not write ${rel}: ${(err as Error).message}`);
       continue;
     }
     (e.action === "created" ? created : revised).push(e.id);
@@ -188,13 +218,13 @@ export async function installStaged(o: {
     const concept = o.config.concepts[s.id];
     const rel = concept ? await resolveConceptSkillPath(root, s.id, concept.skill, o.config.skillsDir) : null;
     if (!rel) {
-      problems.push(`${s.id}: no SKILL.md path to stamp without a session`);
+      failConcept(s.id, "reviewed", "no SKILL.md path to stamp without a session");
       continue;
     }
     try {
       before.set(s.id, { rel, bytes: readFileSync(join(root, rel)) });
     } catch (err) {
-      problems.push(`${s.id}: could not read ${rel}: ${(err as Error).message}`);
+      failConcept(s.id, "reviewed", `could not read ${rel}: ${(err as Error).message}`);
       continue;
     }
     selfIds.push(s.id);
@@ -219,6 +249,16 @@ export async function installStaged(o: {
       problems.push(`${id}: could not restore ${prior.rel} after the failed graph refresh: ${(err as Error).message}`);
     }
   };
+  /** Whether a SKILL.md differs from the bytes remembered before the run touched it. */
+  const changedSinceInstall = (id: string) => {
+    const prior = before.get(id);
+    if (!prior?.bytes) return false;
+    try {
+      return !readFileSync(join(root, prior.rel)).equals(prior.bytes);
+    } catch {
+      return false;
+    }
+  };
   const step = async (label: string, args: string[]) => {
     const r = await o.cli(args);
     if (r.code === 0) return true;
@@ -235,23 +275,35 @@ export async function installStaged(o: {
     problems.push(`${label} exited ${r.code ?? "without starting"}: ${detail}`);
     return false;
   };
-  if (revised.length > 0)
-    await step(`skills stamp ${revised.join(" ")}`, ["skills", "stamp", ...revised, "--bump", "minor"]);
-  if (created.length > 0)
-    await step(`skills stamp ${created.join(" ")}`, ["skills", "stamp", ...created, "--bump", "initial"]);
-  if (stampOnly.length > 0) {
-    await step(`skills stamp ${stampOnly.join(" ")}`, [
-      "skills",
-      "stamp",
-      ...stampOnly,
-      "--bump",
-      "minor",
-      "--reviewed",
-    ]);
-  }
-  if (selfIds.length > 0) {
-    await step(`skills stamp ${selfIds.join(" ")}`, ["skills", "stamp", ...selfIds, "--bump", "minor", "--reviewed"]);
-  }
+  /** The bytes of the SKILL.md `skills stamp <id>` writes (resolved as the CLI does); null when unreadable. */
+  const stampTarget = async (id: string): Promise<Buffer | null> => {
+    try {
+      const path = (await findConceptSkill(root, id))?.skillPath ?? (await resolveSkillPath(root, id));
+      return path ? readFileSync(path) : null;
+    } catch {
+      return null;
+    }
+  };
+  /**
+   * One batch stamp. A batch that fails may still have stamped some of its skills: only those whose
+   * SKILL.md did not change are left to finish, so no printed command bumps a version twice.
+   */
+  const stamp = async (ids: string[], flags: string[], left: UnfinishedStep) => {
+    if (ids.length === 0) return;
+    const label = `skills stamp ${ids.join(" ")}`;
+    const was = await Promise.all(ids.map(stampTarget));
+    if (await step(label, ["skills", "stamp", ...ids, ...flags])) return;
+    for (const [i, id] of ids.entries()) {
+      const prior = was[i];
+      const now = await stampTarget(id);
+      if (prior && now && !prior.equals(now)) continue;
+      leave(id, left, `${label} failed`);
+    }
+  };
+  await stamp(revised, ["--bump", "minor"], "stamp");
+  await stamp(created, ["--bump", "initial"], "stamp");
+  await stamp(stampOnly, ["--bump", "minor", "--reviewed"], "reviewed");
+  await stamp(selfIds, ["--bump", "minor", "--reviewed"], "reviewed");
   const installed = [...revised, ...created, ...selfIds];
   if (installed.length > 0 && existsSync(o.dbPath)) {
     const refreshed =
@@ -259,7 +311,17 @@ export async function installStaged(o: {
       (await step(`apply ${installed.join(" ")}`, ["apply", ...installed, "--approve-unambiguous-renames"]));
     // The stamp goes in before extract so the store ingests the stamped SKILL.md. When the refresh fails,
     // each installed SKILL.md is put back as it was (the revision stays in the kept staging directory).
-    if (!refreshed) for (const id of installed) restoreInstalled(id);
+    if (!refreshed) {
+      for (const id of installed) {
+        restoreInstalled(id);
+        unfinished.delete(id); // the restore changed what is left: this reason replaces a stamp failure
+        // A self-stamped SKILL.md that could not be put back keeps its stamp. (A revision is copied over
+        // from staging again, which replaces any stamp.)
+        const self = selfIds.includes(id);
+        const kept = self && changedSinceInstall(id);
+        leave(id, kept ? "refresh" : self ? "reviewed" : "install", "the graph refresh (extract, apply) failed");
+      }
+    }
   }
 
   const complete =
@@ -270,6 +332,13 @@ export async function installStaged(o: {
     const known = new Set(o.configBefore.concepts);
     const undeclare = created.filter((id) => !known.has(id));
     for (const id of undeclare) restoreInstalled(id);
+    /** The restore changed what is left for each of them: it replaces any earlier reason. */
+    const leaveCreated = (why: string) => {
+      for (const id of undeclare) {
+        unfinished.delete(id);
+        leave(id, "install", why);
+      }
+    };
     if (undeclare.length > 0) {
       const path = join(root, "scribe.config.json");
       try {
@@ -280,11 +349,13 @@ export async function installStaged(o: {
         const text =
           JSON.stringify(cur) === JSON.stringify(original) ? o.configBefore.text : `${JSON.stringify(cur, null, 2)}\n`;
         writeFileSync(path, text);
+        leaveCreated("created by this run, then removed from scribe.config.json because the run failed");
         notes.push(
           `${undeclare.join(", ")}: removed from scribe.config.json (the run failed; the revision is kept in staging)`
         );
       } catch (err) {
         if (isWriteBlocked(err)) refused.push({ code: err.code ?? "EPERM", path });
+        leaveCreated("created by this run; its SKILL.md was put back, but scribe.config.json could not be rolled back");
         problems.push(`could not roll back scribe.config.json: ${(err as Error).message}`);
       }
     }
@@ -309,5 +380,83 @@ export async function installStaged(o: {
         ]
       : []),
   ];
-  return { complete, lines, ...(refused.length > 0 ? { refused } : {}) };
+  return {
+    complete,
+    lines,
+    ...(refused.length > 0 ? { refused } : {}),
+    ...(complete ? {} : { unfinished: [...unfinished.values()] }),
+  };
+}
+
+/**
+ * The last section of an incomplete run's report: for each concept left to finish, the staged file
+ * (when this run staged one) and the command or skill that finishes it, then the repo-level stamp.
+ */
+export async function toFinishSection(o: {
+  /** Null when scribe.config.json cannot be loaded. */
+  config: ScribeConfig | null;
+  configRoot: string;
+  stagingDir: string;
+  /** False when the staging directory was not reset for this run: its files belong to an earlier one. */
+  stagedByThisRun: boolean;
+  /** A store exists, so finishing a concept includes extract and apply. */
+  graph: boolean;
+  /** The code-graph command as typed in a terminal (`<node> <script>`). */
+  command: string;
+  unfinished: UnfinishedConcept[];
+}): Promise<string[]> {
+  const cmd = (args: string) => `\`${o.command} ${args}\``;
+  const lines = ["## To finish", ""];
+  if (o.unfinished.length > 0) {
+    lines.push(
+      "Run the commands from the project root, each alone. A later hook-started run empties the staging",
+      "directory: finish these first, or copy the staged files elsewhere.",
+      ""
+    );
+  } else lines.push('No single concept is left to finish: fix what "Installed by the runner" names first.');
+  // A concept the session created is stamped as the runner stamps it: `--bump initial` (1.0), not minor.
+  const manifest = o.stagedByThisRun ? readStagingManifest(o.stagingDir) : null;
+  const createdIds = new Set((manifest ?? []).filter((e) => e.action === "created").map((e) => e.id));
+  for (const u of o.unfinished) {
+    const bump = createdIds.has(u.id) ? "initial" : "minor";
+    const file = join(o.stagingDir, u.id, "SKILL.md");
+    const staged = o.stagedByThisRun && existsSync(file) ? relative(o.configRoot, file) : null;
+    const concept = o.config?.concepts[u.id];
+    let dest: string | null = null;
+    if (concept) {
+      try {
+        dest = await resolveConceptSkillPath(o.configRoot, u.id, concept.skill, o.config?.skillsDir);
+      } catch {
+        // unresolvable: the line names the config entry instead
+      }
+    }
+    const refresh = o.graph ? [cmd(`extract ${u.id}`), cmd(`apply ${u.id}`)] : [];
+    const then = (bump: string) => [cmd(`skills stamp ${u.id} --bump ${bump}`), ...refresh].join(", then ");
+    const target = dest ? `\`${dest}\`` : `the \`concepts.${u.id}.skill\` path`;
+    let finish: string;
+    if (o.config && !concept) {
+      // Not declared (never, or rolled back): nothing else works until scribe.config.json names it.
+      finish = staged
+        ? `declare \`concepts.${u.id}\` (globs, skill) in scribe.config.json, copy the staged file to its skill path, ` +
+          `then ${then("initial")}`
+        : `\`/code-graph:add-concept ${u.id}\``;
+    } else if (u.step === "refresh") {
+      finish = `it is already stamped (do not stamp it again): ${refresh.join(", then ")}`;
+    } else if (u.step === "reviewed") {
+      finish = `compare with ${cmd(`skills status ${u.id}`)}, then ${then("minor --reviewed")}`;
+    } else if (u.step === "stamp") {
+      finish = then(bump);
+    } else if (u.step === "install" && staged) {
+      finish = `fix the failure, copy the staged file to ${target}, then ${then(bump)}`;
+    } else {
+      finish =
+        `\`/code-graph:update-single-concept-skill ${u.id}\`` +
+        `${staged ? " (give it the staged file as its draft)" : ""}; it stamps` +
+        `${o.graph ? ", extracts and applies" : ""} itself` +
+        (staged ? `. Only if the staged file is complete as it is: copy it to ${target}, then ${then(bump)}` : "");
+    }
+    lines.push(`- ${u.id}: ${u.why}`, `  - staged file: ${staged ? `\`${staged}\`` : "none"}`, `  - finish: ${finish}`);
+  }
+  lines.push("", `Once nothing is left, advance the repo-level record: ${cmd("skills stamp --bump minor")}`);
+  return lines;
 }

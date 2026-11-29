@@ -190,8 +190,8 @@ behind HEAD (`skills status`: commits since a skill's `last-update`). If any are
 detached background run (`claude -p "/code-graph:update-concept-skills unattended ..."`,
 `--permission-mode dontAsk`: any tool call the allowlist does not approve is denied) for those
 concepts. Its `--allowedTools` are `Read`, `Glob`, `Grep`, `Skill`, `Agent`, the task tools, read-only
-git (`status`, `rev-parse`, `rev-list`, `ls-files`), `Bash(node <cli>:*)` for
-the bundled CLI only (no `node -e`), and two absolute `Edit(//...)` rules, which also cover `Write`:
+git (`status`, `rev-parse`, `rev-list`, `ls-files`), Bash rules for the bundled CLI the runner runs
+from only (no `node -e`; see "The command" below), and two absolute `Edit(//...)` rules, which also cover `Write`:
 `Edit(//<staging dir>/**)` and `Edit(//<config root>/scribe.config.json)`. So the session can edit
 no other project file. Paths are resolved when the run starts, each as given and as its real path.
 `git diff`, `log` and `show` are not allowed directly: they take `--output=<file>`, which writes any
@@ -203,6 +203,16 @@ The runner sets `CODE_GRAPH_UNATTENDED=1` and `CODE_GRAPH_UNATTENDED_ROOT` (the 
 `enrich prune --yes`, `delete-concept --yes` (without `--keep-enriched`) and a `--root` outside that project exit 1
 with one stderr line and change no file; the same commands work in a normal session.
 The hook returns at once; the message says so.
+
+**The command (0.3.49).** A Bash rule matches the command text as the session types it, so the quoted
+form the skills give, `node "${CLAUDE_PLUGIN_ROOT}/scripts/code-graph.cjs"`, fails a `node <script>` rule.
+A second possible cause, inferred and not observed: `CLAUDE_PLUGIN_ROOT` points at another script than
+the runner's (another version folder). The prompt therefore names the one command,
+`command: <node> <script>` (the runner's Node binary and the real path of its CLI script, quoted only
+when the path needs it), and the update-concept-skills unattended mode uses it wherever a skill says
+`cg`. The allow rules are `Bash(<command prefix>:*)` for that text, plus the `node`, double-quoted and
+as-given-path spellings of the same script. Any other script path is still denied. The report header's
+`code-graph command:` line repeats it.
 
 **It spends tokens.** Once concept skills are behind HEAD, a stop in any session in the project can
 start one, at most one per interval. The model is the `claude` CLI's default (your configured model)
@@ -263,9 +273,24 @@ complete, a concept the run created is also removed from `scribe.config.json` (i
 staging), so the config ends as it started. The runner reloads
 `scribe.config.json` after the session, so a concept the session added is installed like the others.
 
+**Finishing an incomplete run.** However a run ends (complete, incomplete, `claude` not started, a
+runner error), it releases the refresh-skills lock and marks the run finished. The report of an
+incomplete run ends with a **"To finish"** section: one entry per concept left undone, with the reason,
+the staged file (`scribe-output/update-staging/<concept>/SKILL.md`, or `none`) and the command or skill
+that finishes it (`/code-graph:update-single-concept-skill <concept>`, or `skills stamp`, `extract` and
+`apply` with the full command path; `extract` and `apply` only when a store exists), then the repo-level
+`skills stamp --bump minor` to run once nothing is left. A concept the session created gets `--bump
+initial`, as from the runner. A skill that a partly failed batch stamp already stamped is not listed for
+another stamp. If the section cannot be built, the rest of the
+report is still written, with one line saying so. A later hook-started run empties the staging
+directory, so finish first or copy the staged files elsewhere. A runner killed from outside (power loss,
+`kill`) writes no report and may leave the lock: it is taken over once stale, and the run counts as dead
+after 2 h.
+
 `CODE_GRAPH_UPDATE_MODEL` sets the run's `--model`; `CODE_GRAPH_UPDATE_PLUGIN_DIR` passes
 `--plugin-dir` (to run a plugin checkout instead of the installed version). The state lives in
-`.update-skills.json` and `.update-skills.head` beside the lock. The report ends with a section
+`.update-skills.json` and `.update-skills.head` beside the lock. The report has a section (its last one,
+except for "To finish" in an incomplete run)
 "Ambiguous renames left for a person" while `ambiguous-renames.json` holds an unsettled one; a record
 settled is dropped from the file (one settled before any report listed it is shown once as "already
 settled").

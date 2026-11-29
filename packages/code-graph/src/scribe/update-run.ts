@@ -15,7 +15,7 @@
 
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { delimiter, dirname, join, relative } from "node:path";
+import { delimiter, dirname, join, relative, resolve } from "node:path";
 import { dbPathFor, tryLoadConfig } from "../config.js";
 import { pendingRenamesSection } from "./pending-renames.js";
 import { isWriteBlocked } from "../skills/concept-skills.js";
@@ -29,6 +29,8 @@ import {
   resetStaging,
   SANDBOXED_RUNNER,
   stagingDirFor,
+  toFinishSection,
+  type UnfinishedConcept,
 } from "./update-staging.js";
 import { UNATTENDED_ROOT_ENV } from "./unattended-guard.js";
 import { HOOK_TIMEOUT_SECONDS, LOCK_FILE, releaseLock, takeLock } from "./skill-refresh.js";
@@ -89,11 +91,48 @@ function bothPaths(p: string): string[] {
   return [...new Set([realPath(p), p].filter(Boolean))];
 }
 
+/** A word that needs no quoting in a shell command. */
+const PLAIN_WORD = /^[A-Za-z0-9_./:@+,=-]+$/;
+/** Characters a shell still interprets between double quotes. */
+const LIVE_IN_DOUBLE_QUOTES = /["$`]/;
+
+/** `p` as one shell word: bare when possible, else double-quoted, else single-quoted. */
+function shellWord(p: string): string {
+  if (PLAIN_WORD.test(p)) return p;
+  if (!LIVE_IN_DOUBLE_QUOTES.test(p)) return `"${p}"`;
+  return `'${p.replace(/'/g, `'\\''`)}'`;
+}
+
+/** The ways one path may be typed: as `shellWord` gives it, and double-quoted when that is safe. */
+function spellings(p: string): string[] {
+  return [...new Set([shellWord(p), ...(LIVE_IN_DOUBLE_QUOTES.test(p) ? [] : [`"${p}"`])])];
+}
+
+/**
+ * The one code-graph command the headless run is told to type: this Node binary and the real path of
+ * the CLI script the runner runs from. `unattendedAllowedTools` allows exactly this text as a prefix.
+ */
+export function unattendedCommand(cliScript: string, node: string = process.execPath): string {
+  return `${shellWord(node)} ${shellWord(realPath(resolve(cliScript)))}`;
+}
+
+/** The Bash rules for the CLI: this Node binary or `node`, times each spelling of each path of the script. */
+function cliRules(cliScript: string): string[] {
+  if (!cliScript) return [];
+  return [shellWord(process.execPath), "node"].flatMap((node) =>
+    bothPaths(resolve(cliScript)).flatMap((p) => spellings(p).map((word) => `Bash(${node} ${word}:*)`))
+  );
+}
+
 /**
  * Tools the headless run may use without a prompt (`--allowedTools`, under `--permission-mode dontAsk`:
- * everything else is denied). Bash is limited to the bundled CLI the hook runs from (`node <cliScript>`,
- * real path resolved now, plus the path as given when it differs: the skill calls it through
- * `${CLAUDE_PLUGIN_ROOT}`) and read-only git. No bare `node`, so no `node -e`. File edits are limited to
+ * everything else is denied). Bash is limited to the bundled CLI the runner runs from and read-only git.
+ * A Bash rule matches the command text as typed, so the quoted form `node "<path>"` the skill gives
+ * fails a `node <path>` rule. A `${CLAUDE_PLUGIN_ROOT}` that points at another script (another version
+ * directory) is a second, inferred cause of denials, not an observed one. The prompt therefore names
+ * `unattendedCommand`, and the rules cover it plus the plain `node` and double-quoted spellings of the
+ * same script (its real path, and the path as given when it differs); a variable or another script's
+ * path stays refused. No bare `node` rule, so no `node -e`. File edits are limited to
  * `writable.stagingDir` (the staged SKILL.md files, the manifest, enrichment partials) and the
  * project's `scribe.config.json` (a concept the run adds), as absolute `Edit(//...)` rules, which also
  * cover the Write tool. Without `writable` no file may be edited.
@@ -118,7 +157,7 @@ export function unattendedAllowedTools(
     "Agent",
     "TaskCreate",
     "TaskUpdate",
-    ...bothPaths(cliScript).map((p) => `Bash(node ${p}:*)`),
+    ...cliRules(cliScript),
     ...READ_ONLY_GIT,
   ];
 }
@@ -476,13 +515,18 @@ export const CLAIMED_BY_RUNNER = "claimed: by the runner; do not run --claim-upd
  * Everything the session must know is in it (scope, staging dir, that the run is already claimed):
  * the allowlist gives it no way to read the environment.
  */
-export function unattendedPrompt(concepts: string[], stagingDir?: string): string {
+export function unattendedPrompt(concepts: string[], stagingDir?: string, cliScript?: string): string {
   const scope = concepts.length > 0 ? `concepts behind HEAD: ${concepts.join(", ")}` : "every concept behind HEAD";
   const staging = stagingDir ? `; staging: ${stagingDir}` : "";
+  const cmd = cliScript ? unattendedCommand(cliScript) : null;
   return (
     `/code-graph:update-concept-skills unattended (started by the code-graph Stop hook; ${scope}${staging}; ` +
-    `${CLAIMED_BY_RUNNER}). ` +
-    `Run the skill's unattended mode: ask nothing, do not commit, end with the skill's report.`
+    `${cmd ? `command: ${cmd} ; ` : ""}${CLAIMED_BY_RUNNER}). ` +
+    `Run the skill's unattended mode: ask nothing, do not commit, end with the skill's report.` +
+    (cmd
+      ? ` Wherever a skill says cg or runs code-graph.cjs, type exactly this and then the arguments: ${cmd}\n` +
+        `Any other spelling of that command is denied. Give every subagent the same rule.`
+      : "")
   );
 }
 
@@ -553,36 +597,26 @@ export async function runUpdate(
   const stagingDir = stagingDirFor(stateDir);
   // Concepts whose SKILL.md moved with the code are stamped by the runner itself, without a session.
   let selfStamped: { id: string; commits: JustifyingCommit[] }[] = [];
-  try {
-    const scope = concepts.length > 0 ? concepts : await conceptsBehindHead(root);
-    const found = await (o.selfStamp ?? defaultSelfStamp)(root, scope);
-    selfStamped = [...found].map(([id, commits]) => ({ id, commits }));
-    if (selfStamped.length > 0) concepts = scope.filter((c) => !found.has(c));
-  } catch {
-    selfStamped = []; // the check is an optimisation: any failure sends everything to the session
-  }
-  const noSession = selfStamped.length > 0 && concepts.length === 0;
-  // A runner that cannot even reset its staging dir is sandboxed (or on a read-only tree): claude is
-  // not started (no tokens spent on a run whose files could not be installed).
-  let refusedStaging: RefusedWrite | null = null;
-  let configBefore: { text: string; concepts: string[] } | undefined;
-  try {
-    const text = readFileSync(join(configRoot, "scribe.config.json"), "utf-8");
-    configBefore = { text, concepts: Object.keys(config?.concepts ?? {}) };
-  } catch {
-    // no readable config: nothing to roll back to
-  }
-  try {
-    if (!noSession) resetStaging(stagingDir);
-  } catch (err) {
-    if (isWriteBlocked(err)) refusedStaging = { code: err.code ?? "EPERM", path: stagingDir };
-    // any other failure shows up below as a missing manifest
-  }
-  const env: NodeJS.ProcessEnv = {
-    ...(o.env ?? process.env),
-    [UNATTENDED_ENV]: "1",
-    [UNATTENDED_ROOT_ENV]: configRoot,
-  };
+  let noSession = false;
+  let stagedByThisRun = false;
+  let env: NodeJS.ProcessEnv = o.env ?? process.env;
+  let result: { code: number | null; stdout: string; stderr: string } = { code: null, stdout: "", stderr: "" };
+  let install: InstallResult = { complete: false, lines: [] };
+  let runFailure: string | null = null;
+  /** The run's result, decided here only: the report, the state file and any later step ask this. */
+  const isComplete = (): boolean => install.complete && !runFailure;
+  /** Every concept of the run, left to finish: for the ends where the install never ran. */
+  const allUnfinished = (why: string): UnfinishedConcept[] => [
+    ...concepts
+      .filter((id) => !selfStamped.some((s) => s.id === id))
+      .map((id) => ({ id, why, step: "revise" as const })),
+    ...selfStamped.map(({ id }) => ({ id, why, step: "reviewed" as const })),
+  ];
+  const notInstalled = (why: string): InstallResult => ({
+    complete: false,
+    lines: ["## Installed by the runner", "", `- status: **incomplete**; ${why}`],
+    unfinished: allUnfinished(why),
+  });
   const heartbeat = setInterval(() => {
     try {
       if (readFileSync(lockPath, "utf-8") === lockToken) {
@@ -593,66 +627,82 @@ export async function runUpdate(
       // lock gone or replaced: nothing to keep alive
     }
   }, HEARTBEAT_MS);
-  const args = [
-    "-p",
-    unattendedPrompt(concepts, stagingDir),
-    "--permission-mode",
-    UNATTENDED_PERMISSION_MODE,
-    ...(env[MODEL_ENV] ? ["--model", env[MODEL_ENV] as string] : []),
-    ...(env[PLUGIN_DIR_ENV] ? ["--plugin-dir", env[PLUGIN_DIR_ENV] as string] : []),
-    "--allowedTools",
-    ...unattendedAllowedTools(cliScript, { stagingDir, configRoot }),
-  ];
-  let result: { code: number | null; stdout: string; stderr: string };
-  if (refusedStaging) {
-    result = { code: null, stdout: "", stderr: `${refusedStaging.code}: could not reset ${refusedStaging.path}` };
-  } else if (noSession) {
-    result = { code: 0, stdout: "", stderr: "" };
-  } else {
-    try {
-      result = await (o.claude ?? runClaude)(args, { cwd: root, env, timeoutMs: MAX_UPDATE_RUN_MINUTES * 60_000 });
-    } catch (err) {
-      result = { code: null, stdout: "", stderr: (err as Error).message };
-    }
-  }
-  let installConfig: ReturnType<typeof tryLoadConfig> = null;
-  let install: InstallResult = { complete: false, lines: [] };
-  let runFailure: string | null = null;
+  // Everything that can fail is inside this try: whatever throws, the run is finished and the lock released.
   try {
-    // Install what the session staged (still holding the lock: the heartbeat runs until the end).
-    if (refusedStaging) {
-      install = {
-        complete: false,
-        refused: [refusedStaging],
-        lines: [
-          "## Installed by the runner",
-          "",
-          `- status: **incomplete**; claude was not started: the runner could not write its staging directory`,
-          `- refused: ${refusedStaging.code} on ${refusedStaging.path}`,
-          `- ${SANDBOXED_RUNNER}`,
-        ],
-      };
-    } else if (result.code !== 0) {
-      install = {
-        complete: false,
-        lines: [
-          "## Installed by the runner",
-          "",
-          `- status: **incomplete**; claude did not exit 0, so nothing staged was installed (kept in ${relative(configRoot, stagingDir)})`,
-        ],
-      };
-    } else if (!(installConfig = tryLoadConfig(root))) {
-      // Reloaded after the session: a concept it added to scribe.config.json must be known to the install.
-      install = {
-        complete: false,
-        lines: [
-          "## Installed by the runner",
-          "",
-          "- status: **incomplete**; scribe.config.json is missing or invalid after the session",
-        ],
-      };
-    } else {
+    try {
       try {
+        const scope = concepts.length > 0 ? concepts : await conceptsBehindHead(root);
+        const found = await (o.selfStamp ?? defaultSelfStamp)(root, scope);
+        selfStamped = [...found].map(([id, commits]) => ({ id, commits }));
+        if (selfStamped.length > 0) concepts = scope.filter((c) => !found.has(c));
+      } catch {
+        selfStamped = []; // the check is an optimisation: any failure sends everything to the session
+      }
+      noSession = selfStamped.length > 0 && concepts.length === 0;
+      // A runner that cannot even reset its staging dir is sandboxed (or on a read-only tree): claude is
+      // not started (no tokens spent on a run whose files could not be installed).
+      let refusedStaging: RefusedWrite | null = null;
+      let configBefore: { text: string; concepts: string[] } | undefined;
+      try {
+        const text = readFileSync(join(configRoot, "scribe.config.json"), "utf-8");
+        configBefore = { text, concepts: Object.keys(config?.concepts ?? {}) };
+      } catch {
+        // no readable config: nothing to roll back to
+      }
+      try {
+        if (!noSession) {
+          resetStaging(stagingDir);
+          stagedByThisRun = true;
+        }
+      } catch (err) {
+        if (isWriteBlocked(err)) refusedStaging = { code: err.code ?? "EPERM", path: stagingDir };
+        // any other failure shows up below as a missing manifest
+      }
+      env = { ...env, [UNATTENDED_ENV]: "1", [UNATTENDED_ROOT_ENV]: configRoot };
+      if (refusedStaging) {
+        result = { code: null, stdout: "", stderr: `${refusedStaging.code}: could not reset ${refusedStaging.path}` };
+      } else if (noSession) {
+        result = { code: 0, stdout: "", stderr: "" };
+      } else {
+        const args = [
+          "-p",
+          unattendedPrompt(concepts, stagingDir, cliScript),
+          "--permission-mode",
+          UNATTENDED_PERMISSION_MODE,
+          ...(env[MODEL_ENV] ? ["--model", env[MODEL_ENV] as string] : []),
+          ...(env[PLUGIN_DIR_ENV] ? ["--plugin-dir", env[PLUGIN_DIR_ENV] as string] : []),
+          "--allowedTools",
+          ...unattendedAllowedTools(cliScript, { stagingDir, configRoot }),
+        ];
+        try {
+          result = await (o.claude ?? runClaude)(args, { cwd: root, env, timeoutMs: MAX_UPDATE_RUN_MINUTES * 60_000 });
+        } catch (err) {
+          result = { code: null, stdout: "", stderr: (err as Error).message };
+        }
+      }
+      // Install what the session staged (still holding the lock: the heartbeat runs until the end).
+      let installConfig: ReturnType<typeof tryLoadConfig> = null;
+      if (refusedStaging) {
+        install = {
+          complete: false,
+          refused: [refusedStaging],
+          unfinished: allUnfinished("claude was not started: the runner could not write its staging directory"),
+          lines: [
+            "## Installed by the runner",
+            "",
+            `- status: **incomplete**; claude was not started: the runner could not write its staging directory`,
+            `- refused: ${refusedStaging.code} on ${refusedStaging.path}`,
+            `- ${SANDBOXED_RUNNER}`,
+          ],
+        };
+      } else if (result.code !== 0) {
+        install = notInstalled(
+          `claude did not exit 0, so nothing staged was installed (kept in ${relative(configRoot, stagingDir)})`
+        );
+      } else if (!(installConfig = tryLoadConfig(root))) {
+        // Reloaded after the session: a concept it added to scribe.config.json must be known to the install.
+        install = notInstalled("scribe.config.json is missing or invalid after the session");
+      } else {
         install = await installStaged({
           config: installConfig,
           stagingDir,
@@ -663,12 +713,11 @@ export async function runUpdate(
           ...(selfStamped.length > 0 ? { selfStamped } : {}),
           ...(noSession ? { noSession } : {}),
         });
-      } catch (err) {
-        install = {
-          complete: false,
-          lines: ["## Installed by the runner", "", `- status: **incomplete**; ${(err as Error).message}`],
-        };
       }
+    } catch (err) {
+      // Anything the runner or the install raised: the run still ends INCOMPLETE, with a report.
+      runFailure = refusedText(err, stateDir);
+      install = notInstalled(runFailure);
     }
     const lines = [
       `# update-concept-skills (unattended)`,
@@ -678,9 +727,10 @@ export async function runUpdate(
       `- concepts behind HEAD: ${originalConcepts.join(", ") || "(all)"}`,
       `- model: ${updateModelLabel(env)}`,
       `- permissions: ${UNATTENDED_PERMISSION_MODE}; file edits only under ${relative(configRoot, stagingDir)}/ and scribe.config.json; git diff|log|show only through code-graph git, which refuses --output`,
+      `- code-graph command: ${unattendedCommand(cliScript)}`,
       `- trigger: ${AUTO_UPDATE_OFF_HINT}; until then, a stop with a concept behind HEAD may start a token-spending run (at most one per interval)`,
       `- claude exit: ${noSession ? "not started (every concept was stamped without a session)" : (result.code ?? "did not start")}`,
-      `- result: ${install.complete ? "complete" : 'INCOMPLETE (see "Installed by the runner")'}`,
+      `- result: ${isComplete() ? "complete" : 'INCOMPLETE (see "Installed by the runner" and "To finish")'}`,
       ...(install.refused && install.refused.length > 0
         ? [
             `- sandboxed: the hook runner was sandboxed; writes refused: ${install.refused
@@ -697,23 +747,43 @@ export async function runUpdate(
     if (result.code !== 0 && result.stderr.trim()) {
       lines.push("", "## stderr (last lines)", "", ...result.stderr.trim().split("\n").slice(-20));
     }
-    const pending = pendingRenamesSection(stateDir, configRoot);
-    if (pending.length > 0) lines.push("", ...pending);
     const reportPath = join(stateDir, UPDATE_REPORT_FILE);
     try {
+      const pending = pendingRenamesSection(stateDir, configRoot);
+      if (pending.length > 0) lines.push("", ...pending);
+      // Last in the report: what a person still has to do.
+      if (!isComplete()) {
+        try {
+          const current = tryLoadConfig(root);
+          const toFinish = await toFinishSection({
+            config: current,
+            configRoot,
+            stagingDir,
+            stagedByThisRun,
+            graph: current !== null && existsSync(dbPathFor(current)),
+            command: unattendedCommand(cliScript),
+            unfinished: install.unfinished ?? [],
+          });
+          lines.push("", ...toFinish);
+        } catch (err) {
+          // The rest of the report is worth more than this section: write it without.
+          const why = (err as Error).message.replace(/\s+/g, " ");
+          lines.push("", "## To finish", "", `The section could not be built: ${why}`);
+        }
+      }
       mkdirSync(stateDir, { recursive: true });
       writeFileSync(reportPath, lines.join("\n") + "\n");
     } catch (err) {
-      runFailure = refusedText(err, reportPath);
+      const reportFailure = refusedText(err, reportPath);
+      runFailure = runFailure ? `${runFailure}; ${reportFailure}` : reportFailure;
     }
   } catch (err) {
-    // Anything else the install or report raised: the run still ends, INCOMPLETE.
-    runFailure = refusedText(err, stateDir);
+    const failure = refusedText(err, stateDir);
+    runFailure = runFailure ? `${runFailure}; ${failure}` : failure;
   } finally {
     clearInterval(heartbeat);
-    const complete = install.complete && !runFailure;
     try {
-      finishUpdateRun(stateDir, result.code, Date.now(), complete, runFailure ?? undefined);
+      finishUpdateRun(stateDir, result.code, Date.now(), isComplete(), runFailure ?? undefined);
     } catch (err) {
       const stateFailure = refusedText(err, join(stateDir, UPDATE_STATE_FILE));
       runFailure = runFailure ? `${runFailure}; ${stateFailure}` : stateFailure;
