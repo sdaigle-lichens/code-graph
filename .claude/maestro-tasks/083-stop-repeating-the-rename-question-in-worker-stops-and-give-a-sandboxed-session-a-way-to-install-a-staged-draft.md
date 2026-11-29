@@ -1,0 +1,27 @@
+# Stop repeating the rename question in worker stops, and give a sandboxed session a way to install a staged draft
+
+Implement the following vertical slice. When complete, ensure every acceptance
+criterion below is met.
+
+## What to build
+
+Two smaller snags from the Maestro worker trials. First: the Stop/SubagentStop `refresh-skills --hook` message "<concept> NOT applied, N rename candidate(s) ... Run `code-graph apply …` in a terminal and answer the rename prompts" appears at every stop of every Maestro worker session, which cannot answer it. Show it at most once per HEAD (a record in scribe-output, which the runner's .gitignore already covers once task 082 lands, or add it there), and never in a SubagentStop or in a session whose hook input marks it as a subagent or a non-interactive run; a later stop at a new HEAD may show it again. The refresh itself is unchanged. Second: a session under the Bash sandbox cannot write .claude/skills, so `skills stamp` exits 9 and prints the lines to set by hand, but a staged draft (scribe-output/update-staging/<id>/SKILL.md) has no such path and the user had to replay each hunk with Edit. Give it one: a command (for example `code-graph refresh-skills --install-staged <id> --print`, or the existing install step in a print mode) that, when the write is refused, prints the target path and says to install the staged file with the Write tool, then names the stamp, extract and apply to run after it. The report's "To finish" section from task 081 points to it. Includes tests, docs (docs/usage.md, the hook and skill text), regenerating the bundle and bumping the version in the three version files.
+
+## Acceptance criteria
+
+- [ ] The rename message shows once per HEAD in an interactive Stop, and not at all in a SubagentStop or a non-interactive session; tests cover each case and a new HEAD showing it again
+- [ ] Installing a staged draft whose target write is refused (EROFS/EPERM/EACCES) exits with the stamp's not-written code, prints the target and staged paths and the follow-up commands, and writes nothing
+- [ ] The incomplete-run report's "To finish" section names that command
+- [ ] Version bumped to 0.3.51 in the three version files; pnpm build, pnpm check and pnpm --filter code-graph test green, bundle regenerated, just eval 7/7
+
+## Touched surfaces
+
+- packages/code-graph/src/scribe/skill-refresh.ts, update-staging.ts, cli.ts and their tests
+- plugin/skills/scribe/refresh-hook.md, plugin/skills/update-concept-skills/SKILL.md
+- docs/usage.md
+- plugin/scripts/code-graph.cjs (generated bundle)
+- packages/code-graph/package.json, plugin/.claude-plugin/plugin.json, .claude-plugin/marketplace.json (version)
+
+## Blocked by
+
+- `082-commit-a-complete-unattended-update-run-s-own-files-and-keep-the-run-s-state-files-out-of-git.md`
