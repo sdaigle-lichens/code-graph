@@ -502,5 +502,11 @@
       "082-commit-a-complete-unattended-update-run-s-own-files-and-keep-the-run-s-state-files-out-of-git.md"
     ],
     "epic": "concept-skills-auto-update"
+  },
+  "084-make-the-code-graph-test-suite-run-at-least-twice-as-fast-and-give-workers-a-quick-test-command.md": {
+    "status": "blocked",
+    "blockedBy": [
+      "083-stop-repeating-the-rename-question-in-worker-stops-and-give-a-sandboxed-session-a-way-to-install-a-staged-draft.md"
+    ]
   }
 }
