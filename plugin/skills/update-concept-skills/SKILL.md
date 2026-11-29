@@ -9,7 +9,8 @@ The list already exists; this skill keeps it true. It is the shallow, wide pass 
 whole list against what changed. `update-single-concept-skill` is the deep, narrow one. A
 **code-change report** in `$ARGUMENTS` makes it much cheaper.
 
-Every command is `node "${CLAUDE_PLUGIN_ROOT}/scripts/code-graph.cjs" …` (written `cg`). Run each
+Every command is `node "${CLAUDE_PLUGIN_ROOT}/scripts/code-graph.cjs" …` (written `cg`; when
+`$ARGUMENTS` names `command:`, `cg` is that command instead, see "Unattended mode"). Run each
 `stamp`, `extract`, `apply` alone in its own Bash call, and use their **batch forms**: one call
 names every concept (`cg extract a b c`, `cg skills stamp a b c --bump minor`), not one call per
 concept. A batch goes on past a failing concept and exits non-zero at the end, naming the failures.
@@ -41,6 +42,14 @@ Nobody answers questions in this mode, and nobody relays a proposal to a main se
 the end and reports. Only **step 1's NO LIST stop** remains. Installing the plugin and writing the first
 concept list (`create-concept-skills`) always ask the user; this mode never creates a first list.
 
+- **The command (the hook's run).** When `$ARGUMENTS` names `command: <node> <script>`, that text is
+  `cg` for the whole run: type it exactly as written, then the arguments, one command per Bash call.
+  It replaces the `${CLAUDE_PLUGIN_ROOT}` form here, in every skill and file this run loads (scribe,
+  `enrichment.md`, `cleanup-skill`) and in each subagent's prompt. Type no other form: the quoted
+  `node "${CLAUDE_PLUGIN_ROOT}/…"` form fails the run's allow rule (and the variable may also point at
+  another plugin version), as does a shell variable, a `cd` or a pipe. Step 1: if the list did not
+  load, run `cg skills list` yourself. A denied `cg` call means the text differs from `command:`: retype
+  it, and if it is still denied report the exact line under `incomplete:`.
 - **Claim the run first** so a session and the hook never do the same work twice. They share the
   refresh-skills lock and a minimum interval between runs (60 minutes by default):
 
@@ -92,8 +101,9 @@ concept list (`create-concept-skills`) always ask the user; this mode never crea
   `scribe.config.json`: an edit to any other file is denied, so never retry one; write it to staging or
   report it. After the session the runner installs the files, stamps them, re-applies their
   docs, and advances the repo-level record only when every entry succeeded. A missing manifest makes
-  the run incomplete. The runner already stamped, without you, any concept whose SKILL.md moved with its
-  code in every commit since its last update; those are left out of your concept scope.
+  the run incomplete, and its report ends with a "To finish" section for each concept left undone. The
+  runner already stamped, without you, any concept whose SKILL.md moved with its code in every commit
+  since its last update; those are left out of your concept scope.
 - **Never advance the record over a failure.** When any in-scope concept's revision or stamp was not
   written (a blocked edit, a stamp exit 9 you could not apply, a failed command), stamp nothing for that
   concept, skip the repo-level `cg skills stamp --bump minor`, and start the report with
