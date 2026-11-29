@@ -44,6 +44,7 @@ __export(maestro_epic_exports, {
   WATCH_DEFAULT_INTERVAL_SECONDS: () => WATCH_DEFAULT_INTERVAL_SECONDS,
   WATCH_DEFAULT_SECONDS: () => WATCH_DEFAULT_SECONDS,
   WATCH_MAX_SECONDS: () => WATCH_MAX_SECONDS,
+  WORKER_BASE_ENV: () => WORKER_BASE_ENV,
   acknowledgeReport: () => acknowledgeReport,
   addWorker: () => addWorker,
   approvalFile: () => approvalFile,
@@ -786,6 +787,7 @@ var WORKER_RUNTIME_SCRIPT = ".claude/scripts/maestro-worker-runtime.cjs";
 var WORKER_TOKEN_REL = import_node_path9.default.join(".config", "maestro", "worker-token");
 var CONTAINER_HOME = "/home/worker";
 var CONTAINER_APPROVALS_DIR = `${CONTAINER_HOME}/${APPROVALS_REL.split(import_node_path9.default.sep).join("/")}`;
+var WORKER_BASE_ENV = "MAESTRO_WORKER_BASE";
 function isContainerWorker(env = process.env) {
   return env[WORKER_RUNTIME_ENV]?.trim().toLowerCase() === "docker";
 }
@@ -805,10 +807,6 @@ function dockerLaunchCommandFor(name, filename, model) {
   const flag = model?.trim() ? ` --model ${shellQuote(model.trim())}` : "";
   return `node ${WORKER_RUNTIME_SCRIPT} run --name ${shellQuote(name)}${flag} ${shellQuote(rel)}`;
 }
-var CONTAINER_SETTINGS_OVERRIDE = JSON.stringify({
-  permissions: { blockReadsOutsideWorkingDirectories: false },
-  sandbox: { enabled: false }
-});
 var SCAN_MAX_BYTES = 8 * 1024 * 1024;
 
 // src/core/epics.ts
@@ -1813,12 +1811,13 @@ function checkReportCommit(git2, root, input) {
   const branch = worktreeBranchFor(base);
   const def = defaultBranch(git2, root);
   const hasBranch = branch !== null && branchExists(git2, root, branch);
-  const ownCommits = hasBranch && def !== null && commitsBeyond(git2, root, def, branch) > 0;
+  const baseRef = def === null ? null : input.defaultRef || def;
+  const ownCommits = hasBranch && baseRef !== null && commitsBeyond(git2, root, baseRef, branch) > 0;
   let onDefaultOnly = null;
   for (const { short, sha } of resolved) {
     if (ownCommits) {
       if (!isAncestor(git2, root, sha, branch)) continue;
-      if (def !== null && isAncestor(git2, root, sha, def)) {
+      if (baseRef !== null && isAncestor(git2, root, sha, baseRef)) {
         onDefaultOnly = onDefaultOnly ?? short;
         continue;
       }
@@ -1859,6 +1858,7 @@ function checkReportCommit(git2, root, input) {
   WATCH_DEFAULT_INTERVAL_SECONDS,
   WATCH_DEFAULT_SECONDS,
   WATCH_MAX_SECONDS,
+  WORKER_BASE_ENV,
   acknowledgeReport,
   addWorker,
   approvalFile,

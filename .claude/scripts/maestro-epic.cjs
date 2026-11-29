@@ -35,9 +35,11 @@
 //       `113`: every name the caller records about ITSELF (create --manager, set-manager,
 //       report --from, note --from, ack --by) is filled in from the name the session-name hook
 //       stored for this session (`maestro-<id8>`, `maestro-mgr-<id8>`, or the user's custom title),
-//       in preference to a passed one; the passed name is only the fallback. add-worker, which a
-//       manager runs FOR a worker, prefers the name recorded on the --task claim instead (and the
-//       caller's own stored name only when the caller is a worker that is not the epic's manager).
+//       in preference to a passed one; the passed name is only the fallback. Exception: a name
+//       passed to create --manager or set-manager also wins over a stored name that is only the
+//       generated one (a stored custom name still wins). add-worker, which a manager runs FOR a
+//       worker, prefers the name recorded on the --task claim instead (and the caller's own stored
+//       name only when the caller is a worker that is not the epic's manager).
 //   node maestro-epic.cjs remove-worker <slug> <session name>
 //   node maestro-epic.cjs finish-worker <slug> <session name>
 //       `180`: run after the USER confirmed the worker's session was stopped. Marks the worker
@@ -123,7 +125,13 @@ const path = require("path");
 const { execFileSync } = require("child_process");
 const epics = require("./lib/maestro-epic.cjs");
 const os = require("os");
-const { resolveSessionId, storedSessionName, mainCheckoutRoot } = require("./lib/maestro-session.cjs");
+const {
+  resolveSessionId,
+  storedSessionName,
+  isGeneratedSessionName,
+  mainCheckoutRoot,
+  worktreePathFor,
+} = require("./lib/maestro-session.cjs");
 
 const projectDir = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 
@@ -139,11 +147,30 @@ function ownName() {
   }
 }
 
+function trimmed(passed) {
+  return typeof passed === "string" && passed.trim() ? passed.trim() : undefined;
+}
+
 /** The caller's stored name, else the passed one (trimmed), else undefined. */
 function preferOwn(passed) {
   const own = ownName();
-  if (own) return own.name;
-  return typeof passed === "string" && passed.trim() ? passed.trim() : undefined;
+  return own ? own.name : trimmed(passed);
+}
+
+// `create --manager` and `set-manager`: an explicit name also wins over a stored name that is only
+// the generated one (a /rename may not have reached session.json yet). A stored custom name still
+// wins over the passed one.
+function managerName(passed) {
+  const own = ownName();
+  const typed = trimmed(passed);
+  if (typed && own && isGeneratedSessionName(resolveSessionId(null), own.name)) return typed;
+  return preferOwn(passed);
+}
+
+// Says so when the name passed in was not the one recorded.
+function overrideNote(passed, recorded) {
+  const typed = trimmed(passed);
+  return typed && typed !== recorded ? ` (the session's recorded name, not "${typed}")` : "";
 }
 const argv = process.argv.slice(2);
 const command = argv[0];
@@ -183,6 +210,14 @@ function gitRunner(cwd, args) {
   }
 }
 
+// `189`: the commit a stop is checked against when `--commit` is not given. A containerized worker
+// never takes the main checkout's HEAD (its view of it can be stale): it takes its task worktree's.
+function stopCommit(task) {
+  if (!epics.isContainerWorker()) return gitRunner(projectDir, ["rev-parse", "HEAD"]).out || null;
+  const wt = worktreePathFor(mainCheckoutRoot(projectDir), path.basename(task));
+  return wt && fs.existsSync(wt) ? gitRunner(wt, ["rev-parse", "HEAD"]).out || null : null;
+}
+
 function readBody(file) {
   if (file && file !== "-") return fs.readFileSync(path.resolve(file), "utf8");
   return fs.readFileSync(0, "utf8");
@@ -206,12 +241,12 @@ try {
   switch (command) {
     case "create": {
       const slug = need(positional[0], "create <slug> [--goal <text>] [--manager <name>]");
-      // The creating session is the manager: its stored name wins over --manager (`113`).
-      const manager = preferOwn(flags.manager);
+      // The creating session is the manager: see managerName for which name is recorded.
+      const manager = managerName(flags.manager);
       const { dir } = epics.createEpic(projectDir, slug, { goal: flags.goal, manager });
       process.stdout.write(
         `Maestro epic: created "${slug}" at ${dir}\n  edit ${path.join(dir, "EPIC.md")} for the goal, scope and decisions\n` +
-          (manager ? `  manager: "${manager}"\n` : "")
+          (manager ? `  manager: "${manager}"${overrideNote(flags.manager, manager)}\n` : "")
       );
       break;
     }
@@ -260,12 +295,12 @@ try {
       break;
     }
     case "set-manager": {
-      // The calling session is the manager: its stored name wins over the passed one (`113`), and
-      // with a stored name the <name> argument may be omitted.
+      // The calling session is the manager: see managerName for which name is recorded. With a
+      // stored name the <name> argument may be omitted.
       const slug = need(positional[0], "set-manager <slug> [<name>]");
-      const name = need(preferOwn(positional[1]), "set-manager <slug> <name>");
+      const name = need(managerName(positional[1]), "set-manager <slug> <name>");
       epics.setManager(projectDir, slug, name);
-      process.stdout.write(`Maestro epic: manager of "${slug}" is now "${name}"\n`);
+      process.stdout.write(`Maestro epic: manager of "${slug}" is now "${name}"${overrideNote(positional[1], name)}\n`);
       break;
     }
     case "add-worker": {
@@ -327,6 +362,8 @@ try {
         task,
         body,
         trackerDone: epics.taskStatusOf(projectDir, task) === "done",
+        // `189`: a container's own view of the default branch can be stale.
+        defaultRef: epics.isContainerWorker() ? process.env[epics.WORKER_BASE_ENV] : undefined,
       });
       if (!guard.ok) fail(guard.message);
       // The reporting session's stored name wins over --from (`113`).
@@ -468,7 +505,7 @@ try {
         }
         const normalized = epics.normalizeStop(stop);
         if (!normalized) fail(`"${stop}" is not a stop (one of ${epics.APPROVAL_STOPS.join(", ")})`);
-        const head = flags.commit || gitRunner(projectDir, ["rev-parse", "HEAD"]).out || null;
+        const head = flags.commit || stopCommit(task);
         const verdict = epics.findApproval(root, { project, epic, task, stop: normalized }, head);
         const words = epics.approvalGuidance(verdict, task, normalized);
         process.stdout.write(verdict.ok ? `APPROVED: ${words}\n` : `NOT APPROVED (${verdict.code}): ${words}\n`);

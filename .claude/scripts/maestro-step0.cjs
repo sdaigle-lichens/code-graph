@@ -38,7 +38,9 @@
 // Never throws, and every failure degrades to "say nothing": a hook that cannot answer must not be
 // the reason a user can't invoke their orchestrator.
 
-const { readStdin, projectOwnsHook } = require("./lib/maestro-session.cjs");
+const fs = require("fs");
+const path = require("path");
+const { readStdin, projectOwnsHook, enclosingProjectRoot } = require("./lib/maestro-session.cjs");
 const { checkRuntime, INSTRUCTIONS } = require("./maestro-check-runtime.cjs");
 
 /** The orchestrator skill's own command/skill id. A project skill, so never plugin-namespaced. */
@@ -92,6 +94,19 @@ async function forkNotice(projectDir) {
   }
 }
 
+/**
+ * `190`: the project to check. `cwd` may be any folder inside it, so: the first of the checkout (or
+ * folder) enclosing `cwd`, CLAUDE_PROJECT_DIR and `cwd` that holds a maestro.json; with none, the
+ * enclosing checkout, else `cwd`.
+ */
+function projectDirFor(cwd) {
+  const enclosing = enclosingProjectRoot(cwd);
+  const installed = [enclosing, process.env.CLAUDE_PROJECT_DIR, cwd].find(
+    (dir) => dir && fs.existsSync(path.join(dir, ".claude", "maestro.json"))
+  );
+  return installed || enclosing || cwd;
+}
+
 /** Emit `text` as context for this event, which is not the same call on both. */
 function inject(event, text) {
   if (event === "PreToolUse") {
@@ -124,8 +139,10 @@ function inject(event, text) {
   if (projectOwnsHook(__filename, cwd, p.hook_event_name)) process.exit(0);
 
   let result;
+  let projectDir = cwd;
   try {
-    result = checkRuntime(cwd);
+    projectDir = projectDirFor(cwd);
+    result = checkRuntime(projectDir);
   } catch {
     process.exit(0); // a check that cannot answer must not block the orchestrator
   }
@@ -148,7 +165,7 @@ function inject(event, text) {
     // instruction to run /maestro-update (that would downgrade); one line for the user instead.
     lines.push(result.notice);
   }
-  const forks = await forkNotice(cwd);
+  const forks = await forkNotice(projectDir);
   if (forks) lines.push(forks);
 
   // `continue` with nothing forked says nothing at all, which is the case this hook exists for.

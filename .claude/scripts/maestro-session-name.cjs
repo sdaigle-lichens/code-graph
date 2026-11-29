@@ -17,18 +17,20 @@
 //   SessionStart       re-applies the recorded name on every start/resume, re-deriving it from the
 //                      claim or epic that recorded it when the session directory was swept.
 //
-// A custom title the user set (`--name`, `/rename`) is respected and recorded instead. No session
-// id, no `.claude/maestro.json`, or any failure at all: no output, exit 0.
+// A custom title the user set (`--name`, `/rename`) is respected and recorded instead. The project
+// is resolved by sessionProjectDir (the session's cwd may be a subfolder or another checkout). No
+// session id, no `.claude/maestro.json`, or any failure at all: no output, exit 0.
 
 const path = require("path");
 const {
   readStdin,
-  projectOwnsHook,
+  pluginCopyStandsDown,
   resolveSessionId,
   entranceRoleFor,
   promptEntranceRole,
   noteEntrance,
   titleFor,
+  sessionProjectDir,
 } = require("./lib/maestro-session.cjs");
 
 /** The entrance this payload is, or null: `worker` for /maestro, `manager` for /maestro-manager. */
@@ -62,15 +64,18 @@ function entranceOf(p) {
   const cwd = p.cwd || process.env.CLAUDE_PROJECT_DIR || "";
   if (!cwd) process.exit(0);
 
-  // The plugin's copy stands down when the project registers its own copy of this hook.
-  if (projectOwnsHook(__filename, cwd, event)) process.exit(0);
-
   const sessionId = resolveSessionId(p);
   if (!sessionId) process.exit(0);
-  const claudeDir = path.join(cwd, ".claude");
 
   let title = null;
   try {
+    const projectDir = sessionProjectDir(cwd, sessionId, process.env.CLAUDE_PROJECT_DIR);
+    if (!projectDir) process.exit(0);
+    // The plugin's copy stands down when a project copy of this hook runs for this payload; the
+    // project copy never does, even when the record sits in another checkout than its own.
+    const where = { cwd, recordDir: projectDir, projectDirEnv: process.env.CLAUDE_PROJECT_DIR };
+    if (pluginCopyStandsDown(__filename, where, event)) process.exit(0);
+    const claudeDir = path.join(projectDir, ".claude");
     if (role) noteEntrance(claudeDir, sessionId, role);
     if (event === "UserPromptSubmit" || event === "SessionStart") title = titleFor(claudeDir, p);
   } catch {

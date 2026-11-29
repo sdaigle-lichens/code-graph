@@ -335,6 +335,21 @@ function collectReportContext(cfg, projectDir, agentType) {
     );
   }
 
+  // `189`: a containerized worker's view of the host's files can be stale. Said to every dispatched
+  // agent, resumed runs included; the orchestrator reads the same rule in its Step 2.
+  if (
+    String(process.env.MAESTRO_WORKER_RUNTIME || "")
+      .trim()
+      .toLowerCase() === "docker"
+  ) {
+    parts.push(
+      `Containerized worker: don't trust what you read from the main checkout about the host. A file the host replaced by rename can still show its old content here.\n` +
+        `- Do not rely on the main checkout's git state (\`git status\`, \`log\`, \`HEAD\`, branch \`main\`) or on the files in its \`.claude/maestro-tasks/\`, \`status.json\` and task files included. Never hand-edit \`status.json\`.\n` +
+        `- Run your own \`git\` only in your task worktree. Wherever you would name \`main\` (a diff, a log, a comparison), even from the worktree, use the commit in \`MAESTRO_WORKER_BASE\`: the host's default-branch commit when the container was launched, which does not move afterwards. If it is unset, say so instead of guessing.\n` +
+        `- If a task file or a status looks outdated or contradicts your dispatch, report that to the agent that launched you.`
+    );
+  }
+
   const result = cfg && cfg.version === 3 ? collect(cfg, sess ? sess.state : null, agentType) : null;
 
   // Team meeting: null unless this session runs one AND lists this agent type as a participant.

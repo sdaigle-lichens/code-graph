@@ -2,7 +2,8 @@
 // PreToolUse hook (matcher: Write|Edit|MultiEdit|NotebookEdit). Also refuses, for ANY caller, a
 // write into the main checkout while the session runs its task in a git worktree (`082`; logic in
 // apps/maestro/src/core/worktree-write-guard.ts). Its original job — confines the reviewer and
-// refactor agents' file writes to `<cwd>/.claude/channels/<scope>/`, this session's own channel
+// refactor agents' file writes to `<project>/.claude/channels/<scope>/` (the project resolved from
+// any folder inside it, `190`; apps/maestro/src/core/gate-project.ts), this session's own channel
 // scope (`144`, resolved here from the session, never from the agent), so they can hand a payload
 // to the next agent without being able to modify code, docs or config, or another session's lanes.
 // In a worktree session (`147`) the worktree check also confines EVERY caller's channel writes to
@@ -32,15 +33,17 @@
 const path = require("path");
 const {
   readStdin,
-  readJson,
   checkChannelWrite,
   isChannelOnlyAgent,
-  resolveSessionPaths,
   meetingFor,
   meetingDirFor,
   checkWorktreeWrite,
-  channelScopeOf,
+  channelScopeFromState,
   resolveSessionId,
+  projectRootCandidates,
+  locateSessions,
+  enclosingProjectRoot,
+  isInMaestroRun,
 } = require("./lib/maestro-session.cjs");
 
 (async () => {
@@ -54,12 +57,27 @@ const {
   let verdict;
   let participant = false;
   try {
+    // `190`: `cwd` may be any folder inside the project, so the session is looked up, never assumed
+    // to live under `<cwd>/.claude`.
+    const id = resolveSessionId(p);
+    const sessions = p.cwd
+      ? locateSessions(projectRootCandidates([p.cwd, process.env.CLAUDE_PROJECT_DIR]), id).sessions
+      : [];
+    const session =
+      sessions.find((s) => s.state.worktree) ??
+      sessions.find((s) => s.state.active_task) ??
+      sessions.find((s) => isInMaestroRun(s.state)) ??
+      sessions[0];
+    const state = session ? session.state : null;
+    const projectDir = p.cwd ? (session?.root ?? enclosingProjectRoot(p.cwd) ?? p.cwd) : "";
+    const channelScope = p.cwd ? channelScopeFromState(state, id) : null;
+
     let meetingDir = null;
-    if (p.agent_type && p.cwd) {
-      const sess = resolveSessionPaths(path.join(p.cwd, ".claude"), p);
-      if (sess && meetingFor(readJson(sess.state), p.agent_type)) {
+    if (p.agent_type) {
+      const meeting = sessions.find((s) => meetingFor(s.state, p.agent_type));
+      if (meeting) {
         participant = true;
-        meetingDir = meetingDirFor(sess.dir);
+        meetingDir = meetingDirFor(path.dirname(meeting.statePath));
       }
     }
     // A session running its task in a git worktree may not write into the main checkout (`082`).
@@ -70,8 +88,6 @@ const {
     let worktreeMainRoot = null;
     try {
       if (p.cwd) {
-        const sess = resolveSessionPaths(path.join(p.cwd, ".claude"), p);
-        const state = sess ? readJson(sess.state) : null;
         const mr = state && state.worktree && state.worktree.main_root;
         if (typeof mr === "string" && mr) worktreeMainRoot = mr;
         worktreeVerdict = checkWorktreeWrite({
@@ -80,7 +96,7 @@ const {
           toolInput: p.tool_input,
           worktree: state && state.worktree,
           // `147`: in a worktree session EVERY caller is confined to its own channel scope.
-          channelScope: state && state.worktree ? channelScopeOf(p.cwd, resolveSessionId(p)) : null,
+          channelScope: state && state.worktree ? channelScope : null,
         });
       }
     } catch {
@@ -88,13 +104,13 @@ const {
     }
     verdict = checkChannelWrite({
       cwd: p.cwd || "",
+      projectDir,
       agentType: p.agent_type,
       toolName: p.tool_name,
       toolInput: p.tool_input,
       meetingDir,
       worktreeMainRoot,
-      // Only a confined agent needs it; resolved lazily so nobody else pays for the session read.
-      channelScope: p.cwd && isChannelOnlyAgent(p.agent_type) ? channelScopeOf(p.cwd, resolveSessionId(p)) : null,
+      channelScope: isChannelOnlyAgent(p.agent_type) ? channelScope : null,
     });
     if (verdict.allow) verdict = worktreeVerdict;
   } catch (err) {

@@ -34,12 +34,14 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 var maestro_worker_runtime_exports = {};
 __export(maestro_worker_runtime_exports, {
   CONTAINER_APPROVALS_DIR: () => CONTAINER_APPROVALS_DIR,
-  CONTAINER_SETTINGS_OVERRIDE: () => CONTAINER_SETTINGS_OVERRIDE,
   EMPTY_TOOLCHAIN: () => EMPTY_TOOLCHAIN,
+  GIT_REQUIRED_DIRS: () => GIT_REQUIRED_DIRS,
+  GIT_WRITABLE_PATHS: () => GIT_WRITABLE_PATHS,
   KNOWN_HOOK_PACKAGES: () => KNOWN_HOOK_PACKAGES,
   PROJECT_LABEL: () => PROJECT_LABEL,
   READONLY_PATHS: () => READONLY_PATHS,
   TAG_INPUTS_LABEL: () => TAG_INPUTS_LABEL,
+  WORKER_BASE_ENV: () => WORKER_BASE_ENV,
   WORKER_IMAGE_PREFIX: () => WORKER_IMAGE_PREFIX,
   WORKER_LOCK_REL: () => WORKER_LOCK_REL,
   WORKER_LOCK_TIMEOUT_MS: () => WORKER_LOCK_TIMEOUT_MS,
@@ -50,6 +52,7 @@ __export(maestro_worker_runtime_exports, {
   approvalsDir: () => approvalsDir,
   claudeJsonFor: () => claudeJsonFor,
   containerNameFor: () => containerNameFor,
+  containerSettingsOverride: () => containerSettingsOverride,
   describeLockHolder: () => describeLockHolder,
   detectHookPackages: () => detectHookPackages,
   detectToolchain: () => detectToolchain,
@@ -73,6 +76,7 @@ __export(maestro_worker_runtime_exports, {
   isMarketplaceExcluded: () => isMarketplaceExcluded,
   isProcessAlive: () => isProcessAlive,
   knownMarketplacesJsonFor: () => knownMarketplacesJsonFor,
+  liftReadBlock: () => liftReadBlock,
   managedSettingsJson: () => managedSettingsJson,
   missingImageMessage: () => missingImageMessage,
   missingPluginMessage: () => missingPluginMessage,
@@ -150,9 +154,20 @@ var READONLY_PATHS = [
   ".claude/settings.local.json",
   ".claude/scripts",
   ".claude/hooks",
+  ".git",
   ".git/hooks",
   ".git/config"
 ];
+var GIT_WRITABLE_PATHS = [
+  ".git/objects",
+  ".git/refs",
+  ".git/logs",
+  ".git/worktrees",
+  ".git/lfs",
+  ".git/rr-cache"
+];
+var GIT_REQUIRED_DIRS = [".git/objects", ".git/refs", ".git/logs", ".git/worktrees"];
+var WORKER_BASE_ENV = "MAESTRO_WORKER_BASE";
 var KNOWN_HOOK_PACKAGES = {
   "ts-morph": "28.0.0"
 };
@@ -175,13 +190,34 @@ function dockerLaunchCommandFor(name, filename, model) {
   const flag = model?.trim() ? ` --model ${shellQuote(model.trim())}` : "";
   return `node ${WORKER_RUNTIME_SCRIPT} run --name ${shellQuote(name)}${flag} ${shellQuote(rel)}`;
 }
+function isJsonObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function withoutReadBlock(settings) {
+  const permissions = settings.permissions;
+  if (!isJsonObject(permissions) || !("blockReadsOutsideWorkingDirectories" in permissions)) return null;
+  const { blockReadsOutsideWorkingDirectories: _block, ...kept } = permissions;
+  return { ...settings, permissions: kept };
+}
+function settingsText(settings) {
+  return `${JSON.stringify(settings, null, 2)}
+`;
+}
 function filterSettingsLocal(text) {
   const parsed = JSON.parse(text);
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))
-    throw new Error("settings.local.json is not a JSON object");
+  if (!isJsonObject(parsed)) throw new Error("settings.local.json is not a JSON object");
   const { hooks: _hooks, ...rest } = parsed;
-  return `${JSON.stringify(rest, null, 2)}
-`;
+  return settingsText(withoutReadBlock(rest) ?? rest);
+}
+function liftReadBlock(text) {
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const lifted = isJsonObject(parsed) ? withoutReadBlock(parsed) : null;
+  return lifted ? settingsText(lifted) : null;
 }
 function workerMounts(input) {
   const { repoRoot } = input;
@@ -192,7 +228,12 @@ function workerMounts(input) {
       if (input.filteredSettingsLocal) mounts.push({ source: input.filteredSettingsLocal, target, readonly: true });
       continue;
     }
-    if (input.exists(target)) mounts.push({ source: target, target, readonly: true });
+    const copy = rel === ".claude/settings.json" ? input.filteredSettings : null;
+    if (input.exists(target)) mounts.push({ source: copy || target, target, readonly: true });
+  }
+  for (const rel of GIT_WRITABLE_PATHS) {
+    const target = import_node_path3.default.join(repoRoot, rel);
+    if (input.exists(target)) mounts.push({ source: target, target, readonly: false });
   }
   if (input.worktreePath) mounts.push({ source: input.worktreePath, target: input.worktreePath, readonly: false });
   if (input.approvalsDir) mounts.push({ source: input.approvalsDir, target: CONTAINER_APPROVALS_DIR, readonly: true });
@@ -201,10 +242,12 @@ function workerMounts(input) {
 function mountArg(m) {
   return `${m.source}:${m.target}${m.readonly ? ":ro" : ""}`;
 }
-var CONTAINER_SETTINGS_OVERRIDE = JSON.stringify({
-  permissions: { blockReadsOutsideWorkingDirectories: false },
-  sandbox: { enabled: false }
-});
+function containerSettingsOverride(worktreePath) {
+  return JSON.stringify({
+    ...worktreePath ? { permissions: { additionalDirectories: [worktreePath] } } : {},
+    sandbox: { enabled: false }
+  });
+}
 function containerNameFor(name) {
   return `maestro-worker-${name.replace(/[^A-Za-z0-9_.-]/g, "-")}`;
 }
@@ -213,11 +256,13 @@ function workerRunArgs(o) {
   args.push("-e", "CLAUDE_CODE_OAUTH_TOKEN", "-e", `${WORKER_RUNTIME_ENV}=docker`);
   if (o.mounts.some((m) => m.target === CONTAINER_APPROVALS_DIR))
     args.push("-e", `${APPROVALS_DIR_ENV}=${CONTAINER_APPROVALS_DIR}`);
+  if (o.baseCommit) args.push("-e", `${WORKER_BASE_ENV}=${o.baseCommit}`);
   const id = o.gitIdentity;
   if (id?.name) args.push("-e", `GIT_AUTHOR_NAME=${id.name}`, "-e", `GIT_COMMITTER_NAME=${id.name}`);
   if (id?.email) args.push("-e", `GIT_AUTHOR_EMAIL=${id.email}`, "-e", `GIT_COMMITTER_EMAIL=${id.email}`);
   for (const m of o.mounts) args.push("-v", mountArg(m));
-  args.push("-w", o.repoRoot, o.tag, "claude", "-n", o.name, "--settings", CONTAINER_SETTINGS_OVERRIDE);
+  const settings = containerSettingsOverride(worktreeMountPath(o.repoRoot, import_node_path3.default.basename(o.taskRel)));
+  args.push("-w", o.repoRoot, o.tag, "claude", "-n", o.name, "--settings", settings);
   if (o.model?.trim()) args.push("--model", o.model.trim());
   args.push(`/maestro ${o.taskRel}`);
   return args;
@@ -903,12 +948,14 @@ function acquireWorkerLock(dir, opts) {
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   CONTAINER_APPROVALS_DIR,
-  CONTAINER_SETTINGS_OVERRIDE,
   EMPTY_TOOLCHAIN,
+  GIT_REQUIRED_DIRS,
+  GIT_WRITABLE_PATHS,
   KNOWN_HOOK_PACKAGES,
   PROJECT_LABEL,
   READONLY_PATHS,
   TAG_INPUTS_LABEL,
+  WORKER_BASE_ENV,
   WORKER_IMAGE_PREFIX,
   WORKER_LOCK_REL,
   WORKER_LOCK_TIMEOUT_MS,
@@ -919,6 +966,7 @@ function acquireWorkerLock(dir, opts) {
   approvalsDir,
   claudeJsonFor,
   containerNameFor,
+  containerSettingsOverride,
   describeLockHolder,
   detectHookPackages,
   detectToolchain,
@@ -942,6 +990,7 @@ function acquireWorkerLock(dir, opts) {
   isMarketplaceExcluded,
   isProcessAlive,
   knownMarketplacesJsonFor,
+  liftReadBlock,
   managedSettingsJson,
   missingImageMessage,
   missingPluginMessage,

@@ -164,6 +164,9 @@ function placeConditionLabels(workflow, skillCount = () => 0) {
 // src/core/manager-review-label.ts
 var MANAGER_DIRECTION_CHANGE_LABEL = "manager requested direction change";
 
+// src/core/scribe-test-label.ts
+var SCRIBE_TEST_FOLLOWUP_LABEL = "test change needed that scribe cannot make";
+
 // src/core/seed.ts
 var CORE_INSTANCES = [
   { name: "test", agent: "test", loaded_skills: [], referenced_skills: [] },
@@ -251,6 +254,7 @@ function buildWorkflow(name, kind, impl, skillCount = () => 0) {
   edges.push(
     c("reviewer", "refactor", "FAIL: code pattern violation or code redundancy"),
     c("reviewer", "test", "FAIL: a test"),
+    c("scribe", "test", SCRIBE_TEST_FOLLOWUP_LABEL),
     ...reviewerCode,
     c("refactor", "scribe", "finding is a recurring pattern an agent should know going forward"),
     ...refactorCode,
@@ -311,6 +315,7 @@ function buildTestsWorkflow(name, impl, skillCount = () => 0) {
   const side = sideTracker(nodes);
   const c = (from, to, label) => cond(from, to, label, side(from, to));
   edges.push(c("reviewer", "refactor", "FAIL: a finding big enough to delegate to the refactor agent"));
+  edges.push(c("scribe", "test", SCRIBE_TEST_FOLLOWUP_LABEL));
   if (impl.length === 1) {
     edges.push(c("test", impl[0], TEST_FAIL_LABEL));
     edges.push(c("reviewer", impl[0], "FAIL: a simple code fix found while testing"));
