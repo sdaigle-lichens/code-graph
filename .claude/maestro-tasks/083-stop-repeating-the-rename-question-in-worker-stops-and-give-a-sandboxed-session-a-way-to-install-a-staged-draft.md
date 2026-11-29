@@ -30,3 +30,7 @@ Two smaller snags from the Maestro worker trials. First: the Stop/SubagentStop `
 
 - "To finish" is built by `toFinishSection` in update-staging.ts: name the new install-staged command there.
 - If `installStaged` throws part-way (for example the rmSync of the staging directory after the record advanced), "To finish" can list a concept that was already stamped, which costs one extra minor bump. Consider wrapping that rmSync.
+
+## Notes from 082
+
+- 082 adds a second hook notice: the `git rm --cached …` untrack command, shown once per HEAD (recorded in `.update-skills.tracked`) and suppressed in a SubagentStop. Put it and the rename question behind one shared gate (once per HEAD; never in a SubagentStop, a non-interactive session, or one the hook input marks as a subagent), reusing 082's once-per-HEAD record pattern.
