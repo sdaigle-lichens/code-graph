@@ -28,3 +28,10 @@ In maestro, the hook-started update run left its results uncommitted on main, an
 ## Blocked by
 
 - `081-make-the-unattended-update-session-able-to-run-code-graph-after-a-plugin-update-and-leave-an-incomplete-run-finishable.md`
+
+## Notes from 081 (merged in d3ca29a)
+
+- Since 081, `runUpdate` (update-run.ts) is one outer try/finally, and the run's result is decided only in `isComplete()`. Gate the commit on that function, not on a second copy of the rule.
+- "To finish" (`toFinishSection` in update-staging.ts) is the report's last section; the commit line or the "left uncommitted because …" line goes before it.
+- A throw in `pendingRenamesSection` still loses the whole report: give it its own try while you are in that code.
+- `state.refused` now also holds runner and install errors, and its doc comment is stale: fix the comment if you touch it.

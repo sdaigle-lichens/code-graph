@@ -25,3 +25,8 @@ Two smaller snags from the Maestro worker trials. First: the Stop/SubagentStop `
 ## Blocked by
 
 - `082-commit-a-complete-unattended-update-run-s-own-files-and-keep-the-run-s-state-files-out-of-git.md`
+
+## Notes from 081 (merged in d3ca29a)
+
+- "To finish" is built by `toFinishSection` in update-staging.ts: name the new install-staged command there.
+- If `installStaged` throws part-way (for example the rmSync of the staging directory after the record advanced), "To finish" can list a concept that was already stamped, which costs one extra minor bump. Consider wrapping that rmSync.

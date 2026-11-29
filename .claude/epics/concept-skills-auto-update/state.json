@@ -96,6 +96,21 @@
       "file": "inbox/r002-080-stamp-a-concept-without-starting-a-headless-claude-run-when-its-skill-md-already-moved-with-the-code.md",
       "at": "2026-11-29T14:18:51.224Z",
       "by": "concept-skills-auto-update-manager"
+    },
+    {
+      "kind": "report",
+      "id": "r003",
+      "task": "081-make-the-unattended-update-session-able-to-run-code-graph-after-a-plugin-update-and-leave-an-incomplete-run-finishable.md",
+      "file": "inbox/r003-081-make-the-unattended-update-session-able-to-run-code-graph-after-a-plugin-update-and-leave-an-incomplete-run-finishable.md",
+      "at": "2026-11-29T14:14:05.452Z",
+      "from": "concept-skills-auto-update-081"
+    },
+    {
+      "kind": "ack",
+      "id": "r003",
+      "file": "inbox/r003-081-make-the-unattended-update-session-able-to-run-code-graph-after-a-plugin-update-and-leave-an-incomplete-run-finishable.md",
+      "at": "2026-11-29T14:36:40.877Z",
+      "by": "concept-skills-auto-update-manager"
     }
   ]
 }

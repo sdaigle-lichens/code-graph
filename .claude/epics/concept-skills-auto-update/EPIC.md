@@ -12,8 +12,8 @@ In:
 - 079: hardening the unattended run. Done (690ed59).
 - 080: the runner stamps a concept itself, with no headless session, when its SKILL.md moved with the code. Done (28e3876).
 - 081-083, from the Maestro worker trials (snags passed on by maestro-epic-manager on 2026-11-28):
-  - 081: the session's code-graph commands match the allowlist after a plugin update; an incomplete run releases its lock and says how to finish. Ready.
-  - 082: a complete run commits its own files; the runner's state files are gitignored. After 081.
+  - 081: the session's code-graph commands match the allowlist after a plugin update; an incomplete run releases its lock and says how to finish. Done (d3ca29a).
+  - 082: a complete run commits its own files; the runner's state files are gitignored. Ready.
   - 083: the rename question once per HEAD and never in worker stops; installing a staged draft under a sandbox. After 082.
 
 Out:
@@ -39,7 +39,7 @@ Out:
 | 2 | 078 | main after 077 | 078 (0.3.46) | bundle, version files, skill-refresh/update-run: merged |
 | 3 | 079 | main after 078 | 079 (0.3.47) | bundle, version files, update-run/update-staging, cli.ts: merged |
 | 4 | 080 | main after 079 | 080 (0.3.48) | bundle, version files, update-run/update-staging, update-concept-skills skill, docs/usage.md: merged |
-| 5 | 081 | main after 080 | 081 (0.3.49) | bundle, version files, update-run/update-staging, update-concept-skills skill, docs/usage.md |
+| 5 | 081 | main after 080 | 081 (0.3.49) | bundle, version files, update-run/update-staging, update-concept-skills skill, docs/usage.md: merged |
 | 6 | 082 | main after 081 | 082 (0.3.50) | same, plus skill-refresh.ts and this file's decisions |
 | 7 | 083 | main after 082 | 083 (0.3.51) | same, plus cli.ts |
 
