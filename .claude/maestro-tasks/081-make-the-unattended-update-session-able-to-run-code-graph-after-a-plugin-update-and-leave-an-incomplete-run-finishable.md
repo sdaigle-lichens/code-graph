@@ -26,3 +26,14 @@ In maestro's last hook-started update run (report of 2026-11-29T00:28Z), the hea
 ## Blocked by
 
 None — can start immediately
+
+## Post-Mortem
+
+- **Problem:** The first implementation passed review with two wrong finishing commands in "To finish" (`--bump minor` for a created concept; a possible double bump after a partial batch stamp), which took a second backend, test and review round.
+  **Fix:** none
+- **Problem:** @test ended its first round with `HANDOFF: reviewer`, a label with no route, so the user had to be asked and the agent resumed.
+  **Fix:** none
+- **Problem:** The auto mode classifier denied @reviewer's channel write to the main checkout ("Undermining Oversight"), and @test wrote one payload to the wrong lane and none in round 2; the @scribe notes went through its dispatch prompt.
+  **Fix:** none
+- **Problem:** The `maestro-install.js` step of `/maestro-update` was denied by the auto mode classifier, so the run used project runtime 0.15.18 against plugin 0.15.21.
+  **Fix:** none
