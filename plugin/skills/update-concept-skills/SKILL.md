@@ -67,6 +67,12 @@ concept list (`create-concept-skills`) always ask the user; this mode never crea
   line (a session-started run, such as the Maestro scribe), claim and finish as above.
 - **Scope**: the concepts you were given (the hook passes the ones behind HEAD; the scribe passes the
   ones its task touched). Do not widen it to the whole list; the Stop hook catches the rest.
+- **What starts the hook's run**: a concept behind HEAD at a stop (at most one run per interval). A behind
+  concept that a branch checked out in another worktree is changing (its SKILL.md or a file under its
+  globs) is held back: it is not in your scope, so leave it alone; the runner installs nothing you stage
+  for it and drops that draft. The hook's message and report name it, and a later stop selects it once that
+  worktree is gone or merged. When every behind concept is held back, no run starts. A session's own run is
+  not filtered this way.
 - **Step 5 is not a stop.** Revisions, additions and removals are applied in step 6 without asking:
   - **Add** a concept for a directory of core code that no glob covers (a new top-level directory under
     a source root, not a single stray file): new `concepts.<key>` with `globs` and `skill`, a lean
@@ -116,7 +122,8 @@ concept list (`create-concept-skills`) always ask the user; this mode never crea
   unchanged, to the target it names (Read the target first), then run the same commands. Do not replay the
   differences with Edit. `--print` shows the paths and commands without writing. Exit 1 with `changed since
   the draft ... was staged` (also under `--print`) = the SKILL.md moved on after the draft: do not Write the
-  staged file over it; carry over by hand only what it still lacks. A `stale-draft check skipped` line = nothing
+  staged file over it; carry over by hand only what it still lacks, then run the stamp, `extract` and
+  `apply` that message names (do not retry `--install-staged`: it refuses again). A `stale-draft check skipped` line = nothing
   could be compared: before installing, check yourself that the SKILL.md did not move on after the draft.
 - **Never advance the record over a failure.** When any in-scope concept's revision or stamp was not
   written (a blocked edit, a stamp exit 9 you could not apply, a failed command), stamp nothing for that

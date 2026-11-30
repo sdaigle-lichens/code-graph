@@ -186,10 +186,11 @@ someone applies it, but the hook asks only once per HEAD, and only a stop somebo
 **Notices for a person**); `refresh-skills` run by hand names it every time. Measured on a copy of a 16-concept repo (0.3.30): 0.07 s with no change,
 about 15 s to refresh 11 concepts (about 1.4 s per concept).
 
-**Notices for a person (0.3.52).** Two hook messages ask you to do something: the rename question above and
-the command that untracks state files (below). Each is shown at most **once per HEAD** (a later stop at a
-new commit may show it again; the records are `.refresh-skills.renames` and `.update-skills.tracked` beside
-the lock) and never at a stop nobody can answer: a **SubagentStop**; a hook input with an `agent_id` (a
+**Notices for a person (0.3.52).** Three hook messages are meant for you: the rename question above, the
+command that untracks state files and, since 0.3.55, the concepts held back when they leave no update run to
+start (both below). Each is shown at most **once per HEAD** (a later stop at a new commit may show it again;
+the records are `.refresh-skills.renames`, `.update-skills.tracked` and `.update-skills.held` beside the
+lock) and never at a stop nobody can answer: a **SubagentStop**; a hook input with an `agent_id` (a
 subagent) or `permission_mode: "dontAsk"`; an unattended update run; or a non-interactive session
 (`CLAUDE_CODE_SESSION_ATTENDED=0`, or a `CLAUDE_CODE_ENTRYPOINT` starting `sdk-`, as for `claude -p`; Claude
 Code sets these two without documenting them, so a session that sets neither counts as interactive). Such a
@@ -255,7 +256,36 @@ was left uncommitted (see "The commit" below). No run starts when:
   or `refresh-skills --hook --update-interval <minutes>`);
 - HEAD is the one already checked, the repo is not a git repository, or `claude` is not on `PATH`;
 - `CODE_GRAPH_AUTO_UPDATE=0` (also `false`, `off`, `no`), or the hook runs inside an unattended run
-  (`CODE_GRAPH_UNATTENDED=1`).
+  (`CODE_GRAPH_UNATTENDED=1`);
+- every concept behind HEAD is held back for another worktree (below).
+
+**Held back for another worktree (0.3.55).** Before a hook-started run claims its concepts, the hook lists
+the repository's worktrees (`git worktree list --porcelain`, read-only). For every other worktree with a
+branch checked out, it takes the files that branch changed since its merge base with HEAD
+(`git diff --name-only HEAD...<branch>`). A behind concept whose SKILL.md or globs (matched by git, as for
+"behind HEAD") one of them matches is left out of the run: revising it here would conflict with that branch at
+merge time. The hook's message and the run's report each carry one line per held-back concept:
+
+```
+scribe-pipeline held back: task-085 (../code-graph-task-085) changes it
+```
+
+The path is relative to the project root; several branches are named on the same line. When every behind
+concept is held back, no run starts and nothing is claimed: the hook prints those lines as a notice for a
+person (above), once per HEAD and never at a SubagentStop (recorded in `.update-skills.held`), and
+`.update-skills.head` is not written, so a later stop asks again. Once the
+worktree is removed, or the branch no longer differs, the concept is selected. After a merge it is still
+behind, since the branch's `last-update` commit does not have the other side's commits as ancestors, so the
+next run picks those changes up on the merged skill. Only committed changes on a checked-out branch count: a
+plain local branch, a detached or prunable worktree, the current worktree and a branch with no merge base
+hold nothing back. A failing git command holds nothing back for what it was asked about and adds one
+`worktree check:` line to the hook message and the report; it never stops the trigger. "Other worktree"
+includes the main checkout when the stop happens in a task worktree. A session's own run
+(`--claim-update`) and the commands you type are not affected.
+
+The run's install skips a manifest entry for a concept held back when the run was claimed: nothing is
+installed or stamped for it, its staged draft is removed, and the report says
+`<concept> held back: staged draft not installed`. That alone does not make the run incomplete.
 
 Before it starts `claude`, the runner checks each concept behind HEAD with plain git (no model): when
 every commit since its `last-update` that touched the concept's mapped files also touched its SKILL.md,
@@ -329,7 +359,7 @@ files, so a run's commit never starts the next run.
 
 **State files stay out of git.** code-graph writes a `.gitignore` in the directory that holds its state
 (next to `graph.db`) listing `.update-skills.head`, `.update-skills.json`, `.update-skills.baseline.json`, `.refresh-skills.lock*`,
-`.update-skills.tracked`, `.refresh-skills.renames`, `update-staging/`, `update-skills-report.md`, `ambiguous-renames.json`,
+`.update-skills.tracked`, `.refresh-skills.renames`, `.update-skills.held`, `update-staging/`, `update-skills-report.md`, `ambiguous-renames.json`,
 `deleted/` and `graph.db*`. It is created when missing and only appended to; your own lines are kept. The
 folder itself stays tracked, so `.ast.json` and `.enriched.json` can be committed. The new `.gitignore` goes
 into the next run's commit when code-graph's lines for that directory are its only change and you have
@@ -337,7 +367,7 @@ nothing staged for it (a staged change or removal is left as you staged it). If 
 project root, the state files live there and the lines are appended to the project's own root `.gitignore`.
 In the root, where any other name may be yours, only the runner's own file names count as state files
 (`.update-skills.head`, `.update-skills.json`, `.update-skills.baseline.json`, `.update-skills.tracked`,
-`.refresh-skills.renames`, `.refresh-skills.lock`,
+`.refresh-skills.renames`, `.update-skills.held`, `.refresh-skills.lock`,
 `ambiguous-renames.json`, `update-skills-report.md`): no directory and not `graph.db*`, which you ignore
 yourself.
 
@@ -392,7 +422,10 @@ as before, with a `stale-draft check skipped` line in "Installed by the runner".
 records the installed content, and a run that resets or removes the staging directory removes the record.
 When the SKILL.md has changed since (a stamp, an edit, a commit, including one made while the session ran)
 and differs from the draft, the command exits 1, writes nothing and says so, with `--print` too: compare the
-two files and carry over by hand what is still missing. Without a usable record (missing, not JSON, no entry
+two files and carry over by hand what is still missing, then run the commands the refusal prints (0.3.55):
+the same `skills stamp <concept> --bump ...`, `extract` and `apply` lines as after a successful install, in
+the same command form, with the "if the stamp exits 9" line. Running `--install-staged` again would refuse
+again. "To finish" names both paths for a concept left at step `install`. Without a usable record (missing, not JSON, no entry
 for the concept or its skill path: a draft staged by an earlier version, a changed `skill` path) nothing can
 be compared: the output has a `stale-draft check skipped: <why>` line and the draft replaces whatever is
 there. A runner that cannot write the record says so in the report header (`stale-draft check:`). A runner

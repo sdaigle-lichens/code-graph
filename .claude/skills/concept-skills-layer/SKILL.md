@@ -56,6 +56,10 @@ itself (no `claude -p` session) and reports them under "Stamped without a sessio
 
 `behindOnlyBySubject(projectRoot, concepts, prefix)` (`skills/report.ts`) returns the concepts whose every commit since `last-update` that touched their globs has a subject starting with `prefix`. `conceptsBehindHead` (`scribe/update-run.ts`) drops those for the runner's `COMMIT_SUBJECT` prefix, so the run's own commit does not start the next run. `skills status` still counts those commits.
 
+`globPathspecs(globs)` (`skills/report.ts`) turns a concept's globs into git `:(glob)` pathspecs. It is the one way a
+changed file is matched to a concept through git: `gitWindow`, `mappedFiles`, `selfStampable`, `behindOnlyBySubject` and
+the hook's held-back check (`scribe/worktree-holdback.ts`, task 087) all use it.
+
 `skills status --summary` (implies JSON) is the compact form the update flows read: `summarizeStatus`
 in `skills/report.ts` keeps only `head`, `list {v, at, commits}` and per concept `id, v, at, commits,
 files, graph? {vertices, enriched, changed, stale}`; `commits: null` = window not countable.
