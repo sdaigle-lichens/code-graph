@@ -2,7 +2,8 @@
  * CLI-side refusals for the unattended update run (task 079). The headless run is marked by
  * `CODE_GRAPH_UNATTENDED` (set by the runner, inherited by the `claude -p` session and its Bash calls).
  * Under the marker, `enrich prune --yes`, `delete-concept --yes` (without `--keep-enriched`, the run's own
- * removal) and a `--root` outside the run's project exit 1 with one stderr line and write nothing. No
+ * removal), `refresh-skills --install-staged` (without `--print`: the runner installs what the session
+ * staged) and a `--root` outside the run's project exit 1 with one stderr line and write nothing. No
  * imports beyond node:fs/node:path, so the CLI can run it before any command loads.
  */
 import { realpathSync } from "node:fs";
@@ -24,10 +25,13 @@ function real(p: string): string {
   }
 }
 
-/** Why `command` must not run unattended, or null. `command` is `enrich prune`, `delete-concept` or `root`. */
+/**
+ * Why `command` must not run unattended, or null. `command` is `enrich prune`, `delete-concept`,
+ * `install-staged` or `root`.
+ */
 export function unattendedRefusal(
-  command: "enrich prune" | "delete-concept" | "root",
-  o: { yes?: boolean; keepEnriched?: boolean; root?: string },
+  command: "enrich prune" | "delete-concept" | "install-staged" | "root",
+  o: { yes?: boolean; keepEnriched?: boolean; print?: boolean; root?: string },
   env: NodeJS.ProcessEnv = process.env,
   cwd: string = process.cwd()
 ): string | null {
@@ -37,6 +41,9 @@ export function unattendedRefusal(
   }
   if (command === "delete-concept" && o.yes && !o.keepEnriched) {
     return "delete-concept --yes is refused in an unattended run without --keep-enriched (the enriched file is unrecoverable)";
+  }
+  if (command === "install-staged" && !o.print) {
+    return "refresh-skills --install-staged is refused in an unattended run (the runner installs the staged files)";
   }
   if (command === "root" && o.root) {
     const project = real(env[UNATTENDED_ROOT_ENV] || env.CLAUDE_PROJECT_DIR || cwd);

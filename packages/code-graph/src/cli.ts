@@ -7,13 +7,13 @@ process.on("warning", (w) => {
   if (w.name !== "ExperimentalWarning") console.warn(w);
 });
 
-import { statSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { Command } from "commander";
 import { batchFailureSummary, ReportedError, resolveConceptArgs, runConceptBatch } from "./concept-batch.js";
-import { resolveStartDir, tryLoadConfig } from "./config.js";
+import { dbPathFor, resolveStartDir, tryLoadConfig } from "./config.js";
 import { refuseUnattended, unattendedRefusal } from "./scribe/unattended-guard.js";
-import { registerSkillsCommands } from "./skills/commands.js";
+import { EXIT_STAMP_NOT_WRITTEN, registerSkillsCommands } from "./skills/commands.js";
 import { ensureSqlite, STORE_COMMANDS } from "./sqlite-guard.js";
 import { packageRoot, packageVersion } from "./version.js";
 
@@ -72,9 +72,12 @@ program.option(
 program.hook("preAction", (thisCommand, action) => {
   const root = (thisCommand.opts() as { root?: string }).root;
   refuseUnattended(unattendedRefusal("root", { root }));
-  const o = action.opts() as { yes?: boolean; keepEnriched?: boolean };
+  const o = action.opts() as { yes?: boolean; keepEnriched?: boolean; print?: boolean; installStaged?: string };
   const name = action.name() === "prune" && action.parent?.name() === "enrich" ? "enrich prune" : action.name();
   if (name === "enrich prune" || name === "delete-concept") refuseUnattended(unattendedRefusal(name, o));
+  if (name === "refresh-skills" && o.installStaged !== undefined) {
+    refuseUnattended(unattendedRefusal("install-staged", o));
+  }
   try {
     const start = resolveStartDir(root);
     if (start !== process.cwd()) process.chdir(start);
@@ -335,6 +338,11 @@ program
     "claim the update-concept-skills run for this session (shares the hook's lock and interval); exit 14 when not claimed"
   )
   .option("--finish-update", "mark the claimed update-concept-skills run finished")
+  .option(
+    "--install-staged <concept>",
+    "write a concept's staged draft to its SKILL.md; exit 9 when the write is refused, with how to install it by hand"
+  )
+  .option("--print", "with --install-staged: print the paths and the follow-up commands, write nothing (exit 0)")
   .option("--run-update <token>", "internal: the detached runner the hook starts (holds the lock with <token>)")
   .option("--concepts <list>", "with --claim-update / --run-update: comma-separated concepts the run covers")
   .option("--update-interval <minutes>", "minimum minutes between update runs (default 60)", Number)
@@ -345,15 +353,51 @@ program
       claimUpdate?: boolean;
       finishUpdate?: boolean;
       runUpdate?: string;
+      installStaged?: string;
+      print?: boolean;
       concepts?: string;
       updateInterval?: number;
     }) => {
-      const { refreshSkills, hookMessage, hookCwd, hookEventName, readHookStdin, EXIT_RENAMES_DEFERRED } =
+      const { refreshSkills, hookMessage, gateRenameNotice, hookCwd, readHookStdin, EXIT_RENAMES_DEFERRED } =
         await import("./scribe/skill-refresh.js");
       const concepts = (opts.concepts ?? "")
         .split(",")
         .map((c) => c.trim())
         .filter(Boolean);
+      if (opts.print && opts.installStaged === undefined) {
+        console.error("refresh-skills failed: --print needs --install-staged <concept>");
+        process.exit(1);
+      }
+      if (opts.installStaged !== undefined) {
+        if (opts.hook || opts.json || opts.claimUpdate || opts.finishUpdate || opts.runUpdate) {
+          console.error("refresh-skills failed: --install-staged takes only --print");
+          process.exit(1);
+        }
+        const config = tryLoadConfig(process.cwd());
+        if (!config) {
+          console.error("refresh-skills failed: no scribe.config.json");
+          process.exit(5);
+        }
+        const { installStagedDraft, stagingDirFor } = await import("./scribe/update-staging.js");
+        const { unattendedCommand } = await import("./scribe/update-run.js");
+        const dbPath = dbPathFor(config);
+        try {
+          const result = await installStagedDraft({
+            config,
+            stagingDir: stagingDirFor(dirname(dbPath)),
+            id: opts.installStaged,
+            command: unattendedCommand(process.argv[1] ?? ""),
+            graph: existsSync(dbPath),
+            print: opts.print ?? false,
+          });
+          console.log(result.lines.join("\n"));
+          if (result.status === "refused") process.exitCode = EXIT_STAMP_NOT_WRITTEN;
+        } catch (err) {
+          console.error("refresh-skills failed:", (err as Error).message);
+          process.exit(1);
+        }
+        return;
+      }
       if (opts.runUpdate) {
         const { runUpdate } = await import("./scribe/update-run.js");
         try {
@@ -404,9 +448,11 @@ program
         // A hook never fails the stop: every outcome, errors included, is a message or silence.
         const stdin = readHookStdin();
         const cwd = hookCwd(stdin);
+        const { noticesAllowed } = await import("./scribe/hook-notice.js");
+        const allowed = noticesAllowed(stdin);
         const lines: string[] = [];
         try {
-          const message = hookMessage(await refreshSkills(cwd));
+          const message = hookMessage(gateRenameNotice(await refreshSkills(cwd), cwd, allowed));
           if (message) lines.push(message);
         } catch (err) {
           lines.push(`code-graph: refresh-skills failed: ${(err as Error).message}`);
@@ -416,7 +462,7 @@ program
           const { maybeStartUpdate, updateHookMessage } = await import("./scribe/update-run.js");
           const trigger = await maybeStartUpdate(cwd, {
             intervalMinutes: opts.updateInterval,
-            hookEvent: hookEventName(stdin),
+            noticesAllowed: allowed,
           });
           const message = updateHookMessage(trigger);
           if (message) lines.push(message);

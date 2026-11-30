@@ -16,9 +16,10 @@ import { randomBytes } from "node:crypto";
 import { existsSync, linkSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
-import { tryLoadConfig, type ScribeConfig } from "../config.js";
+import { dbPathFor, tryLoadConfig, type ScribeConfig } from "../config.js";
 import { readConceptSkill } from "./ast-output.js";
 import { EXIT_RENAMES_DEFERRED } from "./exit-codes.js";
+import { takeRenameNotice } from "./hook-notice.js";
 import { ensureStateIgnore } from "./state-ignore.js";
 
 // Defined in ./exit-codes.ts (shared with apply, which must not import this hook module); re-exported.
@@ -254,6 +255,20 @@ export function hookMessage(report: RefreshReport): string | null {
   return lines.length > 0 ? lines.join("\n") : null;
 }
 
+/**
+ * The report as this stop may show it: the deferred concepts (the rename question) stay only when the
+ * session can answer (`allowed`) and the current HEAD was not asked yet. The refresh already ran.
+ */
+export function gateRenameNotice(report: RefreshReport, cwd: string, allowed: boolean): RefreshReport {
+  if (!report.results.some((r) => r.status === "deferred")) return report;
+  const config = tryLoadConfig(cwd);
+  if (config) {
+    const dbPath = dbPathFor(config);
+    if (takeRenameNotice(allowed, config.configRoot, dirname(dbPath), basename(dbPath))) return report;
+  }
+  return { ...report, results: report.results.filter((r) => r.status !== "deferred") };
+}
+
 /** The hook's working directory: Claude Code's stdin payload `cwd`, else the project dir, else ours. */
 export function hookCwd(stdin: string, env: NodeJS.ProcessEnv = process.env): string {
   try {
@@ -263,16 +278,6 @@ export function hookCwd(stdin: string, env: NodeJS.ProcessEnv = process.env): st
     // not JSON (or empty): fall through
   }
   return env.CLAUDE_PROJECT_DIR || process.cwd();
-}
-
-/** The payload's `hook_event_name` (`Stop`, `SubagentStop`), or undefined. */
-export function hookEventName(stdin: string): string | undefined {
-  try {
-    const name = (JSON.parse(stdin) as { hook_event_name?: unknown }).hook_event_name;
-    return typeof name === "string" ? name : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 /** Reads all of stdin when it is piped (Claude Code closes it after the payload); "" for a TTY. */

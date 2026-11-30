@@ -145,6 +145,33 @@ describe("the install step on a complete run", () => {
   });
 });
 
+describe("a staging directory that cannot be removed after a complete install", () => {
+  it("the run stays complete and the lock is released; the report notes the directory left behind", async () => {
+    const calls: string[][] = [];
+    const r = await runOnce(
+      session((s) => stageRevisedAlpha(s)),
+      {
+        cli: recordingCli(calls, (args) => {
+          // Just before the repo-level stamp (the last step before the removal), the staged concept's folder
+          // becomes read-only: rmSync cannot unlink its SKILL.md. The stamp itself never reads staging.
+          if (args.join(" ") === "skills stamp --bump minor") {
+            const dir = path.join(staging, "alpha");
+            fs.chmodSync(dir, 0o555);
+            RESTORE.push(() => fs.chmodSync(dir, 0o755));
+          }
+        }),
+      }
+    );
+    assert.equal(r.code, 0);
+    assert.match(r.report, /^- result: complete$/m, "a leftover directory fails nothing");
+    assert.equal(r.state?.complete, true);
+    assert.match(r.report, /the staging directory could not be removed: /, "the report says what was left");
+    assert.equal(fs.existsSync(path.join(staging, "alpha", "SKILL.md")), true, "the leftover is still there");
+    assert.match(readRel(root, ".claude/skills/alpha/SKILL.md"), /1\.1/, "the install and its stamp stand");
+    assert.equal(r.lockExists, false, "the lock is released");
+  });
+});
+
 describe("fail-safes: nothing installed, record not advanced, reported INCOMPLETE", () => {
   it("a missing manifest installs nothing, makes no CLI call and names the manifest", async () => {
     const before = readRel(root, ".claude/skills/alpha/SKILL.md");

@@ -181,9 +181,20 @@ timeout 120 s), so the "extract + apply after a SKILL.md" rule no longer depends
 remembering it. The hook reports through a `systemMessage` (refreshed, deferred or failed concepts, or a newer store) and
 always exits 0. It is silent when there is no `scribe.config.json`, no concepts, no tsconfig, no store,
 no `node:sqlite`, or no changed SKILL.md. A deferred concept is named with the command to run
-(`code-graph apply <concept>` in a terminal, never `--approve-drift`) and is reported again at every
-stop until applied by hand. Measured on a copy of a 16-concept repo (0.3.30): 0.07 s with no change,
+(`code-graph apply <concept>` in a terminal, never `--approve-drift`). The concept stays unapplied until
+someone applies it, but the hook asks only once per HEAD, and only a stop somebody can answer (see
+**Notices for a person**); `refresh-skills` run by hand names it every time. Measured on a copy of a 16-concept repo (0.3.30): 0.07 s with no change,
 about 15 s to refresh 11 concepts (about 1.4 s per concept).
+
+**Notices for a person (0.3.52).** Two hook messages ask you to do something: the rename question above and
+the command that untracks state files (below). Each is shown at most **once per HEAD** (a later stop at a
+new commit may show it again; the records are `.refresh-skills.renames` and `.update-skills.tracked` beside
+the lock) and never at a stop nobody can answer: a **SubagentStop**; a hook input with an `agent_id` (a
+subagent) or `permission_mode: "dontAsk"`; an unattended update run; or a non-interactive session
+(`CLAUDE_CODE_SESSION_ATTENDED=0`, or a `CLAUDE_CODE_ENTRYPOINT` starting `sdk-`, as for `claude -p`; Claude
+Code sets these two without documenting them, so a session that sets neither counts as interactive). Such a
+stop does not use up the HEAD's one notice. When the record cannot be written, the notice is not shown. The
+refresh itself, and its refreshed and failed lines, are the same at every stop.
 
 **Unattended update trigger (0.3.46).** After the refresh, the hook checks whether concept skills are
 behind HEAD (`skills status`: commits since a skill's `last-update`). If any are, it starts **one**
@@ -200,7 +211,8 @@ file, and a prefix rule cannot refuse it. The session reads history with `code-g
 as given, with no shell (put a global `--root` before `git`). It runs git without the program-running `GIT_*`
 variables (`GIT_EXTERNAL_DIFF`, `GIT_PAGER`, `GIT_CONFIG_*`, `GIT_SSH*`, `GIT_ASKPASS`, `GIT_EDITOR`).
 The runner sets `CODE_GRAPH_UNATTENDED=1` and `CODE_GRAPH_UNATTENDED_ROOT` (the project). Under that marker,
-`enrich prune --yes`, `delete-concept --yes` (without `--keep-enriched`) and a `--root` outside that project exit 1
+`enrich prune --yes`, `delete-concept --yes` (without `--keep-enriched`), `refresh-skills --install-staged`
+(without `--print`) and a `--root` outside that project exit 1
 with one stderr line and change no file; the same commands work in a normal session.
 The hook returns at once; the message says so.
 
@@ -305,14 +317,15 @@ files, so a run's commit never starts the next run.
 
 **State files stay out of git.** code-graph writes a `.gitignore` in the directory that holds its state
 (next to `graph.db`) listing `.update-skills.head`, `.update-skills.json`, `.refresh-skills.lock*`,
-`.update-skills.tracked`, `update-staging/`, `update-skills-report.md`, `ambiguous-renames.json`,
+`.update-skills.tracked`, `.refresh-skills.renames`, `update-staging/`, `update-skills-report.md`, `ambiguous-renames.json`,
 `deleted/` and `graph.db*`. It is created when missing and only appended to; your own lines are kept. The
 folder itself stays tracked, so `.ast.json` and `.enriched.json` can be committed. The new `.gitignore` goes
 into the next run's commit when code-graph's lines for that directory are its only change and you have
 nothing staged for it (a staged change or removal is left as you staged it). If `dbPath` puts `graph.db` in the
 project root, the state files live there and the lines are appended to the project's own root `.gitignore`.
 In the root, where any other name may be yours, only the runner's own file names count as state files
-(`.update-skills.head`, `.update-skills.json`, `.update-skills.tracked`, `.refresh-skills.lock`,
+(`.update-skills.head`, `.update-skills.json`, `.update-skills.tracked`, `.refresh-skills.renames`,
+`.refresh-skills.lock`,
 `ambiguous-renames.json`, `update-skills-report.md`): no directory and not `graph.db*`, which you ignore
 yourself.
 
@@ -320,22 +333,38 @@ An ignore line does nothing for a state file git already tracks. Each run's repo
 that untracks them, and so does the hook's message, once per HEAD:
 `git rm --cached <those files> && git commit -m 'stop tracking code-graph state files'` (run in the project
 root; the files stay on disk, and the commit also takes whatever else you have staged). code-graph never runs
-it: untracking is your decision. The hook says nothing about it at a SubagentStop (that stop does not use up
-the HEAD's one notice), nor while `CODE_GRAPH_AUTO_UPDATE=0`.
+it: untracking is your decision. The hook shows it under the rule in **Notices for a person**, and not while
+`CODE_GRAPH_AUTO_UPDATE=0`.
 
 **Finishing an incomplete run.** However a run ends (complete, incomplete, `claude` not started, a
 runner error), it releases the refresh-skills lock and marks the run finished. The report of an
 incomplete run ends with a **"To finish"** section: one entry per concept left undone, with the reason,
 the staged file (`scribe-output/update-staging/<concept>/SKILL.md`, or `none`) and the command or skill
-that finishes it (`/code-graph:update-single-concept-skill <concept>`, or `skills stamp`, `extract` and
-`apply` with the full command path; `extract` and `apply` only when a store exists), then the repo-level
+that finishes it (`/code-graph:update-single-concept-skill <concept>`, or
+`refresh-skills --install-staged <concept>` for a staged file, then `skills stamp`, `extract` and `apply`,
+all with the full command path; `extract` and `apply` only when a store exists), then the repo-level
 `skills stamp --bump minor` to run once nothing is left. A concept the session created gets `--bump
-initial`, as from the runner. A skill that a partly failed batch stamp already stamped is not listed for
+initial`, as from the runner (without a manifest entry: one with no SKILL.md yet). A skill that a partly failed batch stamp already stamped is not listed for
 another stamp. If the section cannot be built, the rest of the
 report is still written, with one line saying so. A later hook-started run empties the staging
 directory, so finish first or copy the staged files elsewhere. A runner killed from outside (power loss,
 `kill`) writes no report and may leave the lock: it is taken over once stale, and the run counts as dead
 after 2 h.
+
+**Installing a staged draft (0.3.52).**
+
+```sh
+code-graph refresh-skills --install-staged <concept> [--print]
+```
+
+Writes `scribe-output/update-staging/<concept>/SKILL.md` over the concept's SKILL.md (replacing whatever is
+there), then prints the commands to run next, each alone: `skills stamp <concept> --bump minor` (`initial`
+for a concept the run created, or, without a manifest entry, one with no SKILL.md yet), then `extract` and `apply` when a store exists. It does not stamp, extract or
+apply itself. When the write is refused (`EROFS`, `EPERM` or `EACCES`: a session under the Bash sandbox cannot
+write `.claude/skills`), it writes nothing, exits **9** like `skills stamp`, prints the target path, the staged
+file and the same commands, and says to install the staged file with the Write tool. `--print` prints that
+without trying to write (exit 0). Exit 1 when the concept is not declared in `scribe.config.json`, has no
+staged draft or no SKILL.md path, or the write fails another way; 5 with no `scribe.config.json`.
 
 `CODE_GRAPH_UPDATE_MODEL` sets the run's `--model`; `CODE_GRAPH_UPDATE_PLUGIN_DIR` passes
 `--plugin-dir` (to run a plugin checkout instead of the installed version). The state lives in
@@ -736,7 +765,7 @@ the repo's history.
 | 6         | Zero search results     | Rephrase query or use Explore agent          |
 | 7         | `search` low confidence | Results are printed, but the top cluster is a weak match or its concept is un-enriched (`LOW_CONFIDENCE_MIN_SCORE`, `LOW_CONFIDENCE_MIN_ENRICHED` in `query/search.ts`). Verify with grep or the concept's SKILL.md. `--json` sets `low_confidence: true` and `low_confidence_reason`. An exact symbol-name hit and a docs-only concept are never low confidence |
 | 8         | `node:sqlite` unavailable | Any command that opens the store (`search`, `query *`, `status`, `bootstrap`, `reindex`, `apply`, `drift`, `enrich *`, `eval`, `delete-concept`, `scout`) on a Node without `node:sqlite`. One stderr line names the requirement: Node >=22.5, no `--no-experimental-sqlite`. Check with `node --version`. `skills *`, `deps *`, `extract` and `catalog` never open the store and still run |
-| 9         | `skills stamp` computed, not written | The sandbox blocked the SKILL.md write (EROFS/EPERM/EACCES). Output: `stamp computed, not written: <path>`, `reason:`, then `set exactly these lines in its metadata block:` and the lines (unmarked skill: `replace the metadata block (or add it to the frontmatter) with exactly:` and the whole block). Apply them with Edit, then re-run `skills status`. `--print` computes and prints without writing (exit 0); `--json` gives `{ stamped, version, lastUpdate, written: false, blocked: { reason, lines } }`. With several skills, every blocked skill's lines come back in one result (see **Several skills** above) |
+| 9         | Computed, not written | `refresh-skills --install-staged`: the SKILL.md write was refused; install the staged file with the Write tool (see **Installing a staged draft**). `skills stamp`: the sandbox blocked the SKILL.md write (EROFS/EPERM/EACCES). Output: `stamp computed, not written: <path>`, `reason:`, then `set exactly these lines in its metadata block:` and the lines (unmarked skill: `replace the metadata block (or add it to the frontmatter) with exactly:` and the whole block). Apply them with Edit, then re-run `skills status`. `--print` computes and prints without writing (exit 0); `--json` gives `{ stamped, version, lastUpdate, written: false, blocked: { reason, lines } }`. With several skills, every blocked skill's lines come back in one result (see **Several skills** above) |
 | 10        | Renames deferred        | `apply --defer-renames` (or `refresh-skills`) found rename candidates and left the store unwritten for that concept (when an orphan remap was persisted, `scribe-output/<concept>.enriched.json` was updated). Run `code-graph apply <concept>` in a terminal and answer the prompts; do not use `--approve-drift` |
 | 11        | `scout`: no scope file  | The scope file is missing or unreadable. One stderr line names it. Nothing is written |
 | 12        | `scout`: no primer      | No `tsconfig` key in `scribe.config.json`, a declared tsconfig missing on disk, no index (no store, or one with no live vertex), or the catalog failed (`ts-morph` missing, broken tsconfig). One stderr line starting `refactor-scout not run: `, no proposals. The key comes first and nothing auto-detects a tsconfig for it: without the key `extract` makes every concept docs-only, so add it, then run `extract` + `apply`. For no index, run `extract` + `apply`; otherwise fix the tsconfig. The scout does not run without its primer, because the bench never measured that form |

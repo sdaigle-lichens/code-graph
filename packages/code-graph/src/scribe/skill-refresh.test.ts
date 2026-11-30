@@ -44,10 +44,19 @@ afterEach(() => {
   fs.rmSync(elsewhere, { recursive: true, force: true });
 });
 
-function run(args: string[], opts: { input?: string; cwd?: string } = {}) {
+function run(args: string[], opts: { input?: string; cwd?: string; env?: NodeJS.ProcessEnv } = {}) {
   const env: NodeJS.ProcessEnv = { ...process.env };
   delete env.CLAUDE_PROJECT_DIR;
   delete env.NODE_OPTIONS;
+  // A suite run from a non-interactive session must not silence the hook under test.
+  delete env.CLAUDE_CODE_SESSION_ATTENDED;
+  delete env.CLAUDE_CODE_ENTRYPOINT;
+  // The trigger's off switches come from the operator's shell, not the test: a shell with
+  // CODE_GRAPH_AUTO_UPDATE=0 would silence the untrack notice before it is computed.
+  delete env.CODE_GRAPH_AUTO_UPDATE;
+  delete env.CODE_GRAPH_UNATTENDED;
+  delete env.CODE_GRAPH_UNATTENDED_ROOT;
+  Object.assign(env, opts.env);
   const r = spawnSync(process.execPath, [DIST, ...args], {
     encoding: "utf8",
     env,
@@ -331,6 +340,131 @@ describe("refresh-skills: deferred rename", () => {
     assert.equal(run(["apply", "code"], { input: "y\n" }).code, 0);
     assert.equal(bodyHash("code"), sha(CODE_SKILL));
     assert.deepEqual(refreshJson().report.changed, []);
+  });
+});
+
+describe("refresh-skills: the rename question at most once per HEAD", () => {
+  const NOT_APPLIED = /code-graph: code NOT applied, 1 rename candidate\(s\) need a decision\./;
+
+  /** git in the temp project, with a fixed identity; a failure fails the test. */
+  function gitT(...args: string[]): void {
+    const r = spawnSync(
+      "git",
+      ["-c", "user.name=qa", "-c", "user.email=qa@example.invalid", "-c", "commit.gpgsign=false", ...args],
+      { cwd: tmp, encoding: "utf8" }
+    );
+    assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
+  }
+  const newHead = (msg: string) => gitT("commit", "-q", "--allow-empty", "-m", msg);
+  const gitOut = (...args: string[]): string => {
+    const r = spawnSync("git", args, { cwd: tmp, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout;
+  };
+
+  /** The applied project as a git repository (state files ignored), then one deferred rename. */
+  function deferred(): void {
+    applied();
+    write(".gitignore", "node_modules\nscribe-output/\n");
+    gitT("init", "-q", "-b", "main");
+    gitT("add", "-A");
+    gitT("commit", "-q", "-m", "applied");
+    write("src/a.ts", RENAMED);
+    write(CODE_SKILL, skillBody("code", " Edited."));
+  }
+
+  /** `refresh-skills --hook` with the given payload fields; the default is an interactive Stop. */
+  const hookWith = (payload: object = {}, env?: NodeJS.ProcessEnv) =>
+    run(["refresh-skills", "--hook"], { input: JSON.stringify({ cwd: tmp, ...payload }), cwd: elsewhere, env });
+
+  it("an interactive Stop shows the question once per HEAD and again at a new HEAD", () => {
+    deferred();
+    const first = hookWith();
+    assert.equal(first.code, 0, "a hook never fails the stop");
+    assert.match(first.stdout, NOT_APPLIED);
+    assert.equal(hookWith().stdout, "", "the same HEAD is not asked again");
+    newHead("next");
+    assert.match(hookWith().stdout, NOT_APPLIED, "a new HEAD asks again");
+    assert.equal(hookWith().stdout, "", "and then not again at that HEAD");
+  });
+
+  it("a SubagentStop never shows it, records nothing, and the refresh still runs", () => {
+    deferred();
+    write(GUIDE_SKILL, skillBody("guide", " Edited."));
+    const sub = hookWith({ hook_event_name: "SubagentStop" });
+    assert.equal(sub.code, 0);
+    assert.doesNotMatch(sub.stdout, /NOT applied|need a decision/);
+    assert.match(sub.stdout, /graph refreshed for guide\./, "the refreshed line is not gated by the question");
+    assert.equal(bodyHash("guide"), sha(GUIDE_SKILL), "the refresh of the other concept ran");
+    assert.match(hookWith().stdout, NOT_APPLIED, "the next interactive stop at that HEAD is still told");
+  });
+
+  it("a SubagentStop at a new HEAD does not use up that HEAD's question", () => {
+    deferred();
+    assert.match(hookWith().stdout, NOT_APPLIED);
+    newHead("after the first stop");
+    assert.equal(hookWith({ hook_event_name: "SubagentStop" }).stdout, "");
+    assert.match(hookWith().stdout, NOT_APPLIED, "the interactive stop at the new HEAD is told");
+  });
+
+  it("the record is written only when a concept was deferred, and the state ignore lists it", () => {
+    applied();
+    gitT("init", "-q", "-b", "main");
+    write(".gitignore", "node_modules\nscribe-output/\n");
+    gitT("add", "-A");
+    gitT("commit", "-q", "-m", "applied");
+    const record = path.join(tmp, "scribe-output/.refresh-skills.renames");
+
+    write(GUIDE_SKILL, skillBody("guide", " Edited."));
+    const plain = hookWith();
+    assert.match(plain.stdout, /graph refreshed for guide\./);
+    assert.equal(fs.existsSync(record), false, "nothing deferred: no record");
+
+    write("src/a.ts", RENAMED);
+    write(CODE_SKILL, skillBody("code", " Edited."));
+    assert.match(hookWith().stdout, NOT_APPLIED);
+    assert.equal(fs.readFileSync(record, "utf8").trim(), gitOut("rev-parse", "HEAD").trim(), "the HEAD is recorded");
+    assert.match(
+      fs.readFileSync(path.join(tmp, "scribe-output/.gitignore"), "utf8"),
+      /^\/\.refresh-skills\.renames$/m,
+      "the record is never committed"
+    );
+  });
+
+  it("the untrack command is shown at an attended stop only, behind the same gate; a suppressed stop records nothing", () => {
+    deferred();
+    write("scribe-output/.update-skills.json", "{}\n");
+    gitT("add", "-f", "scribe-output/.update-skills.json");
+    gitT("commit", "-q", "-m", "track a state file");
+    const UNTRACK = /git rm --cached .*\.update-skills\.json/;
+
+    assert.doesNotMatch(hookWith({ hook_event_name: "SubagentStop" }).stdout, UNTRACK, "not in a SubagentStop");
+    assert.doesNotMatch(
+      hookWith({}, { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" }).stdout,
+      UNTRACK,
+      "not in a non-interactive run"
+    );
+    const first = hookWith();
+    assert.match(first.stdout, UNTRACK, "the first attended stop names it");
+    assert.match(first.stdout, NOT_APPLIED, "beside the rename question");
+    assert.doesNotMatch(hookWith().stdout, UNTRACK, "the same HEAD is not told again");
+  });
+
+  it("a non-interactive session never shows it and records nothing; the first attended stop is still told", () => {
+    deferred();
+    const suppressed: [string, () => { code: number; stdout: string }][] = [
+      ["an SDK entry point (claude -p)", () => hookWith({}, { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" })],
+      ["CLAUDE_CODE_SESSION_ATTENDED=0", () => hookWith({}, { CLAUDE_CODE_SESSION_ATTENDED: "0" })],
+      ["a dontAsk permission mode", () => hookWith({ permission_mode: "dontAsk" })],
+      ["a payload inside a subagent (agent_id)", () => hookWith({ agent_id: "agent-1" })],
+      ["an unattended update run", () => hookWith({}, { CODE_GRAPH_UNATTENDED: "1" })],
+    ];
+    for (const [label, stop] of suppressed) {
+      const r = stop();
+      assert.equal(r.code, 0, `${label}: a hook never fails the stop`);
+      assert.equal(r.stdout, "", `${label}: nothing is shown`);
+    }
+    assert.match(hookWith().stdout, NOT_APPLIED, "no record was written by any of them");
   });
 });
 
