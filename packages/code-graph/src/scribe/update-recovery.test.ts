@@ -540,7 +540,7 @@ describe("a created concept is told --bump initial, whichever step failed", () =
     const finish = finishOf(text, "gamma");
     assert.ok(finish.includes("skills stamp gamma --bump initial"), `created gamma is stamped initial: ${finish}`);
     assert.equal(finish.includes("--bump minor"), false, finish);
-    // Follow the printed steps: fix the cause (add the code), copy the staged file, stamp, extract, apply.
+    // Follow the printed steps: fix the cause (add the code), put the staged draft in place (the copy that `refresh-skills --install-staged gamma` makes), stamp, extract, apply.
     writeRel(root, "src/gamma/g.ts", GAMMA_SRC);
     fs.mkdirSync(path.dirname(gammaFile), { recursive: true });
     fs.copyFileSync(path.join(root, "scribe-output/update-staging/gamma/SKILL.md"), gammaFile);

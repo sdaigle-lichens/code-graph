@@ -19,6 +19,9 @@ export const UNTRACK_NOTICE_FILE = ".update-skills.tracked";
 /** The HEAD at which the hook last asked for a decision on deferred renames. */
 export const RENAME_NOTICE_FILE = ".refresh-skills.renames";
 
+/** The SKILL.md files the staged drafts of an update run were written against (`update-staging.ts`). */
+export const BASELINE_FILE = ".update-skills.baseline.json";
+
 /** A git read on the hook path that takes longer than this counts as failed. */
 const GIT_READ_TIMEOUT_MS = 10_000;
 
@@ -31,6 +34,7 @@ export function stateIgnorePatterns(dbName: string = "graph.db"): string[] {
   return [
     "/.update-skills.head",
     "/.update-skills.json",
+    `/${BASELINE_FILE}`,
     `/${UNTRACK_NOTICE_FILE}`,
     `/${RENAME_NOTICE_FILE}`,
     "/.refresh-skills.lock*",
@@ -46,6 +50,7 @@ export function stateIgnorePatterns(dbName: string = "graph.db"): string[] {
 const ROOT_STATE_PATTERNS = [
   "/.update-skills.head",
   "/.update-skills.json",
+  `/${BASELINE_FILE}`,
   `/${UNTRACK_NOTICE_FILE}`,
   `/${RENAME_NOTICE_FILE}`,
   "/.refresh-skills.lock",

@@ -44,6 +44,8 @@ concept list (`create-concept-skills`) always ask the user; this mode never crea
 
 - **The command (the hook's run).** When `$ARGUMENTS` names `command: <node> <script>`, that text is
   `cg` for the whole run: type it exactly as written, then the arguments, one command per Bash call.
+  `<node>` is the plain word `node` when the `node` on `PATH` is the runner's own binary, else that
+  binary's absolute path; keep whichever the prompt gives, even when a hook or a rule suggests another.
   It replaces the `${CLAUDE_PLUGIN_ROOT}` form here, in every skill and file this run loads (scribe,
   `enrichment.md`, `cleanup-skill`) and in each subagent's prompt. Type no other form: the quoted
   `node "${CLAUDE_PLUGIN_ROOT}/…"` form fails the run's allow rule (and the variable may also point at
@@ -109,7 +111,10 @@ concept list (`create-concept-skills`) always ask the user; this mode never crea
   stamp, `extract` and `apply` it names. Exit 9 = the write was refused (the sandbox protects
   `.claude/skills`) and nothing was written: Read the staged file it names and Write its whole content,
   unchanged, to the target it names (Read the target first), then run the same commands. Do not replay the
-  differences with Edit. `--print` shows the paths and commands without writing.
+  differences with Edit. `--print` shows the paths and commands without writing. Exit 1 with `changed since
+  the draft ... was staged` (also under `--print`) = the SKILL.md moved on after the draft: do not Write the
+  staged file over it; carry over by hand only what it still lacks. A `stale-draft check skipped` line = nothing
+  could be compared: before installing, check yourself that the SKILL.md did not move on after the draft.
 - **Never advance the record over a failure.** When any in-scope concept's revision or stamp was not
   written (a blocked edit, a stamp exit 9 you could not apply, a failed command), stamp nothing for that
   concept, skip the repo-level `cg skills stamp --bump minor`, and start the report with

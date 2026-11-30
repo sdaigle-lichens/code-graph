@@ -10,6 +10,7 @@
 // No store, ts-morph or typescript here: the store work runs through the bundled CLI as a child process.
 
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import type { ScribeConfig } from "../config.js";
@@ -19,6 +20,7 @@ import {
   resolveConceptSkillPath,
   resolveSkillPath,
 } from "../skills/concept-skills.js";
+import { BASELINE_FILE } from "./state-ignore.js";
 
 /** Next to graph.db; reset before each hook-started run. */
 export const STAGING_DIR = "update-staging";
@@ -35,8 +37,14 @@ export function stagingDirFor(stateDir: string): string {
 
 /** Empties the staging directory so files from an earlier run are never installed. */
 export function resetStaging(dir: string): void {
-  rmSync(dir, { recursive: true, force: true });
+  removeStaging(dir);
   mkdirSync(dir, { recursive: true });
+}
+
+/** Removes the staging directory and the record of the SKILL.md files its drafts were written against. */
+function removeStaging(dir: string): void {
+  rmSync(baselinePathFor(dir), { force: true });
+  rmSync(dir, { recursive: true, force: true });
 }
 
 /** The manifest's entries; null when it is missing or not `{ concepts: [{ id, action }] }`. */
@@ -57,6 +65,88 @@ export function readStagingManifest(dir: string): StagedConcept[] | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Where the record of each SKILL.md a staged draft would replace is kept: next to the staging directory,
+ * not inside it, because the headless session may edit anything in there.
+ */
+export function baselinePathFor(stagingDir: string): string {
+  return join(dirname(stagingDir), BASELINE_FILE);
+}
+
+/** Per concept: the skill path (relative to the root) and its sha256, null when the file did not exist. */
+type Baseline = { path: string; sha256: string | null };
+export type StagedBaselines = Record<string, Baseline>;
+
+const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+
+function readIfPresent(path: string): Buffer | null {
+  try {
+    return readFileSync(path);
+  } catch {
+    return null;
+  }
+}
+
+/** The record's well-formed entries; `why` when the file is missing or is not a JSON object. */
+function readStagedBaselines(stagingDir: string): { entries: StagedBaselines; why: string | null } {
+  const path = baselinePathFor(stagingDir);
+  const entries: StagedBaselines = {};
+  try {
+    const raw = JSON.parse(readFileSync(path, "utf-8")) as unknown;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { entries, why: `${path} is not a record` };
+    for (const [id, e] of Object.entries(raw as Record<string, Partial<Baseline> | null>)) {
+      if (typeof e?.path !== "string" || (typeof e.sha256 !== "string" && e.sha256 !== null)) continue;
+      entries[id] = { path: e.path, sha256: e.sha256 };
+    }
+    return { entries, why: null };
+  } catch (err) {
+    const missing = (err as NodeJS.ErrnoException).code === "ENOENT";
+    return { entries, why: `${path} is ${missing ? "missing" : "unreadable or not JSON"}` };
+  }
+}
+
+/** Replaces whatever is at the record's path; returns why it could not, or null. Never throws. */
+export function writeStagedBaselines(stagingDir: string, baselines: StagedBaselines): string | null {
+  const path = baselinePathFor(stagingDir);
+  try {
+    rmSync(path, { recursive: true, force: true });
+    writeFileSync(path, JSON.stringify(baselines, null, 2) + "\n");
+    return null;
+  } catch (err) {
+    return (err as Error).message;
+  }
+}
+
+/**
+ * The record's entries for the declared concepts `wanted` accepts, from the SKILL.md files as they are
+ * now. A concept whose skill path cannot be resolved, or whose existing SKILL.md cannot be read, gets no
+ * entry (its check is then reported as skipped). Never reads the record; never throws.
+ */
+export async function snapshotBaselines(
+  config: ScribeConfig,
+  wanted: (id: string) => boolean = () => true
+): Promise<StagedBaselines> {
+  const root = config.configRoot;
+  const baselines: StagedBaselines = {};
+  for (const [id, concept] of Object.entries(config.concepts)) {
+    if (!wanted(id)) continue;
+    try {
+      const rel = await resolveConceptSkillPath(root, id, concept.skill, config.skillsDir);
+      if (!rel) continue;
+      let hash: string | null = null;
+      try {
+        hash = sha256(readFileSync(resolve(root, rel)));
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") continue;
+      }
+      baselines[id] = { path: rel, sha256: hash };
+    } catch {
+      // unresolvable: the install reports it
+    }
+  }
+  return baselines;
 }
 
 /** Runs the bundled CLI with `args` (after `--root <root>`). */
@@ -330,7 +420,7 @@ export async function installStaged(o: {
     problems.length === 0 && (await step("skills stamp --bump minor", ["skills", "stamp", "--bump", "minor"]));
   if (complete) {
     try {
-      rmSync(o.stagingDir, { recursive: true, force: true });
+      removeStaging(o.stagingDir);
     } catch (err) {
       // Everything is installed and stamped: a leftover directory (reset by the next run) fails nothing.
       notes.push(`the staging directory could not be removed: ${(err as Error).message}`);
@@ -423,14 +513,15 @@ export type DraftInstall = {
  * `refresh-skills --install-staged <id>`: writes the concept's staged draft to its SKILL.md and names the
  * stamp, extract and apply to run next. When the write is refused (EROFS, EPERM or EACCES: a sandboxed
  * session), or with `print`, nothing is written and the lines say to install the file with the Write tool.
- * Throws when the concept is not declared, has no staged draft or no SKILL.md path, or the write fails
- * another way.
+ * Throws when the concept is not declared, has no staged draft or no SKILL.md path, the SKILL.md changed
+ * since the draft was staged (also with `print`), or the write fails another way. Without a usable record
+ * for the concept nothing can be compared: the lines then say the check was skipped.
  */
 export async function installStagedDraft(o: {
   config: ScribeConfig;
   stagingDir: string;
   id: string;
-  /** The code-graph command as typed in a terminal (`<node> <script>`). */
+  /** The code-graph command as typed in a terminal (`unattendedCommand`: `<node> <script>`). */
   command: string;
   /** A store exists, so finishing the concept includes extract and apply. */
   graph: boolean;
@@ -444,6 +535,24 @@ export async function installStagedDraft(o: {
   const rel = await resolveConceptSkillPath(root, o.id, concept.skill, o.config.skillsDir);
   if (!rel) throw new Error(`no SKILL.md path for ${o.id} (declare concepts.${o.id}.skill)`);
   const target = resolve(root, rel);
+  const content = readFileSync(staged);
+  // A target that already holds the draft loses nothing; any other change since staging would be lost.
+  const record = readStagedBaselines(o.stagingDir);
+  const entry = record.entries[o.id];
+  const baseline = entry?.path === rel ? entry : null;
+  const skipped = baseline
+    ? []
+    : [
+        `stale-draft check skipped: ${record.why ?? `no record of ${rel} for ${o.id}`}; ` +
+          `whether it changed since the draft was staged is unknown`,
+      ];
+  const current = readIfPresent(target);
+  if (baseline && current && !current.equals(content) && sha256(current) !== baseline.sha256) {
+    throw new Error(
+      `${target} changed since the draft for ${o.id} was staged: not installing ${staged} over it ` +
+        `(compare the two and carry over by hand what is still missing)`
+    );
+  }
   // Read before the write creates the target.
   const bump = handBump(readStagingManifest(o.stagingDir), o.id, target);
   const commands = followUps(o.command, o.id, bump, o.graph).all;
@@ -456,12 +565,12 @@ export async function installStagedDraft(o: {
     `${head}: ${target}`,
     `reason: ${reason}`,
     `staged file: ${staged}`,
+    ...skipped,
     `install it with the Write tool: write the whole content of the staged file, unchanged, to ${target}`,
     ...next,
   ];
   if (o.print) return { status: "printed", lines: byHand("not installed", "--print: nothing is written") };
 
-  const content = readFileSync(staged);
   let madeDir: string | undefined;
   try {
     madeDir = mkdirSync(dirname(target), { recursive: true });
@@ -472,7 +581,16 @@ export async function installStagedDraft(o: {
     if (!isWriteBlocked(err)) throw err;
     return { status: "refused", lines: byHand("not installed", (err as Error).message) };
   }
-  return { status: "installed", lines: [`installed: ${target}`, `staged file: ${staged}`, ...next] };
+  // From here the installed bytes are the baseline: once stamped or edited, a rerun is refused.
+  const unrecorded = writeStagedBaselines(o.stagingDir, {
+    ...record.entries,
+    [o.id]: { path: rel, sha256: sha256(content) },
+  });
+  const notRecorded = unrecorded ? [`a rerun cannot be checked: the record was not written (${unrecorded})`] : [];
+  return {
+    status: "installed",
+    lines: [`installed: ${target}`, `staged file: ${staged}`, ...skipped, ...notRecorded, ...next],
+  };
 }
 
 /**

@@ -14,7 +14,17 @@
 // node:sqlite and in a repo with no tsconfig (update-concept-skills works there too).
 
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  accessSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, delimiter, dirname, join, relative, resolve } from "node:path";
 import { dbPathFor, tryLoadConfig } from "../config.js";
 import { pendingRenamesSection } from "./pending-renames.js";
@@ -28,6 +38,9 @@ import {
   nodeCli,
   resetStaging,
   SANDBOXED_RUNNER,
+  snapshotBaselines,
+  type StagedBaselines,
+  writeStagedBaselines,
   stagingDirFor,
   toFinishSection,
   type UnfinishedConcept,
@@ -119,11 +132,60 @@ function spellings(p: string): string[] {
 }
 
 /**
- * The one code-graph command the headless run is told to type: this Node binary and the real path of
- * the CLI script the runner runs from. `unattendedAllowedTools` allows exactly this text as a prefix.
+ * The `node` a shell started in `cwd` with `env` would run: the first executable file of that name on
+ * PATH (an empty or relative entry is taken from `cwd`), or null. No shell and no `which`.
  */
-export function unattendedCommand(cliScript: string, node: string = process.execPath): string {
-  return `${shellWord(node)} ${shellWord(realPath(resolve(cliScript)))}`;
+export function nodeOnPath(env: NodeJS.ProcessEnv = process.env, cwd: string = process.cwd()): string | null {
+  const windows = process.platform === "win32";
+  const path = env.PATH ?? (windows ? env.Path : undefined);
+  if (!path) return null;
+  const names = windows ? ["node.exe", "node", "node.cmd"] : ["node"];
+  for (const dir of path.split(delimiter)) {
+    for (const name of names) {
+      const candidate = resolve(cwd, dir, name);
+      try {
+        if (!statSync(candidate).isFile()) continue;
+        accessSync(candidate, constants.X_OK);
+        return candidate;
+      } catch {
+        // missing or not executable: a shell goes on to the next entry
+      }
+    }
+  }
+  return null;
+}
+
+/** Where the command will be typed: the environment and directory whose PATH decides how Node is named. */
+export type CommandContext = {
+  env?: NodeJS.ProcessEnv;
+  cwd?: string;
+  /** The Node binary the command must run (defaults to this process's). */
+  node?: string;
+};
+
+/**
+ * The one code-graph command the headless run is told to type, and the one the report and
+ * `--install-staged` print: Node and the real path of the CLI script the runner runs from. Node is the
+ * plain word `node` when the `node` on PATH is the same binary as this process's (real paths compared),
+ * since a PreToolUse hook may refuse a program named by an absolute path outside the project; else the
+ * absolute path of this process's binary. `unattendedAllowedTools` allows either text as a prefix.
+ */
+export function unattendedCommand(cliScript: string, context: CommandContext = {}): string {
+  return `${nodeWord(context).word} ${shellWord(realPath(resolve(cliScript)))}`;
+}
+
+/** How `unattendedCommand` names Node in `context`, and why (the report header says both). */
+export function nodeWord(context: CommandContext = {}): { word: string; why: string } {
+  const node = context.node ?? process.execPath;
+  const found = nodeOnPath(context.env, context.cwd);
+  if (found !== null && realPath(found) === realPath(node)) {
+    return { word: "node", why: `plain node: node on PATH (${found}) is the runner's binary` };
+  }
+  const reason =
+    found === null
+      ? "no node on PATH"
+      : `node on PATH is a different binary: ${found} is not the runner's ${realPath(node)}`;
+  return { word: shellWord(node), why: `absolute path: ${reason}` };
 }
 
 /** The Bash rules for the CLI: this Node binary or `node`, times each spelling of each path of the script. */
@@ -598,10 +660,15 @@ export const CLAIMED_BY_RUNNER = "claimed: by the runner; do not run --claim-upd
  * Everything the session must know is in it (scope, staging dir, that the run is already claimed):
  * the allowlist gives it no way to read the environment.
  */
-export function unattendedPrompt(concepts: string[], stagingDir?: string, cliScript?: string): string {
+export function unattendedPrompt(
+  concepts: string[],
+  stagingDir?: string,
+  cliScript?: string,
+  context?: CommandContext
+): string {
   const scope = concepts.length > 0 ? `concepts behind HEAD: ${concepts.join(", ")}` : "every concept behind HEAD";
   const staging = stagingDir ? `; staging: ${stagingDir}` : "";
-  const cmd = cliScript ? unattendedCommand(cliScript) : null;
+  const cmd = cliScript ? unattendedCommand(cliScript, context) : null;
   return (
     `/code-graph:update-concept-skills unattended (started by the code-graph Stop hook; ${scope}${staging}; ` +
     `${cmd ? `command: ${cmd} ; ` : ""}${CLAIMED_BY_RUNNER}). ` +
@@ -684,6 +751,14 @@ export async function runUpdate(
   let noSession = false;
   let stagedByThisRun = false;
   let env: NodeJS.ProcessEnv = o.env ?? process.env;
+  // One command text for the prompt and the report, from the PATH the session is started with.
+  const commandContext: CommandContext = { env, cwd: root };
+  const command = unattendedCommand(cliScript, commandContext);
+  const commandForm = nodeWord(commandContext).why;
+  /** Why the stale-draft record could not be written, when it could not. */
+  let unrecorded: string | null = null;
+  /** The record as the runner holds it: written from here, never rebuilt from the file the run left. */
+  let baselines: StagedBaselines = {};
   let result: { code: number | null; stdout: string; stderr: string } = { code: null, stdout: "", stderr: "" };
   let install: InstallResult = { complete: false, lines: [] };
   let runFailure: string | null = null;
@@ -751,6 +826,12 @@ export async function runUpdate(
         if (isWriteBlocked(err)) refusedStaging = { code: err.code ?? "EPERM", path: stagingDir };
         // any other failure shows up below as a missing manifest
       }
+      // What the drafts will be written against, for `--install-staged` to refuse a stale one. Taken before
+      // the session, so a SKILL.md edited while it runs counts as changed and a killed run keeps a record.
+      if (stagedByThisRun && config) {
+        baselines = await snapshotBaselines(config);
+        unrecorded = writeStagedBaselines(stagingDir, baselines);
+      }
       env = { ...env, [UNATTENDED_ENV]: "1", [UNATTENDED_ROOT_ENV]: configRoot };
       if (refusedStaging) {
         result = { code: null, stdout: "", stderr: `${refusedStaging.code}: could not reset ${refusedStaging.path}` };
@@ -759,7 +840,7 @@ export async function runUpdate(
       } else {
         const args = [
           "-p",
-          unattendedPrompt(concepts, stagingDir, cliScript),
+          unattendedPrompt(concepts, stagingDir, cliScript, commandContext),
           "--permission-mode",
           UNATTENDED_PERMISSION_MODE,
           ...(env[MODEL_ENV] ? ["--model", env[MODEL_ENV] as string] : []),
@@ -772,6 +853,17 @@ export async function runUpdate(
         } catch (err) {
           result = { code: null, stdout: "", stderr: (err as Error).message };
         }
+      }
+      // Before anything is installed, the record is written again from memory, so one deleted or rewritten
+      // while the session ran is not trusted. Only a concept the run's config did not declare is added; a
+      // declared one without an entry (unread, or its skill path moved) stays unchecked.
+      if (stagedByThisRun) {
+        const after = config ? tryLoadConfig(root) : null;
+        if (config && after) {
+          const added = await snapshotBaselines(after, (id) => !Object.hasOwn(config.concepts, id));
+          baselines = { ...baselines, ...added };
+        }
+        unrecorded = writeStagedBaselines(stagingDir, baselines);
       }
       // Install what the session staged (still holding the lock: the heartbeat runs until the end).
       let installConfig: ReturnType<typeof tryLoadConfig> = null;
@@ -836,7 +928,13 @@ export async function runUpdate(
       `- concepts behind HEAD: ${originalConcepts.join(", ") || "(all)"}`,
       `- model: ${updateModelLabel(env)}`,
       `- permissions: ${UNATTENDED_PERMISSION_MODE}; file edits only under ${relative(configRoot, stagingDir)}/ and scribe.config.json; git diff|log|show only through code-graph git, which refuses --output`,
-      `- code-graph command: ${unattendedCommand(cliScript)}`,
+      `- code-graph command: ${command}`,
+      `- code-graph command form: ${commandForm}`,
+      ...(unrecorded
+        ? [
+            `- stale-draft check: no record of the SKILL.md files was written (${unrecorded}); refresh-skills --install-staged skips the check for this run's drafts`,
+          ]
+        : []),
       `- trigger: ${AUTO_UPDATE_OFF_HINT}; until then, a stop with a concept behind HEAD may start a token-spending run (at most one per interval)`,
       `- claude exit: ${noSession ? "not started (every concept was stamped without a session)" : (result.code ?? "did not start")}`,
       `- result: ${isComplete() ? "complete" : 'INCOMPLETE (see "Installed by the runner" and "To finish")'}`,
@@ -873,7 +971,7 @@ export async function runUpdate(
             stagingDir,
             stagedByThisRun,
             graph: current !== null && existsSync(dbPathFor(current)),
-            command: unattendedCommand(cliScript),
+            command,
             unfinished: install.unfinished ?? [],
           });
           lines.push("", ...toFinish);
