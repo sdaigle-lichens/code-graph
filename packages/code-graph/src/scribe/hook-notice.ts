@@ -1,7 +1,8 @@
-// The one gate for the hook's notices that ask a person to do something: the deferred-rename question and
-// the command that untracks state files. Each is shown at most once per HEAD, and never to a stop nobody
-// can answer: a SubagentStop, a subagent, or a non-interactive session. A suppressed stop records
-// nothing, so the next stop that can answer is still told.
+// The one gate for the hook's notices meant for a person: the deferred-rename question, the command that
+// untracks state files and the concepts held back when they leave no update run to start. Each is shown at
+// most once per HEAD, and never to a stop nobody can answer: a SubagentStop, a subagent, or a
+// non-interactive session. A suppressed stop records nothing, so the next stop that can answer is still
+// told.
 //
 // Node builtins only: the hook path loads this.
 
@@ -10,6 +11,7 @@ import { join } from "node:path";
 import {
   ensureStateIgnore,
   gitText,
+  HELD_NOTICE_FILE,
   RENAME_NOTICE_FILE,
   trackedStateFiles,
   UNTRACK_NOTICE_FILE,
@@ -64,6 +66,11 @@ function takeOncePerHead(root: string, stateDir: string, record: string, dbName?
 /** Whether this stop may ask the rename question (and, if so, records that this HEAD was asked). */
 export function takeRenameNotice(allowed: boolean, root: string, stateDir: string, dbName?: string): boolean {
   return allowed && takeOncePerHead(root, stateDir, RENAME_NOTICE_FILE, dbName);
+}
+
+/** Whether this stop may say that every concept behind HEAD is held back (recorded as for the rename question). */
+export function takeHeldBackNotice(allowed: boolean, root: string, stateDir: string, dbName?: string): boolean {
+  return allowed && takeOncePerHead(root, stateDir, HELD_NOTICE_FILE, dbName);
 }
 
 /**

@@ -207,6 +207,11 @@ export function headSha(projectRoot: string): string {
   return git(projectRoot, ["rev-parse", "HEAD"])?.trim() ?? "";
 }
 
+/** A concept's globs as git pathspecs: the one way a changed file is matched to a concept through git. */
+export function globPathspecs(globs: string[]): string[] {
+  return globs.map((g) => `:(glob)${g}`);
+}
+
 /** The git window `<sha>..HEAD` over `globs` (whole repo when empty). Globs use git's `:(glob)` magic. */
 export function gitWindow(projectRoot: string, sha: string | null | undefined, globs: string[]): GitWindow {
   if (!sha) return { commitsSince: null, filesChanged: [], reason: "unstamped" };
@@ -219,7 +224,7 @@ export function gitWindow(projectRoot: string, sha: string | null | undefined, g
   if (git(projectRoot, ["cat-file", "-e", `${sha}^{commit}`]) === null) {
     return { commitsSince: null, filesChanged: [], reason: "unknown-commit", unknownFreshness: true };
   }
-  const pathspecs = globs.length ? ["--", ...globs.map((g) => `:(glob)${g}`)] : [];
+  const pathspecs = globs.length ? ["--", ...globPathspecs(globs)] : [];
   const count = git(projectRoot, ["rev-list", "--count", `${sha}..HEAD`, ...pathspecs]);
   const files = git(projectRoot, ["diff", "--name-only", `${sha}..HEAD`, ...pathspecs]);
   if (count === null || files === null) {
@@ -250,7 +255,7 @@ function commitCounts(
 /** Files under the concept's globs at HEAD (tracked), for the changed vs. unchanged split. */
 export function mappedFiles(projectRoot: string, globs: string[]): string[] {
   if (globs.length === 0) return [];
-  const out = git(projectRoot, ["ls-files", "--", ...globs.map((g) => `:(glob)${g}`)]);
+  const out = git(projectRoot, ["ls-files", "--", ...globPathspecs(globs)]);
   return (out ?? "").split("\n").filter(Boolean);
 }
 
@@ -322,7 +327,7 @@ export async function selfStampable(projectRoot: string, concepts: string[]): Pr
     if (!skill?.lastUpdate || m.config.globs.length === 0) continue;
     const window = gitWindow(projectRoot, skill.lastUpdate, m.config.globs);
     if (window.commitsSince === null || window.commitsSince <= 0) continue;
-    const pathspecs = ["--", ...m.config.globs.map((g) => `:(glob)${g}`)];
+    const pathspecs = ["--", ...globPathspecs(m.config.globs)];
     const pending = git(projectRoot, ["status", "--porcelain", ...pathspecs]);
     if (pending === null || pending.trim()) continue;
     const codeLog = git(projectRoot, ["log", "--format=%H%x09%h%x09%s", `${skill.lastUpdate}..HEAD`, ...pathspecs]);
@@ -366,7 +371,7 @@ export async function behindOnlyBySubject(
     if (!wanted.has(m.concept)) continue;
     const skill = m.byPath ?? m.byName;
     if (!skill?.lastUpdate || m.config.globs.length === 0) continue;
-    const pathspecs = ["--", ...m.config.globs.map((g) => `:(glob)${g}`)];
+    const pathspecs = ["--", ...globPathspecs(m.config.globs)];
     const log = git(projectRoot, ["log", "--format=%s", `${skill.lastUpdate}..HEAD`, ...pathspecs]);
     const subjects = log?.split("\n").filter(Boolean) ?? [];
     if (subjects.length > 0 && subjects.every((s) => s.startsWith(prefix))) out.add(m.concept);

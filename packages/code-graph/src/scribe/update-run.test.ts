@@ -40,6 +40,7 @@ import {
   cleanEnv,
   fakeClaudeOnPath,
   makeBase,
+  git,
   stagingFromPrompt,
   stateOf,
   waitFor,
@@ -67,6 +68,8 @@ beforeEach(() => {
     "scribe.config.json",
     JSON.stringify({ project: "t", concepts: { alpha: { globs: ["src/alpha/**"] }, beta: { globs: ["src/beta/**"] } } })
   );
+  // A repository with no commit: the trigger's worktree check asks git, the head stays injected.
+  git(root, "init", "-q");
   clock = Date.now();
   launches = [];
   stateDir = path.join(root, "scribe-output");

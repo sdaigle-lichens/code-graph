@@ -231,7 +231,8 @@ export function refusedWriteIn(text: string): RefusedWrite | null {
 
 /**
  * Installs what the session staged. `inScope` are the concepts the run was started for; each must be in
- * the manifest. A `revised`/`created` target that changed since `baselines` was taken is not overwritten:
+ * the manifest. An entry for a `heldBack` concept is never installed or stamped: its draft is removed and
+ * noted, which alone does not make the install incomplete.A `revised`/`created` target that changed since `baselines` was taken is not overwritten:
  * the concept is left to finish (`install`); one without an entry is installed and noted as unchecked.
  * Installs `revised`/`created` files, stamps them (`--bump minor` / `--bump initial`) and
  * the `stamp-only` ones (`--reviewed`), runs extract + apply on the installed ones when a store exists
@@ -243,6 +244,8 @@ export async function installStaged(o: {
   stagingDir: string;
   dbPath: string;
   inScope: string[];
+  /** Concepts the trigger left out for another worktree's branch: a manifest entry for one is skipped, its draft dropped. */
+  heldBack?: string[];
   cli: CliRun;
   /** The runner's in-memory stale-draft record (not re-read from disk, where writing it may have failed). */
   baselines: StagedBaselines;
@@ -286,6 +289,15 @@ export async function installStaged(o: {
   // graph refresh fails, so no concept whose extract or apply failed keeps a fresh stamp.
   const before = new Map<string, { rel: string; bytes: Buffer | null }>();
   for (const e of entries) {
+    if (o.heldBack?.includes(e.id)) {
+      notes.push(`${e.id} held back: staged draft not installed`);
+      try {
+        rmSync(join(o.stagingDir, e.id), { recursive: true, force: true });
+      } catch (err) {
+        notes.push(`${e.id}: its staged draft could not be removed: ${(err as Error).message}`);
+      }
+      continue;
+    }
     const why = e.reason ? `: ${e.reason}` : "";
     if (e.action === "failed") {
       failConcept(e.id, "revise", `the session could not revise it${why}`);
@@ -536,6 +548,9 @@ function followUps(command: string, id: string, bump: string, graph: boolean) {
   return { refresh, all: [`${command} skills stamp ${id} --bump ${bump}`, ...refresh] };
 }
 
+/** Said after the follow-up commands: a blocked stamp (exit 9) prints the lines instead of writing them. */
+const STAMP_BLOCKED = "if the stamp exits 9, set the lines it prints with Edit";
+
 /**
  * The `--bump` of a concept finished by hand, as the runner stamps it: a created concept starts at 1.0
  * (`initial`). The manifest entry says whether the session created it; without one, a missing SKILL.md does.
@@ -557,7 +572,8 @@ export type DraftInstall = {
  * stamp, extract and apply to run next. When the write is refused (EROFS, EPERM or EACCES: a sandboxed
  * session), or with `print`, nothing is written and the lines say to install the file with the Write tool.
  * Throws when the concept is not declared, has no staged draft or no SKILL.md path, the SKILL.md changed
- * since the draft was staged (also with `print`), or the write fails another way. Without a usable record
+ * since the draft was staged (also with `print`; the message ends with the same commands, to run after a
+ * merge by hand), or the write fails another way. Without a usable record
  * for the concept nothing can be compared: the lines then say the check was skipped.
  */
 export async function installStagedDraft(o: {
@@ -588,20 +604,19 @@ export async function installStagedDraft(o: {
         `stale-draft check skipped: ${record.why ?? `no record of ${rel} for ${o.id}`}; ` +
           `whether it changed since the draft was staged is unknown`,
       ];
-  if (baseline && wouldLoseChange(target, content, baseline)) {
-    throw new Error(
-      `${target} changed since the draft for ${o.id} was staged: not installing ${staged} over it ` +
-        `(compare the two and carry over by hand what is still missing)`
-    );
-  }
   // Read before the write creates the target.
   const bump = handBump(readStagingManifest(o.stagingDir), o.id, target);
   const commands = followUps(o.command, o.id, bump, o.graph).all;
-  const next = [
-    `then run, from ${root}, each alone:`,
-    ...commands.map((c) => `  ${c}`),
-    "if the stamp exits 9, set the lines it prints with Edit",
-  ];
+  const next = [`then run, from ${root}, each alone:`, ...commands.map((c) => `  ${c}`), STAMP_BLOCKED];
+  if (baseline && wouldLoseChange(target, content, baseline)) {
+    throw new Error(
+      [
+        `${target} changed since the draft for ${o.id} was staged: not installing ${staged} over it ` +
+          `(compare the two and carry over by hand what is still missing)`,
+        ...next,
+      ].join("\n")
+    );
+  }
   const byHand = (head: string, reason: string): string[] => [
     `${head}: ${target}`,
     `reason: ${reason}`,
@@ -695,8 +710,10 @@ export async function toFinishSection(o: {
       finish = then(bump);
     } else if (u.step === "install" && staged) {
       finish =
-        `fix the failure, run ${install} (it writes the staged file to ${target}; ${refusedNote}), ` +
-        `then ${then(bump)}`;
+        `fix the failure. If ${target} holds what it did before the run, or the staged file: run ${install} ` +
+        `(it writes the staged file to ${target}; ${refusedNote}), then ${then(bump)}. ` +
+        `Else (it changed, and ${install} refuses it): carry over by hand into ${target} what is still ` +
+        `missing from the staged file, then ${then(bump)}; ${STAMP_BLOCKED}`;
     } else {
       finish =
         `\`/code-graph:update-single-concept-skill ${u.id}\`` +
