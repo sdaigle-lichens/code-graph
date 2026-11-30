@@ -26,3 +26,9 @@ criterion below is met.
 ## Blocked by
 
 - `082-commit-a-complete-unattended-update-run-s-own-files-and-keep-the-run-s-state-files-out-of-git.md`
+
+## Notes from 081 and 082 (merged in 58c82af)
+
+- The suite grew to 1168 tests with 082 (version 0.3.50). The 082 worker saw full runs take 7 to 13 minutes; `scribe/update-commit.test.ts` alone took about 216 s. It is a likely first target, with update-recovery.test.ts and update-run.test.ts.
+- Several background full-suite runs in 082 died without printing a summary, and the cause was not found. If the measurement shows a crash, a leaked child process or an open handle, fix it here and say what it was.
+- 083 runs after this task and edits the update-runner tests, so keep their helpers (`scribe/update-fixture.ts`) easy to extend.

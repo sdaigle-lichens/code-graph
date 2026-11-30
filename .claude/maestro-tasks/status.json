@@ -495,7 +495,11 @@
       "081-make-the-unattended-update-session-able-to-run-code-graph-after-a-plugin-update-and-leave-an-incomplete-run-finishable.md"
     ],
     "epic": "concept-skills-auto-update",
-    "unmerged": true
+    "landing": {
+      "result": "merged",
+      "sha": "58c82afe6b4d18a1f76a06b4ab716513bfcbe201",
+      "at": "2026-11-30T00:59:18.467Z"
+    }
   },
   "083-stop-repeating-the-rename-question-in-worker-stops-and-give-a-sandboxed-session-a-way-to-install-a-staged-draft.md": {
     "status": "blocked",
