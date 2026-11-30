@@ -18,7 +18,7 @@ In:
   - 083: the rename question once per HEAD and never in worker stops; installing a staged draft under a sandbox (`refresh-skills --install-staged`). Done (04adba4).
 - 085: the headless session runs code-graph as `node <script>` when PATH's node is the same binary, because maestro's guardrails hook denied the absolute-path form 081 introduced (run of 2026-11-30: five concepts failed); `--install-staged` refuses a SKILL.md changed since staging. Done (573d015).
 - 086: the runner's own install respects the stale-draft record; the pending-rename lines name the run's command form (085's follow-ups). Done (1698024).
-- 087: a hook-started run holds back a concept whose SKILL.md or globs a branch checked out in another worktree changes, so an unattended stamp on main no longer collides with a task branch's stamp (085's merge conflict); `--install-staged` refusing a changed SKILL.md names the commands to run after a hand merge (086's follow-up). Ready.
+- 087: a hook-started run holds back a concept whose SKILL.md or globs a branch checked out in another worktree changes, so an unattended stamp on main no longer collides with a task branch's stamp (085's merge conflict); `--install-staged` refusing a changed SKILL.md names the commands to run after a hand merge (086's follow-up). Done (9680d92).
 
 Out:
 
@@ -51,6 +51,6 @@ Out:
 | 7     | 083                                | main after 084 | 083 (0.3.52) | same as 082, plus cli.ts: merged                                                                                     |
 | 8     | 085                                | main after 083 | 085 (0.3.53) | bundle, version files, update-run/update-staging, update-concept-skills skill, docs/usage.md: merged                 |
 | 9     | 086                                | main after 085 | 086 (0.3.54) | bundle, version files, update-staging/pending-renames/update-run, update-concept-skills skill, docs/usage.md: merged |
-| 10    | 087                                | main after 086 | 087 (0.3.55) | bundle, version files, update-run, update-concept-skills skill, docs/usage.md                                        |
+| 10    | 087                                | main after 086 | 087 (0.3.55) | bundle, version files, update-run, update-concept-skills skill, docs/usage.md: merged                                |
 
 Work lands directly on main and nothing is pushed until the user says so. 081-083 all change the runner, so they run one at a time, as the user asked. The user moved 084 ahead of 083 so 083's test runs are shorter; 083 starts only at the user's call.

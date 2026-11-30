@@ -545,10 +545,15 @@
     }
   },
   "087-hold-back-an-unattended-update-for-a-concept-an-open-task-worktree-s-branch-is-changing.md": {
-    "status": "ready",
+    "status": "done",
     "blockedBy": [
       "086-make-the-runner-s-own-install-respect-the-stale-draft-record-and-name-the-chosen-command-form-in-the-pending-rename-lines.md"
     ],
-    "epic": "concept-skills-auto-update"
+    "epic": "concept-skills-auto-update",
+    "landing": {
+      "result": "merged",
+      "sha": "9680d923653ee989cabaaf8cdd5cfbb4fe8e3595",
+      "at": "2026-11-30T23:44:15.197Z"
+    }
   }
 }
