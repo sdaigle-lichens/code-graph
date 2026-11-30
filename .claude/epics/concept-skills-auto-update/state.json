@@ -27,6 +27,15 @@
       "task": "081-make-the-unattended-update-session-able-to-run-code-graph-after-a-plugin-update-and-leave-an-incomplete-run-finishable.md",
       "added_at": "2026-11-29T14:18:48.168Z",
       "runtime": "host",
+      "manager_approval": false,
+      "finished_at": "2026-11-29T14:37:33.592Z"
+    },
+    {
+      "name": "concept-skills-auto-update-082",
+      "task": "082-commit-a-complete-unattended-update-run-s-own-files-and-keep-the-run-s-state-files-out-of-git.md",
+      "pane": "w2:pY",
+      "added_at": "2026-11-29T14:37:33.149Z",
+      "runtime": "host",
       "manager_approval": false
     }
   ],
@@ -110,6 +119,42 @@
       "id": "r003",
       "file": "inbox/r003-081-make-the-unattended-update-session-able-to-run-code-graph-after-a-plugin-update-and-leave-an-incomplete-run-finishable.md",
       "at": "2026-11-29T14:36:40.877Z",
+      "by": "concept-skills-auto-update-manager"
+    },
+    {
+      "kind": "review",
+      "id": "m004",
+      "task": "082-commit-a-complete-unattended-update-run-s-own-files-and-keep-the-run-s-state-files-out-of-git.md",
+      "round": 1,
+      "file": ".claude/maestro-tasks/082-commit-a-complete-unattended-update-run-s-own-files-and-keep-the-run-s-state-files-out-of-git.review.md",
+      "at": "2026-11-29T19:55:12.032Z",
+      "from": "concept-skills-auto-update-082"
+    },
+    {
+      "kind": "verdict",
+      "id": "m004",
+      "task": "082-commit-a-complete-unattended-update-run-s-own-files-and-keep-the-run-s-state-files-out-of-git.md",
+      "verdict": "redirect",
+      "effective": "redirect",
+      "at": "2026-11-29T19:55:46.918Z",
+      "by": "concept-skills-auto-update-manager"
+    },
+    {
+      "kind": "review",
+      "id": "m005",
+      "task": "082-commit-a-complete-unattended-update-run-s-own-files-and-keep-the-run-s-state-files-out-of-git.md",
+      "round": 2,
+      "file": ".claude/maestro-tasks/082-commit-a-complete-unattended-update-run-s-own-files-and-keep-the-run-s-state-files-out-of-git.review-2.md",
+      "at": "2026-11-29T20:10:50.746Z",
+      "from": "concept-skills-auto-update-082"
+    },
+    {
+      "kind": "verdict",
+      "id": "m005",
+      "task": "082-commit-a-complete-unattended-update-run-s-own-files-and-keep-the-run-s-state-files-out-of-git.md",
+      "verdict": "on-track",
+      "effective": "on-track",
+      "at": "2026-11-29T20:11:04.632Z",
       "by": "concept-skills-auto-update-manager"
     }
   ]

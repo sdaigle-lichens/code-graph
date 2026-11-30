@@ -35,3 +35,18 @@ In maestro, the hook-started update run left its results uncommitted on main, an
 - "To finish" (`toFinishSection` in update-staging.ts) is the report's last section; the commit line or the "left uncommitted because …" line goes before it.
 - A throw in `pendingRenamesSection` still loses the whole report: give it its own try while you are in that code.
 - `state.refused` now also holds runner and install errors, and its doc comment is stale: fix the comment if you touch it.
+
+## Post-Mortem
+
+- **Problem:** Manager redirect: a `.gitignore` alone did nothing for a consumer that already tracks the state files, and a dirty tracked `.ast.json` would have blocked almost every commit there.
+  **Fix:** none
+- **Problem:** The reviewer found three defects in how the run commit handled a state `.gitignore` (user lines in a root `.gitignore` committed, code-graph's own root lines never committed, staged changes not protected); the build and test rounds before it had passed.
+  **Fix:** none
+- **Problem:** Two further review failures came from the test step: a handoff without `test_origin.independent` and per-criterion coverage, then a Prettier violation from a late test edit made without rerunning `pnpm check`.
+  **Fix:** none
+- **Problem:** Full-suite runs take 7 to 13 minutes; several background runs died without a summary (cause not established), and subagents waiting on background work lost reports or needed repeated messages.
+  **Fix:** none
+- **Problem:** The handoff hook recorded `FAIL: backend code` for a test run whose report said success; the agent said it wrote no such line.
+  **Fix:** none
+- **Problem:** The epic record names a manager session that does not exist (`maestro-mgr-000d35f2`), so review requests pointed at the wrong session.
+  **Fix:** none

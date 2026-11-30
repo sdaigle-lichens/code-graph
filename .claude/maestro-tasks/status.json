@@ -490,11 +490,12 @@
     "epic": "concept-skills-auto-update"
   },
   "082-commit-a-complete-unattended-update-run-s-own-files-and-keep-the-run-s-state-files-out-of-git.md": {
-    "status": "ready",
+    "status": "done",
     "blockedBy": [
       "081-make-the-unattended-update-session-able-to-run-code-graph-after-a-plugin-update-and-leave-an-incomplete-run-finishable.md"
     ],
-    "epic": "concept-skills-auto-update"
+    "epic": "concept-skills-auto-update",
+    "unmerged": true
   },
   "083-stop-repeating-the-rename-question-in-worker-stops-and-give-a-sandboxed-session-a-way-to-install-a-staged-draft.md": {
     "status": "blocked",
@@ -505,7 +506,7 @@
     "epic": "concept-skills-auto-update"
   },
   "084-make-the-code-graph-test-suite-run-at-least-twice-as-fast-and-give-workers-a-quick-test-command.md": {
-    "status": "blocked",
+    "status": "ready",
     "blockedBy": [
       "082-commit-a-complete-unattended-update-run-s-own-files-and-keep-the-run-s-state-files-out-of-git.md"
     ]
