@@ -54,6 +54,8 @@ Skipped for unstamped, glob-less or unknown/malformed-sha skills.
 a mapped file also touched its SKILL.md, and the mapped files have no uncommitted change. `runUpdate` stamps those
 itself (no `claude -p` session) and reports them under "Stamped without a session"; anything undecidable is left out.
 
+`behindOnlyBySubject(projectRoot, concepts, prefix)` (`skills/report.ts`) returns the concepts whose every commit since `last-update` that touched their globs has a subject starting with `prefix`. `conceptsBehindHead` (`scribe/update-run.ts`) drops those for the runner's `COMMIT_SUBJECT` prefix, so the run's own commit does not start the next run. `skills status` still counts those commits.
+
 `skills status --summary` (implies JSON) is the compact form the update flows read: `summarizeStatus`
 in `skills/report.ts` keeps only `head`, `list {v, at, commits}` and per concept `id, v, at, commits,
 files, graph? {vertices, enriched, changed, stale}`; `commits: null` = window not countable.

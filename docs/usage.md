@@ -220,8 +220,9 @@ unless `CODE_GRAPH_UPDATE_MODEL` names one (e.g. `haiku`); the hook message and 
 it. Turn the trigger off with `CODE_GRAPH_AUTO_UPDATE=0` in the environment Claude Code starts from.
 The report header repeats both.
 
-The run leaves its changes uncommitted and writes its report to `scribe-output/update-skills-report.md` (next to
-`graph.db`); the next stop after it ends announces it once. No run starts when:
+The run writes its report to `scribe-output/update-skills-report.md` (next to
+`graph.db`); the next stop after it ends announces it once, naming the commit the run made or why its result
+was left uncommitted (see "The commit" below). No run starts when:
 
 - the refresh-skills lock is held (the background run holds it, with a heartbeat, until it ends);
 - another update run, hook- or session-started, has not finished (an unfinished run older than 2 h is
@@ -272,6 +273,55 @@ SKILL.md back as it was, so no concept keeps a fresh stamp over a failed refresh
 complete, a concept the run created is also removed from `scribe.config.json` (its staged SKILL.md stays in
 staging), so the config ends as it started. The runner reloads
 `scribe.config.json` after the session, so a concept the session added is installed like the others.
+
+**The commit (0.3.50).** A complete run commits its own result. The runner does it (plain git, never the
+session). Before the session starts it records the files each concept's update may write (the SKILL.md and
+its `sub-concepts/`, `scribe.config.json`, `scribe-output/<concept>.ast.json` and `.enriched.json`) and
+what is already uncommitted. After a complete run it commits exactly those files, for the concepts of the
+run (including added and removed ones), that the run changed: one pathspec commit on the current branch,
+never `git add -A`. Ignored files are skipped, and other changes, staged or not, stay as they are. The
+subject is `docs(skills): unattended update (<concept> <version>, ...)` (`<concept> removed` for a removed
+one) and the body is the report's "Installed by the runner" section. Nothing is committed, and the report
+and the next stop's message say why, when:
+
+- the run is incomplete;
+- one of those files, other than a `<concept>.ast.json`, had an uncommitted change before the run (all of
+  the run's results stay uncommitted). A dirty `.ast.json` is generated output that the run re-extracts
+  (`refresh-skills` leaves it modified after a merge), so it does not block and goes into the commit;
+- a rebase, merge, cherry-pick or revert is in progress, a `git merge --squash` waits to be committed
+  (`.git/SQUASH_MSG` exists, and any commit would delete it), HEAD is detached, or the checked-out branch
+  changed during the run;
+- `CODE_GRAPH_AUTO_COMMIT=0` (also `false`, `off`, `no`);
+- git refuses the commit (a hook, a locked index, a signing failure, 10 minutes without an answer). The
+  files stay uncommitted; the commit is not retried and hooks are never bypassed (no `--no-verify`).
+
+A removal you staged of a `.ast.json` (`git rm --cached`) is not undone: that file stays out of the commit,
+your removal stays staged, and the rest is committed. The runner's state files (below) are never run files: they do not block a commit and never go into one,
+whether or not git tracks them. An edit you make to one of the run's files while a run is in progress cannot
+be told apart from the run's own, and goes into its commit. A session's own update (`--claim-update` /
+`--finish-update`) never commits.
+A concept whose globs match its own SKILL.md does not count as behind when only these commits touched its
+files, so a run's commit never starts the next run.
+
+**State files stay out of git.** code-graph writes a `.gitignore` in the directory that holds its state
+(next to `graph.db`) listing `.update-skills.head`, `.update-skills.json`, `.refresh-skills.lock*`,
+`.update-skills.tracked`, `update-staging/`, `update-skills-report.md`, `ambiguous-renames.json`,
+`deleted/` and `graph.db*`. It is created when missing and only appended to; your own lines are kept. The
+folder itself stays tracked, so `.ast.json` and `.enriched.json` can be committed. The new `.gitignore` goes
+into the next run's commit when code-graph's lines for that directory are its only change and you have
+nothing staged for it (a staged change or removal is left as you staged it). If `dbPath` puts `graph.db` in the
+project root, the state files live there and the lines are appended to the project's own root `.gitignore`.
+In the root, where any other name may be yours, only the runner's own file names count as state files
+(`.update-skills.head`, `.update-skills.json`, `.update-skills.tracked`, `.refresh-skills.lock`,
+`ambiguous-renames.json`, `update-skills-report.md`): no directory and not `graph.db*`, which you ignore
+yourself.
+
+An ignore line does nothing for a state file git already tracks. Each run's report then names the one command
+that untracks them, and so does the hook's message, once per HEAD:
+`git rm --cached <those files> && git commit -m 'stop tracking code-graph state files'` (run in the project
+root; the files stay on disk, and the commit also takes whatever else you have staged). code-graph never runs
+it: untracking is your decision. The hook says nothing about it at a SubagentStop (that stop does not use up
+the HEAD's one notice), nor while `CODE_GRAPH_AUTO_UPDATE=0`.
 
 **Finishing an incomplete run.** However a run ends (complete, incomplete, `claude` not started, a
 runner error), it releases the refresh-skills lock and marks the run finished. The report of an

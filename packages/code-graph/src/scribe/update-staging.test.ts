@@ -594,6 +594,7 @@ describe("a concept whose SKILL.md moved with the code is stamped without a sess
   it("every behind concept qualifies: claude is never started, both are stamped, and the record advances last", async () => {
     const project = buildStampedProject({ alpha: "both", beta: "both" });
     const [betaLine, alphaLine] = logLines(project);
+    const headBefore = git(project, "rev-parse", "HEAD").trim();
     const r = await runProject(project, ["alpha", "beta"]);
 
     assert.equal(r.prompts.length, 0, "no claude -p session was started");
@@ -626,9 +627,10 @@ describe("a concept whose SKILL.md moved with the code is stamped without a sess
     assert.match(readRel(project, ".claude/skills/alpha/SKILL.md"), /1\.1/, "alpha was stamped minor");
     assert.match(
       readRel(project, ".claude/skills/beta/SKILL.md"),
-      new RegExp(`last-update: ${git(project, "rev-parse", "HEAD").trim()}`),
-      "beta's last-update moved to HEAD"
+      new RegExp(`last-update: ${headBefore}`),
+      "beta's last-update moved to the HEAD the run started on"
     );
+    assert.equal(git(project, "rev-parse", "HEAD~1").trim(), headBefore, "the run committed its result on top");
     assert.equal(r.state?.complete, true, "the run is complete");
     assert.equal(r.lockExists, false, "the lock is released");
     assert.equal(fs.existsSync(stagingDirFor(path.join(project, "scribe-output"))), false, "no staging dir is left");

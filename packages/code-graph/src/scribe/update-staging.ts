@@ -86,6 +86,8 @@ export type InstallResult = {
   complete: boolean;
   /** The report section (markdown lines). */
   lines: string[];
+  /** The concepts the install wrote to (installed, stamped or both). */
+  concepts?: string[];
   /** Writes refused by the filesystem: the runner was sandboxed (or the tree is read-only). */
   refused?: RefusedWrite[];
   /** The concepts an incomplete run left to finish, for the report's "To finish" section. */
@@ -383,6 +385,7 @@ export async function installStaged(o: {
   return {
     complete,
     lines,
+    concepts: [...revised, ...created, ...stampOnly, ...selfIds],
     ...(refused.length > 0 ? { refused } : {}),
     ...(complete ? {} : { unfinished: [...unfinished.values()] }),
   };

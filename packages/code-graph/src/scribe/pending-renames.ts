@@ -9,6 +9,7 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { ensureStateIgnore } from "./state-ignore.js";
 
 /** Next to graph.db, with the lock and the update state. */
 export const PENDING_RENAMES_FILE = "ambiguous-renames.json";
@@ -45,6 +46,7 @@ export function readPendingRenames(stateDir: string): PendingRename[] {
 
 function writePendingRenames(stateDir: string, renames: PendingRename[]): void {
   mkdirSync(stateDir, { recursive: true });
+  ensureStateIgnore(stateDir);
   writeFileSync(filePath(stateDir), JSON.stringify({ renames }, null, 2) + "\n");
 }
 
