@@ -386,7 +386,7 @@ program
             config,
             stagingDir: stagingDirFor(dirname(dbPath)),
             id: opts.installStaged,
-            command: unattendedCommand(process.argv[1] ?? ""),
+            command: unattendedCommand(process.argv[1] ?? "", { cwd: config.configRoot }),
             graph: existsSync(dbPath),
             print: opts.print ?? false,
           });

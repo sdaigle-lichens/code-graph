@@ -29,14 +29,16 @@ unfinished, or within the minimum interval since the last one started (60 minute
 `CODE_GRAPH_UPDATE_INTERVAL_MINUTES`). `CODE_GRAPH_AUTO_UPDATE=0` turns the trigger off;
 `CODE_GRAPH_UPDATE_MODEL` picks the run's model (the `claude` CLI's default otherwise). The run is
 `--permission-mode dontAsk`: it may edit only its staging directory and `scribe.config.json`, and
-anything else is denied. Its prompt names the one code-graph command it may run (`command:`, the
-runner's Node and CLI paths): the session types that text in place of the quoted `${CLAUDE_PLUGIN_ROOT}`
-form, which fails the allow rule. The headless run cannot write `.claude/`, so it
+anything else is denied. Its prompt names the one code-graph command it may run (`command:`, `node`
+(or the runner's Node by absolute path when `PATH`'s `node` is missing or another binary) and the CLI
+path): the session types that text in place of the quoted `${CLAUDE_PLUGIN_ROOT}` form, which fails the
+allow rule. The headless run cannot write `.claude/`, so it
 stages its SKILL.md files and a manifest in `scribe-output/update-staging/`. The runner installs and
 stamps them afterwards, and reports the run as incomplete (repo-level record untouched) when any concept
 failed. An incomplete run's report ends with "To finish": each unfinished concept, its staged file and
 the command or skill that finishes it; the lock is released however the run ends. A staged file is
-installed with `refresh-skills --install-staged <concept>` (see `update-concept-skills`). Before starting `claude`, the runner stamps by itself (no session) every concept whose SKILL.md
+installed with `refresh-skills --install-staged <concept>` (see `update-concept-skills`; it refuses a draft
+whose SKILL.md changed since it was staged). Before starting `claude`, the runner stamps by itself (no session) every concept whose SKILL.md
 already moved with its code (each commit touching its files also touched the SKILL.md, no uncommitted
 change to them); with none left, no `claude -p` session starts. Its prompt carries `claimed: by the runner`: the runner already holds the claim and the lock,
 so that session runs neither `--claim-update` nor `--finish-update` (the headless session cannot read

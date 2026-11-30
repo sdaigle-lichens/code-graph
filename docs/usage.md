@@ -216,15 +216,23 @@ The runner sets `CODE_GRAPH_UNATTENDED=1` and `CODE_GRAPH_UNATTENDED_ROOT` (the 
 with one stderr line and change no file; the same commands work in a normal session.
 The hook returns at once; the message says so.
 
-**The command (0.3.49).** A Bash rule matches the command text as the session types it, so the quoted
+**The command (0.3.49, plain `node` since 0.3.53).** A Bash rule matches the command text as the session types it, so the quoted
 form the skills give, `node "${CLAUDE_PLUGIN_ROOT}/scripts/code-graph.cjs"`, fails a `node <script>` rule.
 A second possible cause, inferred and not observed: `CLAUDE_PLUGIN_ROOT` points at another script than
 the runner's (another version folder). The prompt therefore names the one command,
-`command: <node> <script>` (the runner's Node binary and the real path of its CLI script, quoted only
+`command: <node> <script>` (the runner's Node and the real path of its CLI script, quoted only
 when the path needs it), and the update-concept-skills unattended mode uses it wherever a skill says
-`cg`. The allow rules are `Bash(<command prefix>:*)` for that text, plus the `node`, double-quoted and
-as-given-path spellings of the same script. Any other script path is still denied. The report header's
-`code-graph command:` line repeats it.
+`cg`. `<node>` is the plain word `node` when the `node` found on the `PATH` the session is started with
+resolves (real paths compared, no shell and no `which`) to the runner's own Node binary: a PreToolUse
+guardrails hook may refuse a program named by an absolute path outside the project (`~/.nvm/.../bin/node`).
+With no `node` on that `PATH`, or a different one, it is the runner's binary by absolute path, which such a
+hook still refuses; put the runner's Node first on `PATH` then. The allow rules are
+`Bash(<command prefix>:*)` for either text, plus the double-quoted and as-given-path spellings of the same
+script. Any other script path is still denied. The report header's `code-graph command:` line, its "To
+finish" commands (the repo-level stamp included) and the commands `--install-staged` prints use the same
+form (`--install-staged` reads the `PATH` of the shell that runs it). The header line `code-graph command
+form:` says which one was picked and why (`plain node: ...`, `absolute path: no node on PATH`, or
+`absolute path: node on PATH is a different binary: ...` with both paths), to diagnose a denial.
 
 **It spends tokens.** Once concept skills are behind HEAD, a stop in any session in the project can
 start one, at most one per interval. The model is the `claude` CLI's default (your configured model)
@@ -316,7 +324,7 @@ A concept whose globs match its own SKILL.md does not count as behind when only 
 files, so a run's commit never starts the next run.
 
 **State files stay out of git.** code-graph writes a `.gitignore` in the directory that holds its state
-(next to `graph.db`) listing `.update-skills.head`, `.update-skills.json`, `.refresh-skills.lock*`,
+(next to `graph.db`) listing `.update-skills.head`, `.update-skills.json`, `.update-skills.baseline.json`, `.refresh-skills.lock*`,
 `.update-skills.tracked`, `.refresh-skills.renames`, `update-staging/`, `update-skills-report.md`, `ambiguous-renames.json`,
 `deleted/` and `graph.db*`. It is created when missing and only appended to; your own lines are kept. The
 folder itself stays tracked, so `.ast.json` and `.enriched.json` can be committed. The new `.gitignore` goes
@@ -324,8 +332,8 @@ into the next run's commit when code-graph's lines for that directory are its on
 nothing staged for it (a staged change or removal is left as you staged it). If `dbPath` puts `graph.db` in the
 project root, the state files live there and the lines are appended to the project's own root `.gitignore`.
 In the root, where any other name may be yours, only the runner's own file names count as state files
-(`.update-skills.head`, `.update-skills.json`, `.update-skills.tracked`, `.refresh-skills.renames`,
-`.refresh-skills.lock`,
+(`.update-skills.head`, `.update-skills.json`, `.update-skills.baseline.json`, `.update-skills.tracked`,
+`.refresh-skills.renames`, `.refresh-skills.lock`,
 `ambiguous-renames.json`, `update-skills-report.md`): no directory and not `graph.db*`, which you ignore
 yourself.
 
@@ -357,14 +365,28 @@ after 2 h.
 code-graph refresh-skills --install-staged <concept> [--print]
 ```
 
-Writes `scribe-output/update-staging/<concept>/SKILL.md` over the concept's SKILL.md (replacing whatever is
-there), then prints the commands to run next, each alone: `skills stamp <concept> --bump minor` (`initial`
+Writes `scribe-output/update-staging/<concept>/SKILL.md` over the concept's SKILL.md, then prints the commands to run next, each alone: `skills stamp <concept> --bump minor` (`initial`
 for a concept the run created, or, without a manifest entry, one with no SKILL.md yet), then `extract` and `apply` when a store exists. It does not stamp, extract or
 apply itself. When the write is refused (`EROFS`, `EPERM` or `EACCES`: a session under the Bash sandbox cannot
 write `.claude/skills`), it writes nothing, exits **9** like `skills stamp`, prints the target path, the staged
 file and the same commands, and says to install the staged file with the Write tool. `--print` prints that
 without trying to write (exit 0). Exit 1 when the concept is not declared in `scribe.config.json`, has no
 staged draft or no SKILL.md path, or the write fails another way; 5 with no `scribe.config.json`.
+
+**A stale draft (0.3.53).** Before the session starts, the runner records what each declared concept's
+SKILL.md holds in `.update-skills.baseline.json`, next to the staging directory and outside it, where the
+headless session cannot edit. When the session ends the runner writes the file again from what it holds in
+memory, so a record deleted or changed during the session is not trusted; only a concept the session newly
+declared is added then (a declared one whose SKILL.md could not be read before the session, or whose
+`skill` path moved, stays unchecked). A successful install
+records the installed content, and a run that resets or removes the staging directory removes the record.
+When the SKILL.md has changed since (a stamp, an edit, a commit, including one made while the session ran)
+and differs from the draft, the command exits 1, writes nothing and says so, with `--print` too: compare the
+two files and carry over by hand what is still missing. Without a usable record (missing, not JSON, no entry
+for the concept or its skill path: a draft staged by an earlier version, a changed `skill` path) nothing can
+be compared: the output has a `stale-draft check skipped: <why>` line and the draft replaces whatever is
+there. A runner that cannot write the record says so in the report header (`stale-draft check:`). A runner
+killed mid-session leaves the record as it was before the session: a concept the session declared has no entry (its check is skipped), and a SKILL.md edited during the session is compared with its pre-session bytes.
 
 `CODE_GRAPH_UPDATE_MODEL` sets the run's `--model`; `CODE_GRAPH_UPDATE_PLUGIN_DIR` passes
 `--plugin-dir` (to run a plugin checkout instead of the installed version). The state lives in
