@@ -5,8 +5,9 @@
 //   !`node .claude/scripts/maestro-end-skills.cjs`
 //
 // Reads `end_skills.maestro` from <projectDir>/.claude/maestro.json through `resolveSkillLists`
-// (the same function the desktop app uses, bundled into lib/maestro-skill-lists.cjs). The line
-// names the configured skills in order and nothing else about them.
+// (the same function the desktop app uses, bundled into lib/maestro-skill-lists.cjs), then the
+// landing skill (`landing_skill`, `192`) when there is one. The line names the configured skills in
+// order and nothing else about them.
 //
 // THE CONTRACT is the one maestro-step1-gates.cjs documents, clause for clause:
 //
@@ -32,7 +33,9 @@ function endLine(projectDir) {
     config = null; // absent, unreadable, or not JSON: the resolver's degenerate answer
   }
   const { resolveSkillLists } = require("./lib/maestro-skill-lists.cjs");
-  const list = resolveSkillLists(config).maestroEnd;
+  const { maestroEnd, landingSkill } = resolveSkillLists(config);
+  // The landing skill runs last: it merges what the others may still change.
+  const list = landingSkill ? [...maestroEnd, landingSkill] : maestroEnd;
   if (list.length === 0) return NONE;
   return (
     "End skills — run these now, in order, with the Skill tool: " + list.map((id) => "/" + id).join(", then ") + "."

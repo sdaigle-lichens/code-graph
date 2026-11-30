@@ -17,10 +17,13 @@
 // `177`: with `manager_approval` on in maestro.json, a CONTAINERIZED worker (MAESTRO_WORKER_RUNTIME
 // docker) never asks the user at a human review: the question is denied, and the denial says whether
 // a manager approval record (read from the read-only approvals mount) covers this task, stop and
-// commit. Host workers are untouched. The same script is also registered on PostToolUse
-// (AskUserQuestion): in the epic's MANAGER session it records the user's answer to an escalation
-// question (one carrying the `approval-escalation:` marker) as a `source: "user"` approval record, the
-// only way such a record can be written.
+// commit. `194`: with `approvals_in_manager` on and a manager recorded, any worker's question is
+// denied the same way (the user answers it in the manager session), and a recorded user answer
+// refuses a second prompt. Both cover commit and merge prompts too, read from the question itself.
+// The same script is also registered on PostToolUse (AskUserQuestion): in the epic's MANAGER session
+// it records the user's answer to an escalation question (one carrying the `approval-escalation:`
+// marker) as a signed `source: "user"` approval record, the only way such a record can be written.
+// A marked question that already carries `answers` is refused.
 //
 // Registered from the plugin's hooks.json and from a project-local install; the plugin copy stands
 // down when the project registers the same hook (hook-arbitration.ts).
@@ -77,40 +80,82 @@ function projectConfig(root) {
   return lib.readJson(path.join(root, ".claude", "maestro.json"));
 }
 
-// `189`: manager approval applies only to a containerized worker, whose view of the main checkout's
-// HEAD can be stale: the commit under review is its task worktree's, never the main checkout's.
-function taskHeadCommit(root, task) {
+function gitRead(cwd, args) {
   try {
-    const worktree = lib.worktreePathFor(lib.mainCheckoutRoot(root), task);
-    if (!worktree || !fs.existsSync(worktree)) return null;
-    return execFileSync("git", ["rev-parse", "HEAD"], {
-      cwd: worktree,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
+    return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   } catch {
     return null;
   }
 }
 
-// `177`: the gate's view of manager approval for this worker, or null when it does not apply.
-function managerApprovalFor(root, state) {
+// `177`, `194`: how this worker's `stop` is settled, or null when the question may be asked here.
+// `manager-judges` and `ask-manager` never ask in this pane; `ask-here` refuses only a second
+// prompt, when the user's recorded answer already approves the stop at this commit.
+function approvalFor(root, state, stop) {
   try {
     const epics = epicsLib();
     if (!epics || !state || typeof state.active_task !== "string" || !state.active_task) return null;
     const task = state.active_task;
-    // `181`: the value recorded for THIS worker at launch decides, not the live maestro.json.
-    if (!epics.managerApprovalForTask(root, task, projectConfig(root), epics.isContainerWorker())) return null;
-    const epic = epics.epicOfTask(root, task);
+    const container = epics.isContainerWorker();
+    // `181`: the values recorded for THIS worker at launch decide, not the live maestro.json.
+    const { route, epic } = epics.approvalRouteForTask(root, task, projectConfig(root), container);
     if (!epic) return null;
-    const verdict = epics.findApproval(
+    const commit = epics.stopCommitFor(root, task, container, gitRead, stop);
+    const check = epics.findApproval(
       epics.approvalsDir(os.homedir()),
-      { project: epics.projectKeyFor(root), epic, task, stop: "human review" },
-      taskHeadCommit(root, task)
+      { project: epics.projectKeyFor(root), epic, task, stop },
+      commit,
+      {
+        userOnly: route !== "manager-judges",
+        noCommitBecause: commit ? undefined : epics.noStopCommitReason(root, task, container),
+      }
     );
-    return { active: true, message: epics.approvalGuidance(verdict, task, "human review") };
+    if (route === "ask-here" && !check.ok) return null;
+    return { route, message: epics.approvalGuidance(check, task, stop, route) };
   } catch {
     return null;
+  }
+}
+
+// The gate's inputs for an AskUserQuestion: the review stop the plan is at, else the commit or merge
+// prompt the question reads as.
+function approvalInputs(p, root, state) {
+  if (p.tool_name !== "AskUserQuestion") return {};
+  if (lib.currentReviewStop(state.plan)) {
+    const found = approvalFor(root, state, "human review");
+    if (!found) return {};
+    return found.route === "manager-judges"
+      ? { managerApproval: { active: true, message: found.message } }
+      : { userApproval: { message: found.message } };
+  }
+  const stop = epicsLib()?.classifyApprovalPrompt?.(p.tool_input);
+  const found = stop ? approvalFor(root, state, stop) : null;
+  return found ? { promptApproval: { stop, message: found.message } } : {};
+}
+
+// Is this session the recorded manager of the epic `task` belongs to? Null when it is not; else the
+// project root and the epic. Its stored session name must be the manager's.
+function managerSessionFor(p, startDirs, task) {
+  const epics = epicsLib();
+  if (!epics) return null;
+  const candidates = lib.projectRootCandidates(startDirs);
+  const root = candidates.find((c) => epics.epicOfTask(c, task));
+  if (!root) return null;
+  const epic = epics.epicOfTask(root, task);
+  const manager = epics.readEpicState(root, epic)?.manager?.name ?? null;
+  const isManager = candidates.some(
+    (c) => lib.storedSessionName(path.join(c, ".claude"), p.session_id || null)?.name === manager
+  );
+  return manager && isManager ? { root, epic } : null;
+}
+
+// Is this the epic manager asking the user a marked escalation question?
+function isManagerEscalation(p, startDirs) {
+  try {
+    const answer = epicsLib()?.parseEscalationAnswer(p.tool_input, undefined);
+    return !!answer && !!managerSessionFor(p, startDirs, answer.task);
+  } catch {
+    return false;
   }
 }
 
@@ -121,18 +166,21 @@ function recordEscalationAnswer(p, startDirs) {
     if (!epics) return;
     const answer = epics.parseEscalationAnswer(p.tool_input, p.tool_response);
     if (!answer) return;
-    const candidates = lib.projectRootCandidates(startDirs);
-    const root = candidates.find((c) => epics.epicOfTask(c, answer.task));
-    if (!root) return;
-    const epic = epics.epicOfTask(root, answer.task);
-    // Only the epic's own manager session may record: its stored name must be the recorded manager.
-    const manager = epics.readEpicState(root, epic)?.manager?.name ?? null;
-    const isManager = candidates.some(
-      (c) => lib.storedSessionName(path.join(c, ".claude"), p.session_id || null)?.name === manager
-    );
-    if (!manager || !isManager) return;
-    if (!epics.managerApprovalForTask(root, answer.task, projectConfig(root), true)) return;
-    epics.recordUserAnswer(epics.approvalsDir(os.homedir()), { project: epics.projectKeyFor(root), epic, answer });
+    const found = managerSessionFor(p, startDirs, answer.task);
+    if (!found) return;
+    const { root, epic } = found;
+    const cfg = projectConfig(root);
+    if (
+      !epics.managerApprovalForTask(root, answer.task, cfg, true) &&
+      !epics.approvalsInManagerForTask(root, answer.task, cfg)
+    )
+      return;
+    epics.recordUserAnswer(epics.approvalsDir(os.homedir()), {
+      project: epics.projectKeyFor(root),
+      epic,
+      answer,
+      keysDir: epics.keysDir(os.homedir()),
+    });
   } catch {
     // Recording is best effort; an unrecorded answer leaves the stop waiting, never approved.
   }
@@ -140,7 +188,7 @@ function recordEscalationAnswer(p, startDirs) {
 
 // The verdict for one session state. The review file may sit in the tasks directory of the checkout
 // the session is in, of the checkout holding its state, or of the main checkout.
-function judge(p, session) {
+function judge(p, session, managerEscalation) {
   const { root, state } = session;
   const mainRoot =
     typeof state.worktree?.main_root === "string" && state.worktree.main_root
@@ -161,7 +209,8 @@ function judge(p, session) {
     managerUnknown: manager.unknown,
     state,
     exists: (file) => fs.existsSync(file),
-    managerApproval: p.tool_name === "AskUserQuestion" ? managerApprovalFor(home, state) : null,
+    managerEscalation,
+    ...(managerEscalation ? {} : approvalInputs(p, home, state)),
   });
 }
 
@@ -173,10 +222,18 @@ function cannotTell(why) {
 
 function reviewVerdict(p, startDirs) {
   const candidates = lib.projectRootCandidates(startDirs);
+  // `194`: answers that come with a marked question would be recorded as the user's own.
+  if (p.tool_name === "AskUserQuestion" && epicsLib()?.prefilledMarkedAnswer?.(p.tool_input))
+    return {
+      allow: false,
+      reason:
+        "An approval escalation question must reach the user unanswered: remove `answers` from the call. Only the user answers it.",
+    };
   const id = lib.resolveSessionId(p);
   if (!id) return lib.hasMaestroProject(candidates) ? cannotTell("no session id") : { allow: true };
   const { sessions, unreadable } = lib.locateSessions(candidates, id);
-  const verdicts = sessions.filter((s) => lib.isInMaestroRun(s.state)).map((s) => judge(p, s));
+  const managerEscalation = p.tool_name === "AskUserQuestion" && isManagerEscalation(p, startDirs);
+  const verdicts = sessions.filter((s) => lib.isInMaestroRun(s.state)).map((s) => judge(p, s, managerEscalation));
   const kinds = new Set(verdicts.map(kindOf));
   const allDeny = kinds.size === 1 && kinds.has("deny");
   if (unreadable.length && !allDeny) return cannotTell(`unreadable session file ${unreadable.join(", ")}`);

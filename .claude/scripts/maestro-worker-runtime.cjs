@@ -21,6 +21,7 @@
 //       missing. The herdr socket is never mounted.
 //       `177`: with manager_approval true in maestro.json, ~/.config/maestro/approvals is also mounted
 //       read-only (and named in MAESTRO_APPROVALS_DIR), so a worker can read approvals, never write one.
+//       `194`: also with approvals_in_manager true; ~/.config/maestro/keys is never mounted.
 //   node maestro-worker-runtime.cjs prune [--dry-run]
 //       `180`: removes this project's worker images except the current tag, and stopped worker
 //       containers. Only an image labelled for this project is removed; an unlabelled one (built before
@@ -30,7 +31,7 @@
 //       `181`: `image` and a real `prune` take a per-project lock (~/.config/maestro/locks, outside the repo and
 //       every container mount): a second build waits and then reuses the first one's image, a prune and a build
 //       wait for each other, and a lock left by a dead process is taken over. `prune --dry-run` takes no lock.
-//       `run` records the worker's runtime and manager_approval in its epic's worker record before starting.
+//       `run` records the worker's runtime and approval settings in its epic's worker record before starting.
 //       `176`: the image carries every plugin the host session has enabled, user scope included, and
 //       `run` checks that (a shell probe in the image) and refuses an image missing one, naming it.
 
@@ -458,17 +459,24 @@ try {
             fs.writeFileSync(filteredSettings, lifted);
           }
         }
-        // `177`: with manager_approval on, the approvals directory (outside the repo) is mounted
-        // read-only, so a worker reads approval records and can never write one. Off: no mount.
+        // `177`, `194`: with manager_approval or approvals_in_manager on, the approvals directory
+        // (outside the repo) is mounted read-only, so a worker reads approval records and can never
+        // write one. The signing key's directory is never mounted. Both off: no mount.
         let approvals = null;
+        let managerApproval = false;
+        let approvalsInManager = false;
         try {
           const cfg = JSON.parse(fs.readFileSync(path.join(root, ".claude", "maestro.json"), "utf8"));
-          if (rt.resolveManagerApproval(cfg)) {
+          managerApproval = rt.resolveManagerApproval(cfg);
+          approvalsInManager = rt.resolveApprovalsInManager(cfg);
+          if (managerApproval || approvalsInManager) {
             approvals = rt.approvalsDir(os.homedir());
             fs.mkdirSync(approvals, { recursive: true });
           }
         } catch {
           approvals = null;
+          managerApproval = false;
+          approvalsInManager = false;
         }
         // `189`: `.git` is mounted read-only, so the directories mounted writable over it must exist on
         // the host first (a repository that never had a worktree has no `.git/worktrees`).
@@ -496,7 +504,7 @@ try {
             email: capture("git", ["-C", root, "config", "user.email"]) || undefined,
           },
         });
-        // `181`: record the worker's runtime and manager_approval in its epic's worker record NOW, from
+        // `181`, `194`: record the worker's runtime and approval settings in its epic's worker record NOW, from
         // the settings in force at this launch. The record is first-write-wins, so the manager's later
         // add-worker keeps it, and a later edit of maestro.json never changes this worker.
         try {
@@ -505,7 +513,8 @@ try {
           if (slug)
             epics.addWorker(root, slug, name, taskRel, undefined, {
               runtime: "docker",
-              manager_approval: approvals !== null,
+              manager_approval: managerApproval,
+              approvals_in_manager: approvalsInManager,
             });
         } catch {
           // best effort: add-worker records the same settings afterwards

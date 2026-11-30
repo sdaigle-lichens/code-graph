@@ -104,10 +104,19 @@
 //       `177`: marks the stop as needing the user and prints the AskUserQuestion to ask in THIS
 //       (manager) session. The user's answer is recorded by the AskUserQuestion hook, never by the
 //       manager.
+//       `194`: with `approvals_in_manager` on, `--reason user-approval` is how the manager puts a
+//       worker's approval request to the user; `approve` is refused for a stop the user answers.
+//   node maestro-epic.cjs approval-request --task <NNN-task.md> --stop "<stop>" [--commit <sha>] [--unreachable]
+//       `194`: the worker asks for this stop to be settled in the manager session: it saves an inbox
+//       report starting "Approval request:" and prints the one SendMessage line (a containerized
+//       worker sends none), or `FALLBACK` (exit 4: ask the user in this session). `--unreachable`
+//       records a failed send, which lets the review gate ask here again. It writes no approval
+//       record: the escalation is the manager's.
 //   node maestro-epic.cjs approval-check --task <NNN-task.md> --stop "<stop>" [--commit <sha>]
-//       `177`: a containerized worker's gate. Exit 0 and `APPROVED` only when a record exists for
-//       exactly this task, stop and commit (default: HEAD); otherwise the reason and exit 2, or
-//       `NOT-APPLICABLE` (exit 4) when manager approval is off or this is a host worker (ask the user).
+//       `177`, `194`: a worker's gate. Exit 0 and `APPROVED` only when a record exists for exactly
+//       this task, stop and commit (default: the task's commit); for a stop the user answers in the
+//       manager session, only a signed record of the user's own answer. Otherwise the reason and exit
+//       2, or `NOT-APPLICABLE` (exit 4) when no approval record covers this stop (ask the user).
 //   node maestro-epic.cjs boundary <slug> start|end [--force]
 //       Decides whether the epic's start or end step is due, claims it and writes its scope, then
 //       prints one line: nothing configured, not due with the reason, already ran, or the skills to
@@ -130,7 +139,7 @@ const {
   storedSessionName,
   isGeneratedSessionName,
   mainCheckoutRoot,
-  worktreePathFor,
+  projectRootCandidates,
 } = require("./lib/maestro-session.cjs");
 
 const projectDir = process.env.CLAUDE_PROJECT_DIR || process.cwd();
@@ -167,6 +176,19 @@ function managerName(passed) {
   return preferOwn(passed);
 }
 
+// `194`: the names stored for the calling session, in the checkout it runs in or the project's.
+// Empty when there is no session to name (a command typed in a plain terminal).
+function callerNames() {
+  try {
+    const id = resolveSessionId(null);
+    return projectRootCandidates([process.cwd(), projectDir])
+      .map((c) => storedSessionName(path.join(c, ".claude"), id)?.name)
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
 // Says so when the name passed in was not the one recorded.
 function overrideNote(passed, recorded) {
   const typed = trimmed(passed);
@@ -182,6 +204,7 @@ function parse(args) {
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] === "--json") flags.json = true;
     else if (args[i] === "--force") flags.force = true;
+    else if (args[i] === "--unreachable") flags.unreachable = true;
     else if (args[i].startsWith("--") && i + 1 < args.length) {
       flags[args[i].slice(2)] = args[i + 1];
       i += 1;
@@ -210,12 +233,10 @@ function gitRunner(cwd, args) {
   }
 }
 
-// `189`: the commit a stop is checked against when `--commit` is not given. A containerized worker
-// never takes the main checkout's HEAD (its view of it can be stale): it takes its task worktree's.
-function stopCommit(task) {
-  if (!epics.isContainerWorker()) return gitRunner(projectDir, ["rev-parse", "HEAD"]).out || null;
-  const wt = worktreePathFor(mainCheckoutRoot(projectDir), path.basename(task));
-  return wt && fs.existsSync(wt) ? gitRunner(wt, ["rev-parse", "HEAD"]).out || null : null;
+// `189`, `194`: the commit a stop is about when `--commit` is not given (see `stopCommitFor`).
+function stopCommit(task, stop) {
+  const git = (cwd, args) => gitRunner(cwd, args).out || null;
+  return epics.stopCommitFor(projectDir, task, epics.isContainerWorker(), git, stop);
 }
 
 function readBody(file) {
@@ -299,6 +320,13 @@ try {
       // stored name the <name> argument may be omitted.
       const slug = need(positional[0], "set-manager <slug> [<name>]");
       const name = need(managerName(positional[1]), "set-manager <slug> <name>");
+      // `194`: a worker must not become the manager that approves its own stops.
+      const workers = (epics.readEpicState(projectDir, slug)?.workers ?? []).map((w) => w.name);
+      const worker = [name, ...callerNames()].find((n) => workers.includes(n));
+      if (worker)
+        fail(
+          `"${worker}" is a recorded worker of "${slug}": a worker is never its manager. If the user wants this session to manage the epic, they confirm it, then remove-worker ${slug} "${worker}" first`
+        );
       epics.setManager(projectDir, slug, name);
       process.stdout.write(`Maestro epic: manager of "${slug}" is now "${name}"${overrideNote(positional[1], name)}\n`);
       break;
@@ -486,40 +514,127 @@ try {
     }
     case "approve":
     case "approval-escalate":
+    case "approval-request":
     case "approval-check": {
-      const usage = `${command} --task <NNN-task.md> --stop "<human review|commit|merge>" --commit <sha>${command === "approve" ? " --decision <approved|rejected>" : command === "approval-escalate" ? " --reason <reason>" : ""}`;
+      const extra = {
+        approve: " --decision <approved|rejected>",
+        "approval-escalate": " --reason <reason>",
+        "approval-request": " [--unreachable]",
+      };
+      const usage = `${command} --task <NNN-task.md> --stop "<human review|commit|merge>" --commit <sha>${extra[command] ?? ""}`;
       const task = need(flags.task, usage);
       const stop = need(flags.stop, usage);
+      const base = path.basename(task);
       const cfg = readProjectConfig();
       const epic = epics.epicOfTask(projectDir, task);
       const project = epics.projectKeyFor(projectDir);
       const root = epics.approvalsDir(os.homedir());
+      const container = epics.isContainerWorker();
+      // `181`, `194`: the values recorded for the worker at launch decide, not the live maestro.json.
+      const routeNow = () => epics.approvalRouteForTask(projectDir, task, cfg, container);
       if (command === "approval-check") {
-        // `181`: the value recorded for this worker at launch decides, not the live maestro.json.
-        if (!epic || !epics.managerApprovalForTask(projectDir, task, cfg, epics.isContainerWorker())) {
-          process.stdout.write(
-            `NOT-APPLICABLE: ${!epic ? "this task belongs to no epic" : "manager approval is off, or this is not a containerized worker"}; ask the user as before.\n`
-          );
+        const notApplicable = (why) => {
+          process.stdout.write(`NOT-APPLICABLE: ${why}; ask the user as before.\n`);
           process.exitCode = 4;
+        };
+        if (!epic) {
+          notApplicable("this task belongs to no epic");
           break;
         }
+        const { route } = routeNow();
         const normalized = epics.normalizeStop(stop);
+        const commit = normalized && (flags.commit || stopCommit(task, normalized));
+        const verdict =
+          normalized &&
+          epics.findApproval(root, { project, epic, task, stop: normalized }, commit, {
+            userOnly: route !== "manager-judges",
+            noCommitBecause: commit ? undefined : epics.noStopCommitReason(projectDir, task, container),
+          });
+        // In `ask-here` only the user's recorded answer says anything; without one, ask as before.
+        if (route === "ask-here" && !(verdict && (verdict.ok || verdict.code === "rejected"))) {
+          notApplicable(
+            "manager approval is off, or this is not a containerized worker, and this stop is not asked in a manager session (the setting is off, or no manager can be asked)"
+          );
+          break;
+        }
         if (!normalized) fail(`"${stop}" is not a stop (one of ${epics.APPROVAL_STOPS.join(", ")})`);
-        const head = flags.commit || stopCommit(task);
-        const verdict = epics.findApproval(root, { project, epic, task, stop: normalized }, head);
-        const words = epics.approvalGuidance(verdict, task, normalized);
+        const words = epics.approvalGuidance(verdict, task, normalized, route);
         process.stdout.write(verdict.ok ? `APPROVED: ${words}\n` : `NOT APPROVED (${verdict.code}): ${words}\n`);
         process.exitCode = verdict.ok ? 0 : 2;
         break;
       }
+      if (command === "approval-request") {
+        const fallback = (why) => {
+          process.stdout.write(`FALLBACK: ${why}. Ask the user in this session.\n`);
+          process.exitCode = 4;
+        };
+        const normalized = epics.normalizeStop(stop);
+        if (!normalized) fail(`"${stop}" is not a stop (one of ${epics.APPROVAL_STOPS.join(", ")})`);
+        if (!epic) {
+          fallback("this task belongs to no epic, so there is no manager to ask through");
+          break;
+        }
+        if (flags.unreachable === true) {
+          epics.markManagerUnreachable(projectDir, epic, task);
+          if (routeNow().route === "manager-judges")
+            fail(
+              "manager_approval covers this worker: only the manager's record settles the stop. Send the request again"
+            );
+          fallback("the failed send is recorded, and the manager is treated as unreachable for this task");
+          break;
+        }
+        epics.clearManagerUnreachable(projectDir, epic, task);
+        const { route, manager, managerLive } = routeNow();
+        if (route === "ask-here" || !manager) {
+          const why =
+            managerLive === false
+              ? `the manager session "${manager}" is not open on this machine`
+              : "approvals_in_manager is off for this worker";
+          fallback(manager ? why : `no manager session is recorded for "${epic}"`);
+          break;
+        }
+        const commit = flags.commit || stopCommit(task, normalized);
+        if (!commit) fail(`${epics.noStopCommitReason(projectDir, task, container)}: pass --commit <sha>`);
+        const settled = epics.findApproval(root, { project, epic, task, stop: normalized }, commit, {
+          userOnly: route !== "manager-judges",
+        });
+        if (settled.ok) {
+          process.stdout.write(`APPROVED: ${epics.approvalGuidance(settled, task, normalized, route)}\n`);
+          break;
+        }
+        const body = epics.approvalRequestBody({
+          task: base,
+          stop: normalized,
+          commit,
+          userAnswers: route === "ask-manager",
+        });
+        const report = epics.writeReport(projectDir, task, body, flags.from || ownName());
+        process.stdout.write(
+          `Maestro epic: approval request ${report.id} saved (${report.file}).\n` +
+            epics.approvalRequestWords(report, base, container)
+        );
+        break;
+      }
       // approve / approval-escalate write: the manager's session on the host, never a worker container.
-      if (epics.isContainerWorker())
-        fail("approval records are written by the manager on the host, never from a worker container");
-      if (!epics.managerApprovalForTask(projectDir, task, cfg, true))
+      if (container) fail("approval records are written by the manager on the host, never from a worker container");
+      const judges = epics.managerApprovalForTask(projectDir, task, cfg, true);
+      const inManager = epics.approvalsInManagerForTask(projectDir, task, cfg);
+      if (!judges && !inManager)
         fail(
           "manager_approval is not enabled for this task's worker (the value in .claude/maestro.json when the worker was launched): the user approves these stops"
         );
-      if (!epic) fail(`"${path.basename(task)}" belongs to no epic: there is no manager to approve it`);
+      if (!epic) fail(`"${base}" belongs to no epic: there is no manager to approve it`);
+      // `194`: a session known by name must be this epic's manager, whatever the guard hook saw.
+      const manager = epics.readEpicState(projectDir, epic)?.manager?.name ?? null;
+      const callers = callerNames();
+      if (callers.length && !callers.includes(manager))
+        fail(
+          `only the manager session of "${epic}" ("${manager ?? "none recorded"}") runs ${command}; this session is "${callers[0]}". A worker asks with approval-request (a renamed manager re-runs set-manager)`
+        );
+      if (command === "approve" && inManager && (!judges || epics.recordedWorker(projectDir, task)?.runtime === "host"))
+        fail(
+          `the user answers this worker's stops (approvals_in_manager), not you: run approval-escalate --task ${base} --stop "${stop}" --commit <sha> --reason user-approval and ask the user the question it prints`
+        );
       if (command === "approval-escalate") {
         const r = epics.escalateStop(root, { project, epic, task, stop, commit: flags.commit, reason: flags.reason });
         if (!r.ok) fail(r.message);
@@ -586,6 +701,7 @@ try {
           "  review-verdict --task <task.md> <on-track|redirect|escalate> [--by <name>]\n  reports <slug>\n  watch <slug> [--for <seconds>] [--interval <seconds>]\n  ack <slug> <id>...\n" +
           "  approve --task <task.md> --stop <stop> --commit <sha> --decision <approved|rejected>\n" +
           "  approval-escalate --task <task.md> --stop <stop> --commit <sha> --reason <reason>\n" +
+          "  approval-request --task <task.md> --stop <stop> [--commit <sha>] [--unreachable]\n" +
           "  approval-check --task <task.md> --stop <stop> [--commit <sha>]\n" +
           "  boundary <slug> start|end [--force]"
       );

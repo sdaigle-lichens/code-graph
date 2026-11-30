@@ -92,6 +92,7 @@ __export(maestro_worker_runtime_exports, {
   readLockOwner: () => readLockOwner,
   readWorkerToken: () => readWorkerToken,
   refreshRuntimeWords: () => refreshRuntimeWords,
+  resolveApprovalsInManager: () => resolveApprovalsInManager,
   resolveManagerApproval: () => resolveManagerApproval,
   resolveWorkerRuntime: () => resolveWorkerRuntime,
   tagInputsLabelValue: () => tagInputsLabelValue,
@@ -136,10 +137,16 @@ function resolveManagerApproval(cfg) {
   const v = cfg.manager_approval;
   return v === true;
 }
+function resolveApprovalsInManager(cfg) {
+  if (!cfg || cfg.version !== 3) return false;
+  const v = cfg.approvals_in_manager;
+  return v === true;
+}
 function approvalsDir(home, env = process.env) {
   const override = env[APPROVALS_DIR_ENV]?.trim();
   return override ? override : import_node_path2.default.join(home, APPROVALS_REL);
 }
+var KEYS_REL = import_node_path2.default.join(".config", "maestro", "keys");
 
 // src/core/worker-runtime.ts
 var WORKER_RUNTIME_ENV = "MAESTRO_WORKER_RUNTIME";
@@ -1006,6 +1013,7 @@ function acquireWorkerLock(dir, opts) {
   readLockOwner,
   readWorkerToken,
   refreshRuntimeWords,
+  resolveApprovalsInManager,
   resolveManagerApproval,
   resolveWorkerRuntime,
   tagInputsLabelValue,

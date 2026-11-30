@@ -167,6 +167,51 @@ var MANAGER_DIRECTION_CHANGE_LABEL = "manager requested direction change";
 // src/core/scribe-test-label.ts
 var SCRIBE_TEST_FOLLOWUP_LABEL = "test change needed that scribe cannot make";
 
+// src/core/skill-lists.ts
+var DEFAULT_LANDING_SKILL = "maestro:land-the-task";
+function isPlainObject(v) {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+function ids(v) {
+  if (!Array.isArray(v)) return [];
+  const out = [];
+  for (const item of v) {
+    if (typeof item !== "string") continue;
+    const id = item.trim();
+    if (id && !/\s/.test(id) && !out.includes(id)) out.push(id);
+  }
+  return out;
+}
+function landingSkillOf(value, end) {
+  if (value === null) return null;
+  const [id] = ids([value]);
+  return id ?? (end.includes(DEFAULT_LANDING_SKILL) ? DEFAULT_LANDING_SKILL : null);
+}
+function resolveSkillLists(cfg) {
+  if (!isPlainObject(cfg) || cfg.version !== 3) {
+    return {
+      maestroStart: [],
+      toMaestroTasksStart: [],
+      maestroEnd: [],
+      landingSkill: null,
+      managerStart: [],
+      managerEnd: []
+    };
+  }
+  const start = isPlainObject(cfg.start_skills) ? cfg.start_skills : {};
+  const end = isPlainObject(cfg.end_skills) ? cfg.end_skills : {};
+  const listed = ids(end.maestro);
+  const landingSkill = landingSkillOf(cfg.landing_skill, listed);
+  return {
+    maestroStart: ids(start.maestro),
+    toMaestroTasksStart: ids(start.to_maestro_tasks),
+    maestroEnd: listed.filter((id) => id !== landingSkill && id !== DEFAULT_LANDING_SKILL),
+    landingSkill,
+    managerStart: ids(start.maestro_manager),
+    managerEnd: ids(end.maestro_manager)
+  };
+}
+
 // src/core/seed.ts
 var CORE_INSTANCES = [
   { name: "test", agent: "test", loaded_skills: [], referenced_skills: [] },
@@ -206,9 +251,9 @@ var BASE_STEP = 140;
 var PER_SKILL_STEP = 30;
 var MANAGER_REVIEW_ID = "manager_review-1";
 var HUMAN_REVIEW_ID = "human_review-1";
-function columnNodes(ids, skillCount = () => 0) {
+function columnNodes(ids2, skillCount = () => 0) {
   let y = BASE_STEP;
-  return ids.map((id) => {
+  return ids2.map((id) => {
     const position = { x: 0, y };
     const node = id === HUMAN_REVIEW_ID ? { id, type: "human_review", position } : id === MANAGER_REVIEW_ID ? { id, type: "manager_review", position } : { id, type: "agent", instance: id, position };
     const skills = id === HUMAN_REVIEW_ID || id === MANAGER_REVIEW_ID ? 0 : skillCount(id);
@@ -404,7 +449,9 @@ function defaultSkillLists(seedSkills = {}) {
       to_maestro_tasks: ["confidence-check", ...designCheck ? [designCheck] : []],
       maestro_manager: []
     },
-    end_skills: { maestro: [], maestro_manager: [] }
+    end_skills: { maestro: [], maestro_manager: [] },
+    // `192`: only a NEW config gets a landing skill; the repair below never adds one.
+    landing_skill: DEFAULT_LANDING_SKILL
   };
 }
 var isPresent = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -415,7 +462,11 @@ function seedMissingSkillLists(cfg, seedSkills = {}) {
     end_skills: !isPresent(cfg.end_skills),
     gatesRemoved: Object.prototype.hasOwnProperty.call(cfg, "gates")
   };
-  const changed = seeded.start_skills || seeded.end_skills || seeded.gatesRemoved;
+  const listed = cfg.end_skills?.maestro;
+  const migrate = Array.isArray(listed) && listed.some(isBuiltInLandingSkill);
+  const landing = migrate ? resolveSkillLists(cfg).landingSkill : null;
+  if (migrate) seeded.landingSkillMigrated = DEFAULT_LANDING_SKILL;
+  const changed = seeded.start_skills || seeded.end_skills || seeded.gatesRemoved || migrate;
   if (!changed) return { config: cfg, seeded, changed };
   const rest = { ...cfg };
   delete rest.gates;
@@ -423,12 +474,17 @@ function seedMissingSkillLists(cfg, seedSkills = {}) {
     config: {
       ...rest,
       ...seeded.start_skills ? { start_skills: defaults.start_skills } : {},
-      ...seeded.end_skills ? { end_skills: defaults.end_skills } : {}
+      ...seeded.end_skills ? { end_skills: defaults.end_skills } : {},
+      ...Array.isArray(listed) && migrate ? {
+        end_skills: { ...cfg.end_skills, maestro: listed.filter((id) => !isBuiltInLandingSkill(id)) },
+        landing_skill: landing
+      } : {}
     },
     seeded,
     changed
   };
 }
+var isBuiltInLandingSkill = (id) => typeof id === "string" && id.trim() === DEFAULT_LANDING_SKILL;
 
 // src/core/config-usable.ts
 var MAESTRO_CONFIG_FILE = ".claude/maestro.json";

@@ -84,6 +84,25 @@
 //       cascade. `done` sets `unmerged: true` when the task ran in a worktree, and inside an epic a
 //       dependent stays blocked until the blocker is merged (this command, or `merge` below, which
 //       clears it itself). Refuses a task that is not done. Merging is never done by this command.
+//       `192`: it records the landing result `merged`, with the commit the task landed as only when
+//       that can be told (the branch tip, if it is on the default branch). A task whose
+//       result is pr-opened is refused until the PR's head is reachable from the LOCAL default branch;
+//       `--merged-as <sha>` names the commit it landed as instead (a squash or rebase merge), and that
+//       commit must be reachable from the local default branch.
+//
+//   node maestro-task-status.cjs land-result <filename|NNN> pr-opened <url> --head <sha>   (`192`)
+//       Record that a done task's work is in an open pull request. The task stays unmerged and every
+//       task blocked by it waits (in an epic or not) until `mark-merged`. Refused for a task already
+//       recorded as merged.
+//
+//   node maestro-task-status.cjs rebase <filename|NNN|freeform-<id>>   (`192`)
+//       Rebase the task branch onto the default branch (origin/HEAD) in the checkout that holds it.
+//       A conflict confined to the `landing.regenerate` paths of .claude/maestro.json is resolved by
+//       running the configured command, and the rebase continues; any other conflict leaves the rebase
+//       stopped and lists the files. Refused in a containerized worker.
+//
+//       The landing result (`status.json` → `landing`: merged, pr-opened or refused) is written only by
+//       `merge`, `land-result` and `mark-merged`.
 //
 //   node maestro-task-status.cjs merge <filename|NNN|freeform-<id>> [--accept-ignored]
 //       FINISH a worktree task (`076`) — ONLY ever run because the user explicitly asked for it. Merges
@@ -110,6 +129,21 @@
 //       else package.json `verify`, else `test`, through the lockfile's package manager) and prints
 //       VERIFY PASSED, VERIFY FAILED (exit N; the command exits 1, the merge stays) or VERIFY NOT
 //       CONFIGURED (the merged result is unverified).
+//       `192`: tracked changes matching `landing.auto_commit_paths` do not refuse: once every other
+//       check passes (and after waiting, at most `lock_timeout_seconds`, for `lock_files` to go) they
+//       are committed as one separate chore commit, taken back if the merge then does not happen. A
+//       conflict confined to `landing.regenerate` paths is regenerated and the merge completes. Every
+//       merge records `merged` or `refused` on the task.
+//       Local changes matching `landing.never_commit_paths` are never committed and never block
+//       `merge`, `switch-back` or `rebase`. Only a file git cannot work over is moved (saved under
+//       maestro-held/ in the common git directory, then put back and the copy removed; the local copy
+//       wins). A file git does not need moved is not rewritten by landing, except to undo what a
+//       regenerate command did to it. When the checkout is left for a later step that can reset files
+//       (a stopped rebase, a switch stopped partway, a merge that could not be aborted or was
+//       sandbox-blocked), moved files are NOT put back: the saved folder stays and is named.
+//       Untracked and ignored files a regenerate command (or git) overwrites are put back when it
+//       fails; otherwise their earlier copies are saved in the git directory and named. `unchanged` is
+//       said only about what was read: node_modules, nested repositories and large files are not.
 //       `173`: a task committed on its branch in the main checkout counts as done when the BRANCH's
 //       tracker says so, and the task tracker (status.json) is merged by Maestro itself, task by task,
 //       when both the main checkout and the branch changed it (a local change, or a conflict), so
@@ -120,7 +154,8 @@
 //   node maestro-task-status.cjs switch-back   (`170`)
 //       Return the main checkout to the default branch. Refuses, changing nothing, mid-merge/rebase or
 //       with tracked changes. Checks first that every path the switch rewrites is writable; when one is
-//       not (the sandbox), or `git switch` fails, it prints the exact `! git -C <root> switch <default>`
+//       not (the sandbox), or `git switch` fails, it prints the exact
+//       `! git -C <root> switch --no-overwrite-ignore <default>`
 //       for the user and never leaves the checkout half-switched without saying how to finish it.
 //
 // All cascade/status logic lives in lib/maestro-tasks.cjs so the app and the
@@ -141,6 +176,8 @@ const {
   mainCheckoutRoot,
   statusPath,
   writeStatus,
+  readStatus,
+  recordLanding,
 } = require("./lib/maestro-tasks.cjs");
 const {
   resolveSessionPaths,
@@ -203,6 +240,32 @@ const {
   parseTracker,
   mergeTaskTrackers,
   trackerMarksDone,
+  projectPrefixFor,
+  readLandingSettings,
+  isAutoCommitPath,
+  waitForLocks,
+  commitAutoPaths,
+  undoAutoCommit,
+  AUTO_COMMIT_SUBJECT,
+  conflictedPaths,
+  regenerateConflicts,
+  undoRegeneration,
+  snapshotCheckout,
+  checkoutDifferences,
+  snapshotUserFiles,
+  restoreUserFiles,
+  saveUserFiles,
+  changedUserFiles,
+  overwrittenByGitSince,
+  isNeverCommitPath,
+  setAsidePaths,
+  stagedPaths,
+  removedUncheckedDirs,
+  locallyModifiedPaths,
+  resolveCommit,
+  isCommitId,
+  isPullRequestUrl,
+  reachableFromDefault,
 } = require("./lib/maestro-session.cjs");
 
 // `074`: the QUEUE root is always the main checkout — even if this runs with a worktree as its
@@ -453,6 +516,15 @@ function hostCommand(sub, arg) {
 // `189`: `merge` and `switch-back` read and write the main checkout's git state, which a worker
 // container can see stale (and could damage). They refuse here, before any git command.
 function refuseInContainer(sub, arg) {
+  // `192`: a containerized worker skips the rebase; the host merge integrates, regenerating
+  // conflicted generated files the same way.
+  if (sub === "rebase") {
+    process.stdout.write(
+      "Maestro tasks: rebase REFUSED — this is a containerized worker, which does not rebase its branch. " +
+        "Nothing was run or changed. Skip this step: the merge on the host integrates the default branch.\n"
+    );
+    return 1;
+  }
   const next =
     sub === "merge"
       ? "Once the merge is approved, ask the epic manager (or the user) to run this on the host, and report the VERIFY line it prints:"
@@ -782,10 +854,178 @@ function resolveTaskName(arg) {
 }
 
 function refuse(message, extra) {
+  const left = abandonMerge(message);
   process.stdout.write(
-    `Maestro tasks: merge REFUSED — ${message}. Nothing was merged, pushed or removed.\n${extra ? extra + "\n" : ""}`
+    `Maestro tasks: merge REFUSED — ${message}. Nothing was merged, pushed or removed.\n${extra ? extra + "\n" : ""}${left}`
   );
   process.exit(1);
+}
+
+// ── landing (`192`) ─────────────────────────────────────────────────────────
+
+// Set by `merge` while it runs: the task whose landing result a refusal records, and the
+// auto-commit a refusal or a failed merge takes back.
+let landingTask = null;
+let autoCommit = null;
+// The never-commit paths `merge` is holding; put back on every exit.
+let heldPaths = null;
+
+// `192`: set the never-commit paths `rels` (the ones git needs out of its way) aside in the
+// checkout at `top`. The copies go below the repository's common git directory, which removing a
+// worktree leaves alone. Returns { ok, held|reason }.
+function holdPaths(top, rels) {
+  if (!rels.length) return setAsidePaths(gitTry, top, rels, "");
+  const common = gitTry(top, ["rev-parse", "--git-common-dir"]);
+  if (!common.ok || !common.out) return { ok: false, reason: "git cannot name a place to save the never-commit paths" };
+  const saved = path.join(path.resolve(top, common.out), "maestro-held", `${Date.now()}-${process.pid}`);
+  return setAsidePaths(gitTry, top, rels, saved);
+}
+
+// Put held paths back; the text names any that could not be, and where their saved copy is.
+function putHeldBack(held) {
+  const left = held.restore();
+  return left.length
+    ? `note: your local copy of these never-commit path(s) was NOT put back; it is saved in ${held.saved} , and nothing deletes it (the user compares, then deletes it):\n${listed(left)}\n`
+    : "";
+}
+
+// For a checkout left in a state a later step (an abort, a discard) can reset: the saved copy is the
+// only safe one, so it is neither put back nor deleted.
+function leftAside(held) {
+  if (!held.paths.length) return "";
+  return (
+    `Your local changes to these never-commit path(s) are NOT in the checkout. They are saved in ${held.saved} , and nothing deletes that folder:\n${listed(held.paths)}\n` +
+    (held.deleted.length
+      ? `Of those, you had deleted (so no file is saved for them): ${held.deleted.join(", ")}\n`
+      : "") +
+    (fs.existsSync(`${held.saved}.staged`)
+      ? `Staged versions that differed from your files are in ${held.saved}.staged\n`
+      : "") +
+    "Once the checkout is settled (finished or aborted), the user copies them back over those files and then deletes the folder.\n"
+  );
+}
+
+function releaseHeld() {
+  if (!heldPaths) return "";
+  const held = heldPaths;
+  heldPaths = null;
+  return putHeldBack(held);
+}
+
+function keepHeldAside() {
+  if (!heldPaths) return "";
+  const held = heldPaths;
+  heldPaths = null;
+  return leftAside(held);
+}
+
+// Every `merge` exit that did not merge: take the auto-commit back (its changes stay in the working
+// tree) and record `refused` on the task. A `merged` or `pr-opened` record is never overwritten.
+// Returns the text to add to the message.
+function abandonMerge(reason) {
+  let note = releaseHeld();
+  if (autoCommit) {
+    const { top, commit } = autoCommit;
+    autoCommit = null;
+    note += undoAutoCommit(gitTry, top, commit)
+      ? `The auto-commit made for this merge was taken back; its ${commit.paths.length} path(s) are uncommitted changes again.\n`
+      : `note: the auto-commit ${commit.sha} made for this merge could not be taken back; it is still on the branch.\n`;
+  }
+  if (landingTask) {
+    const task = landingTask;
+    landingTask = null;
+    try {
+      const entry = readStatus(projectDir)[task];
+      const old = entry && entry.landing && entry.landing.result;
+      if (entry && old !== "merged" && old !== "pr-opened")
+        recordLanding(projectDir, task, { result: "refused", reason: String(reason).split("\n")[0].slice(0, 300) });
+    } catch (err) {
+      note += `note: could not record the refusal on the task (${err.message}).\n`;
+    }
+  }
+  return note;
+}
+
+// The project's regenerate command, run in the checkout that holds the conflict. Its output is kept
+// out of the report; a failure carries its last line.
+function runRegenerate(command, cwd) {
+  const run = spawnSync(command, {
+    cwd,
+    shell: true,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    maxBuffer: 256 * 1024 * 1024,
+    timeout: 10 * 60 * 1000,
+  });
+  if (!run.error && run.status === 0) return { ok: true };
+  const last = String(run.stderr || run.stdout || "")
+    .trim()
+    .split("\n")
+    .pop();
+  const how = run.error ? run.error.message : `exit ${run.status ?? run.signal}`;
+  return { ok: false, detail: last ? `${how}: ${last}` : how };
+}
+
+const say = (line) => process.stdout.write(`Maestro tasks: ${line}\n`);
+
+function sleepMs(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.max(1, ms));
+}
+
+const listed = (files) => files.map((f) => `  ${f}`).join("\n");
+
+const briefly = (files, max = 20) =>
+  listed(files.slice(0, max)) + (files.length > max ? `\n  ... and ${files.length - max} more` : "");
+
+// What a message may not vouch for: ignored directories and large files whose content was not read.
+const notChecked = (checkout, unchecked) =>
+  unchecked.length
+    ? `note: NOT checked for changes in ${checkout} (node_modules, nested repositories and files over the copy limits); a change there is neither seen nor undone:\n${briefly(unchecked)}\n`
+    : "";
+
+let savedSets = 0;
+
+// `192`: untracked and ignored files that stay overwritten are never left silent: the earlier copy of
+// each is saved in the repository's git directory and named. One no copy can be written for is put
+// back instead. Returns the text to report.
+function keepEarlierCopies(checkout, before, rels, by) {
+  if (!rels.length) return "";
+  const common = gitTry(projectDir, ["rev-parse", "--git-common-dir"]);
+  const dir =
+    common.ok && common.out
+      ? path.join(
+          path.resolve(projectDir, common.out),
+          "maestro-overwritten",
+          `${Date.now()}-${process.pid}-${++savedSets}`
+        )
+      : null;
+  const { saved, lost } = dir ? saveUserFiles(dir, before, rels) : { saved: [], lost: rels };
+  const back = restoreUserFiles(gitTry, checkout, before, lost);
+  return (
+    (saved.length
+      ? `note: ${by} overwrote or deleted ${saved.length} untracked or ignored file(s) in ${checkout}; the earlier copies are saved in ${dir} (show the user):\n${briefly(saved)}\n`
+      : "") +
+    (back.restored.length
+      ? `note: ${by} changed these file(s) and no copy could be saved, so they were put back as they were:\n${briefly(back.restored)}\n`
+      : "") +
+    (back.failed.length
+      ? `note: ${by} changed these file(s) and their earlier content could NOT be kept; show the user:\n${briefly(back.failed)}\n`
+      : "")
+  );
+}
+
+// `192`: a file a failed regeneration changed and could not put back still gets its earlier copy saved.
+function keptForUnrestored(checkout, failed) {
+  if (!failed || failed.ok || !failed.userFiles) return "";
+  return keepEarlierCopies(checkout, failed.userFiles, failed.unrestored, "the regenerate command");
+}
+
+// `192`: git replaces an ignored directory with a file without asking.
+function goneUnread(checkout, before, by) {
+  const gone = removedUncheckedDirs(checkout, before);
+  return gone.length
+    ? `note: after ${by}, these directories in ${checkout} no longer exist; their contents were not copied and are gone (a branch can turn an ignored directory into a file); tell the user:\n${briefly(gone)}\n`
+    : "";
 }
 
 // `083`: a worktree task ends uncommitted (no workflow step owns the commit), so the first `merge`
@@ -916,6 +1156,8 @@ function trackerBackupPath(top) {
 function refuseOverLeftBackup(top) {
   const backup = trackerBackupPath(top);
   if (!backup || !fs.existsSync(backup)) return;
+  // `192`: the tracker is in doubt until the user has compared it, so this refusal is not recorded.
+  landingTask = null;
   const abs = statusPath(projectDir);
   refuse(
     `a task-tracker backup from an earlier merge is still at ${backup} — it may hold the only copy of that merge's local tracker changes`,
@@ -1033,21 +1275,311 @@ function mergeWorktreeTask(arg) {
       `no task numbered ${filename} is in the queue or in branch task-${filename}'s tracker, so it is not "done" — name the task file, or finish the task (and mark it done) first`
     );
   if (!branch) refuse(`"${filename}" has no task number, so it has no task branch`);
+  // `192`: from here every refusal is recorded as the task's landing result.
+  if (!freeform) landingTask = filename;
 
-  // `170`: the TARGET first. A merge lands in whatever the main checkout has checked out, so it
-  // runs only on the default branch, with no tracked changes beyond Maestro's own state files.
   const top = gitTopLevel(gitTry, projectDir);
   const trackerRel = trackerRelPath(top, projectDir);
+  const settings = readLandingSettings(projectDir);
+  const prefix = projectPrefixFor(gitTry, projectDir);
+  const merge = { arg, freeform, filename, status, branch, top, trackerRel, settings, prefix };
+
+  let checked = mergePreconditions(merge);
+  // `192`: a background tool writing generated files holds a lock; wait for it, then look again.
+  const lock = waitForLocks({
+    files: settings.lockFiles.map((f) => path.join(projectDir, f)),
+    timeoutSeconds: settings.lockTimeoutSeconds,
+    exists: (f) => fs.existsSync(f),
+    now: () => Date.now(),
+    sleep: sleepMs,
+    log: say,
+  });
+  if (!lock.ok)
+    refuse(
+      `lock file(s) still present after waiting ${settings.lockTimeoutSeconds}s: ${lock.held.join(", ")}`,
+      "The tool holding the lock is still running, or left it behind. Ask for the merge again once it is released; only the user removes a left-over lock."
+    );
+  if (lock.waited) checked = mergePreconditions(merge);
+  const { target, wtPath, heldRels } = checked;
+  const base = { out: target.branch };
+
+  // `192`: what a failed merge has to leave behind: the checkout as it is right now.
+  const start = snapshotCheckout(gitTry, top, prefix, settings);
+
+  // `192`: only now, with every precondition met, are the auto-commit paths committed, on their own.
+  const toCommit = target.tolerated.filter((rel) => !heldRels.includes(rel));
+  if (toCommit.length) {
+    const made = commitAutoPaths(gitTry, top, toCommit);
+    if (!made.ok) refuse(`could not commit the auto-commit path(s) (${made.reason})`, listed(toCommit));
+    autoCommit = { top, commit: made.commit };
+    say(
+      `committed ${made.commit.paths.length} auto-commit path(s) on ${target.branch} as ${made.commit.sha.slice(0, 12)} ("${AUTO_COMMIT_SUBJECT}")`
+    );
+  }
+
+  // `192`: the user's never-commit changes step out of git's way until the merge is over.
+  const mergeBase = gitTry(top, ["merge-base", "HEAD", branch]).out;
+  const onBranch = pathsChangedBetween(gitTry, top, mergeBase, branch);
+  // Only those git cannot merge over: a path the merge writes, or one with a staged change.
+  const staged = stagedPaths(gitTry, top);
+  const moved = heldRels.filter((rel) => !onBranch || onBranch.includes(rel) || staged.includes(rel));
+  if (moved.length) {
+    const hold = holdPaths(top, moved);
+    if (!hold.ok) refuse(hold.reason, listed(moved));
+    heldPaths = hold.held;
+  }
+
+  const overwritten = overwrittenByMerge(gitTry, top, branch) || [];
+  const tracker = overwritten.some((o) => o.rel === trackerRel) ? setAsideTracker(top, trackerRel) : null;
+
+  let merged = gitTry(projectDir, [
+    "merge",
+    "--no-ff",
+    "-m",
+    freeform ? `Merge ${branch} (freeform run)` : `Merge ${branch} (${filename})`,
+    branch,
+  ]);
+  // `173`: a conflict in the tracker alone is resolved by merging it task by task; the merge commit
+  // then completes. `192`: so are conflicts confined to configured generated paths, by regenerating
+  // them. Any other conflicting file still aborts the merge below.
+  const sandboxed = (r) => SANDBOX_DENIAL.test(`${r.err}\n${r.out}`);
+  let regeneration = null;
+  if (!merged.ok) {
+    const resolved = resolveTrackerConflict(projectDir, top, trackerRel);
+    if (resolved) merged = resolved;
+  }
+  if (!merged.ok && !sandboxed(merged) && gitTry(projectDir, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]).ok) {
+    const conflicts = conflictedPaths(gitTry, top);
+    if (conflicts.length && settings.regenerate.length) {
+      regeneration = regenerateConflicts({
+        git: gitTry,
+        top,
+        prefix,
+        settings,
+        conflicts,
+        run: runRegenerate,
+        log: say,
+      });
+      if (regeneration.ok) {
+        // A commit git refuses leaves `merged` not ok: the merge is aborted below like any other.
+        merged = gitTry(projectDir, ["commit", "--no-edit"]);
+        if (merged.ok)
+          say(
+            `regenerated and staged ${regeneration.staged.length} generated file(s): ${regeneration.staged.join(", ")}`
+          );
+      }
+    }
+  }
+  if (!merged.ok) {
+    // The tracker set aside above goes back only after any abort: `merge --abort` rewrites it.
+    if (sandboxed(merged)) {
+      if (gitTry(projectDir, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]).ok)
+        gitTry(projectDir, ["merge", "--abort"]);
+      if (tracker) tracker.restore();
+      if (regeneration && regeneration.ok)
+        restoreUserFiles(gitTry, top, regeneration.userFiles, regeneration.overwritten);
+      // A half-applied merge may still have to be discarded.
+      const aside = keepHeldAside();
+      const left = abandonMerge("git could not write into the main checkout (sandbox)");
+      process.stdout.write(
+        `Maestro tasks: merge SANDBOX-BLOCKED — git could not write into the main checkout (${merged.err.split("\n")[0] || "write denied"}). ` +
+          `Do NOT retry it from this session. Check \`git -C ${shellQuote(projectDir)} status\` for a half-applied merge, then ask the user to run:\n` +
+          `  ! CLAUDE_PROJECT_DIR=${shellQuote(projectDir)} node ${shellQuote(__filename)} merge ${shellQuote(filename)}\n${aside}${left}`
+      );
+      process.exit(1);
+    }
+    // Repo paths (relative to `top`), the form generatedLibResolution matches. A regeneration that
+    // went wrong may have staged nothing, so the unmerged list is still complete.
+    const conflicts = conflictedPaths(gitTry, top);
+    const mergeStarted = gitTry(projectDir, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]).ok;
+    const committed = autoCommit ? autoCommit.commit.paths.filter((p) => conflicts.includes(p)) : [];
+    // `192`: what the regenerate command changed goes back first, or `merge --abort` refuses over it.
+    if (regeneration && !regeneration.ok) undoRegeneration(gitTry, top, prefix, settings, regeneration);
+    let stuck = "";
+    if (mergeStarted) {
+      const abort = gitTry(projectDir, ["merge", "--abort"]);
+      if (!abort.ok)
+        stuck = `note: \`git merge --abort\` failed (${abort.err.split("\n")[0]}); the main checkout is still mid-merge. Show the user \`git -C ${shellQuote(projectDir)} status\` before anything else.\n`;
+    }
+    if (tracker) tracker.restore();
+    // Still mid-merge: whatever settles it may reset the files, so the saved copy stays out of it.
+    if (stuck) {
+      stuck += keepHeldAside();
+    }
+    // `173`: a file rewritten after the check above (a background tool racing the merge) still gets
+    // the named refusal, from git's own list.
+    const raced = conflicts.length ? [] : parseOverwriteError(`${merged.err}\n${merged.out}`);
+    if (raced.length) {
+      refuse(
+        `${raced.length} locally modified file(s) in the main checkout (${projectDir}) would be overwritten by merging ${branch} (changed while the merge started)`,
+        formatOverwriteRefusal(top, branch, compareWithBranch(gitTry, top, branch, raced))
+      );
+    }
+    const why = conflicts.length
+      ? `conflict merging ${branch}: ${conflicts.join(", ")}`
+      : `merge of ${branch} did not complete (${merged.err.split("\n")[0] || "git refused"})`;
+    const left = abandonMerge(why);
+    // The user's untracked and ignored files git or a regeneration (whose merge then failed) wrote.
+    const putAgain = [];
+    if (regeneration && regeneration.ok)
+      putAgain.push(...restoreUserFiles(gitTry, top, regeneration.userFiles, regeneration.overwritten).restored);
+    else if (regeneration) putAgain.push(...regeneration.restored);
+    const wrote = (rel) => (onBranch || []).some((file) => rel === file || rel.startsWith(`${file}/`));
+    const byMerge = changedUserFiles(top, start.userFiles).filter(wrote);
+    putAgain.push(...restoreUserFiles(gitTry, top, start.userFiles, byMerge).restored);
+    // "unchanged" is said only after looking, and only about what was looked at.
+    const end = snapshotCheckout(gitTry, top, prefix, settings);
+    const differs = checkoutDifferences(top, start, end);
+    const ran = !!regeneration && (regeneration.ok || regeneration.ran);
+    const unchecked = [...new Set([...start.userFiles.unchecked, ...end.userFiles.unchecked])].filter(
+      (u) => ran || (onBranch || []).some((rel) => rel === u || (u.endsWith("/") && rel.startsWith(u)))
+    );
+    const leftover =
+      (putAgain.length
+        ? `The failed merge had changed these untracked or ignored file(s); they were put back:\n${briefly(putAgain)}\n`
+        : "") +
+      (differs.length
+        ? `note: the main checkout (${projectDir}) is NOT as it was before this merge; show the user:\n${briefly(differs, 50)}\n`
+        : "") +
+      notChecked(projectDir, unchecked) +
+      keptForUnrestored(top, regeneration);
+    const verdict = (whole, partly) => (differs.length ? "see the note below" : unchecked.length ? partly : whole);
+    const intact = `${wtPath ? `the worktree (${wtPath}) and ` : ""}branch ${branch} ${wtPath ? "are" : "is"} intact`;
+    if (conflicts.length) {
+      process.stdout.write(
+        `Maestro tasks: merge CONFLICT merging ${branch} into ${base.out} (origin/HEAD). ` +
+          (stuck
+            ? `The merge could NOT be aborted: the main checkout is still mid-merge (see the note below); ${intact}.\n`
+            : `The merge was aborted; ${verdict(`${base.out} is ${putAgain.length ? "back as it was" : "unchanged"}`, `every file that was checked in ${base.out} is as it was (see the note below for the rest)`)}, and ${intact}.\n`) +
+          `Conflicting files:\n${listed(conflicts)}\n` +
+          (regeneration && !regeneration.ok
+            ? `Regenerating did not resolve it: ${regeneration.reason}:\n${listed(regeneration.files)}\n`
+            : "") +
+          // The advice on resolving assumes an aborted merge.
+          (stuck
+            ? ""
+            : (committed.length
+                ? `These conflicting files hold changes that were uncommitted in the main checkout, so ${base.out} does not have them yet:\n${listed(committed)}\nCommit them on ${base.out} (the user approves it) before merging ${base.out} into the branch.\n`
+                : "") +
+              (wtPath
+                ? `To resolve: in ${wtPath} run \`git merge ${base.out}\`, fix those files, commit, then ask for the merge again.`
+                : `To resolve: switch to ${branch}, run \`git rebase ${base.out}\` (or \`git merge ${base.out}\`), fix those files, commit, switch back, then ask for the merge again.`) +
+              ` Do NOT resolve them for the user without asking.\n` +
+              (generatedLibResolution(conflicts) || "")) +
+          stuck +
+          left +
+          leftover
+      );
+    } else {
+      process.stdout.write(
+        `Maestro tasks: merge of ${branch} into ${base.out} (origin/HEAD) did not complete (${merged.err.split("\n")[0] || "git refused"}); ${stuck ? "the main checkout is still mid-merge (see the note below)" : verdict(putAgain.length ? "everything is back as it was" : "nothing changed", "nothing that was checked changed (see the note below for the rest)")}, ${wtPath ? "worktree and " : ""}branch intact.\n${stuck}${left}${leftover}`
+      );
+    }
+    process.exit(1);
+  }
+  // Landed: nothing from here on takes the auto-commit back or records a refusal.
+  autoCommit = null;
+  landingTask = null;
+  const mergeSha = gitTry(projectDir, ["rev-parse", "HEAD"]).out;
+
+  // `173`: merged. The main checkout's own tracker changes (set aside before the merge) go back on top
+  // of the merged tracker, task by task, FIRST: nothing below may run between a landed merge and
+  // this, or a failure there would leave those changes only in the backup.
+  const notes = [];
+  if (tracker) {
+    const err = tracker.reapply();
+    if (err) notes.push(err);
+  }
+  const unreturned = releaseHeld();
+  if (unreturned) notes.push(unreturned.replace(/^note: /, "").trimEnd());
+  const asNote = (text) => text && notes.push(text.replace(/^note: /, "").trimEnd());
+  const byCommand = regeneration ? regeneration.overwritten : [];
+  if (regeneration) {
+    asNote(keepEarlierCopies(top, regeneration.userFiles, byCommand, "the regenerate command"));
+    asNote(notChecked(top, regeneration.userFiles.unchecked));
+  }
+  const byGit = overwrittenByGitSince(gitTry, top, start.userFiles).filter(
+    (rel) => !byCommand.includes(rel) && !moved.includes(rel)
+  );
+  asNote(keepEarlierCopies(top, start.userFiles, byGit, `merging ${branch}`));
+  asNote(goneUnread(top, start.userFiles, `merging ${branch}`));
+  const keptOver = moved.filter((rel) => (onBranch || []).includes(rel));
+  if (keptOver.length)
+    notes.push(
+      `kept your local copy of ${keptOver.join(", ")} (never committed); the version ${branch} committed is in the merge commit`
+    );
+
+  // Clean up: the worktree (no --force: git itself refuses if something is left), the
+  // branch (-d: only deletes a fully merged branch), and any session pointer aimed at the worktree.
+  let rm = { ok: true };
+  if (wtPath) {
+    // `worktree` moved the session's state (log.jsonl included) into the worktree; removing it would
+    // delete the log before SessionEnd, leaving /maestro-post-mortem nothing to read. Bring it home.
+    const restored = restoreSessionsFrom(wtPath);
+    if (restored.error) notes.push(`could not copy session state back from the worktree (${restored.error})`);
+    rm = gitTry(projectDir, ["worktree", "remove", wtPath]);
+    if (!rm.ok)
+      notes.push(`could not remove worktree ${wtPath} (${rm.err.split("\n")[0]}) — remove it yourself when sure`);
+  }
+  if (rm.ok) {
+    const del = gitTry(projectDir, ["branch", "-d", branch]);
+    if (!del.ok) notes.push(`could not delete branch ${branch} (${del.err.split("\n")[0]})`);
+  }
+  if (wtPath && rm.ok) dropPointersTo(wtPath);
+  if (target.untracked.length)
+    notes.push(
+      `the main checkout also holds ${target.untracked.length} untracked path(s) (e.g. ${target.untracked[0]}), so the verified tree is the merge plus those`
+    );
+  // `146`: the work is merged now, so clear `unmerged` and recompute the cascade: an epic task that
+  // was waiting on this one becomes ready. `192`: with the landing result `merged` and the commit.
+  let cascade = "";
+  if (!freeform) {
+    try {
+      const r = markMerged(projectDir, filename, mergeSha);
+      if (r.done) cascade = `\n  Marked "${filename}" merged — ${summary(r.map)}`;
+    } catch (err) {
+      notes.push(`could not clear the unmerged flag (${err.message}) — run \`mark-merged ${filename}\``);
+    }
+  }
+  process.stdout.write(
+    `Maestro tasks: merged ${branch} into ${base.out} (origin/HEAD)` +
+      (wtPath && rm.ok
+        ? `; removed worktree ${wtPath} and branch ${branch}.`
+        : rm.ok
+          ? `; deleted branch ${branch}.`
+          : ".") +
+      cascade +
+      (notes.length ? `\n  note: ${notes.join("\n  note: ")}` : "") +
+      "\n  Nothing was pushed.\n"
+  );
+  // `170`: the merged result is verified here, with the project's own command, every time.
+  return verifyMerged();
+}
+
+// Every check `merge` makes before it changes anything; refuses (and exits) on the first that fails.
+// `192`: run again after a lock wait, because the checkout may have changed while waiting.
+function mergePreconditions({ freeform, filename, status, branch, top, trackerRel, settings, prefix }) {
+  // `170`: the TARGET first. A merge lands in whatever the main checkout has checked out, so it
+  // runs only on the default branch, with no tracked changes beyond Maestro's own state files and
+  // (`192`) the project's auto-commit paths.
   refuseOverLeftBackup(top);
-  const target = checkTargetCheckout(gitTry, projectDir);
+  const never = (rel) => isNeverCommitPath(rel, prefix, settings);
+  const tolerate = (rel) => never(rel) || isAutoCommitPath(rel, prefix, settings);
+  const target = checkTargetCheckout(gitTry, projectDir, { tolerate });
   if (!target.ok) {
     // `173`: tracked changes the merge would overwrite are named one by one, each compared with the
     // branch's copy, with the commands that resolve them. Nothing is restored or stashed here.
-    if (target.kind === "dirty" && branchExists(branch))
-      refuseOverwritten(top, branch, overwrittenByMerge(gitTry, top, branch, [trackerRel]) || [], target.paths);
+    if (target.kind === "dirty" && branchExists(branch)) {
+      const mine = (dirtyTrackedPaths(gitTry, projectDir) || []).filter(tolerate);
+      refuseOverwritten(
+        top,
+        branch,
+        overwrittenByMerge(gitTry, top, branch, [trackerRel, ...mine]) || [],
+        target.paths
+      );
+    }
     refuse(target.message, targetCheckoutHint(target));
   }
-  const base = { out: target.branch };
 
   // `173`: a task committed on its branch in the main checkout carries its `done` in the branch's
   // tracker; after switch-back the default branch's tracker does not have it yet. The branch's word
@@ -1102,7 +1634,8 @@ function mergeWorktreeTask(arg) {
     }
   }
 
-  const colliding = collidingUntracked(top, branch);
+  const untracked = collidingUntracked(top, branch);
+  const colliding = untracked.filter((c) => !never(c.rel));
   if (colliding.length) {
     refuse(
       `${colliding.length} untracked file(s) in the main checkout (${top}) would be overwritten by the merge`,
@@ -1117,131 +1650,12 @@ function mergeWorktreeTask(arg) {
   }
 
   // `173`: Maestro's own state files are allowed to be dirty on the target, but git still refuses to
-  // overwrite one the branch also changes. The TASK TRACKER is Maestro's to merge (below); any other
-  // such file is named, with the resolving commands, before git gets to refuse it bare.
-  const overwritten = overwrittenByMerge(gitTry, top, branch) || [];
-  refuseOverwritten(
-    top,
-    branch,
-    overwritten.filter((o) => o.rel !== trackerRel),
-    []
-  );
-  const tracker = overwritten.some((o) => o.rel === trackerRel) ? setAsideTracker(top, trackerRel) : null;
-
-  let merged = gitTry(projectDir, [
-    "merge",
-    "--no-ff",
-    "-m",
-    freeform ? `Merge ${branch} (freeform run)` : `Merge ${branch} (${filename})`,
-    branch,
-  ]);
-  // `173`: a conflict in the tracker alone is resolved by merging it task by task; the merge commit
-  // then completes. Any other conflicting file still aborts the merge below.
-  if (!merged.ok) {
-    const resolved = resolveTrackerConflict(projectDir, top, trackerRel);
-    if (resolved) merged = resolved;
-  }
-  if (!merged.ok) {
-    // The tracker set aside above goes back only after any abort: `merge --abort` rewrites it.
-    if (SANDBOX_DENIAL.test(`${merged.err}\n${merged.out}`)) {
-      if (gitTry(projectDir, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]).ok)
-        gitTry(projectDir, ["merge", "--abort"]);
-      if (tracker) tracker.restore();
-      process.stdout.write(
-        `Maestro tasks: merge SANDBOX-BLOCKED — git could not write into the main checkout (${merged.err.split("\n")[0] || "write denied"}). ` +
-          `Do NOT retry it from this session. Check \`git -C ${shellQuote(projectDir)} status\` for a half-applied merge, then ask the user to run:\n` +
-          `  ! CLAUDE_PROJECT_DIR=${shellQuote(projectDir)} node ${shellQuote(__filename)} merge ${shellQuote(filename)}\n`
-      );
-      process.exit(1);
-    }
-    // Repo paths (relative to `top`), the form generatedLibResolution matches.
-    const conflicts = gitTry(top, ["-c", "diff.relative=false", "diff", "--name-only", "--diff-filter=U"])
-      .out.split("\n")
-      .filter(Boolean);
-    const mergeStarted = gitTry(projectDir, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]).ok;
-    if (mergeStarted) gitTry(projectDir, ["merge", "--abort"]);
-    if (tracker) tracker.restore();
-    // `173`: a file rewritten after the check above (a background tool racing the merge) still gets
-    // the named refusal, from git's own list.
-    const raced = conflicts.length ? [] : parseOverwriteError(`${merged.err}\n${merged.out}`);
-    if (raced.length) {
-      refuse(
-        `${raced.length} locally modified file(s) in the main checkout (${projectDir}) would be overwritten by merging ${branch} (changed while the merge started)`,
-        formatOverwriteRefusal(top, branch, compareWithBranch(gitTry, top, branch, raced))
-      );
-    }
-    if (conflicts.length) {
-      process.stdout.write(
-        `Maestro tasks: merge CONFLICT merging ${branch} into ${base.out} (origin/HEAD). The merge was aborted; ${base.out} is unchanged, and ${wtPath ? `the worktree (${wtPath}) and ` : ""}branch ${branch} ${wtPath ? "are" : "is"} intact.\n` +
-          `Conflicting files:\n${conflicts.map((f) => `  ${f}`).join("\n")}\n` +
-          (wtPath
-            ? `To resolve: in ${wtPath} run \`git merge ${base.out}\`, fix those files, commit, then ask for the merge again.`
-            : `To resolve: switch to ${branch}, run \`git rebase ${base.out}\` (or \`git merge ${base.out}\`), fix those files, commit, switch back, then ask for the merge again.`) +
-          ` Do NOT resolve them for the user without asking.\n` +
-          (generatedLibResolution(conflicts) || "")
-      );
-    } else {
-      process.stdout.write(
-        `Maestro tasks: merge of ${branch} into ${base.out} (origin/HEAD) did not complete (${merged.err.split("\n")[0] || "git refused"}); nothing changed, ${wtPath ? "worktree and " : ""}branch intact.\n`
-      );
-    }
-    process.exit(1);
-  }
-
-  // `173`: merged. The main checkout's own tracker changes (set aside before the merge) go back on top
-  // of the merged tracker, task by task, FIRST: nothing below may run between a landed merge and
-  // this, or a failure there would leave those changes only in the backup.
-  const notes = [];
-  if (tracker) {
-    const err = tracker.reapply();
-    if (err) notes.push(err);
-  }
-
-  // Clean up: the worktree (no --force: git itself refuses if something is left), the
-  // branch (-d: only deletes a fully merged branch), and any session pointer aimed at the worktree.
-  let rm = { ok: true };
-  if (wtPath) {
-    // `worktree` moved the session's state (log.jsonl included) into the worktree; removing it would
-    // delete the log before SessionEnd, leaving /maestro-post-mortem nothing to read. Bring it home.
-    const restored = restoreSessionsFrom(wtPath);
-    if (restored.error) notes.push(`could not copy session state back from the worktree (${restored.error})`);
-    rm = gitTry(projectDir, ["worktree", "remove", wtPath]);
-    if (!rm.ok)
-      notes.push(`could not remove worktree ${wtPath} (${rm.err.split("\n")[0]}) — remove it yourself when sure`);
-  }
-  if (rm.ok) {
-    const del = gitTry(projectDir, ["branch", "-d", branch]);
-    if (!del.ok) notes.push(`could not delete branch ${branch} (${del.err.split("\n")[0]})`);
-  }
-  if (wtPath && rm.ok) dropPointersTo(wtPath);
-  if (target.untracked.length)
-    notes.push(
-      `the main checkout also holds ${target.untracked.length} untracked path(s) (e.g. ${target.untracked[0]}), so the verified tree is the merge plus those`
-    );
-  // `146`: the work is merged now, so clear `unmerged` and recompute the cascade: an epic task that
-  // was waiting on this one becomes ready.
-  let cascade = "";
-  if (!freeform) {
-    try {
-      const r = markMerged(projectDir, filename);
-      if (r.done) cascade = `\n  Marked "${filename}" merged — ${summary(r.map)}`;
-    } catch (err) {
-      notes.push(`could not clear the unmerged flag (${err.message}) — run \`mark-merged ${filename}\``);
-    }
-  }
-  process.stdout.write(
-    `Maestro tasks: merged ${branch} into ${base.out} (origin/HEAD)` +
-      (wtPath && rm.ok
-        ? `; removed worktree ${wtPath} and branch ${branch}.`
-        : rm.ok
-          ? `; deleted branch ${branch}.`
-          : ".") +
-      cascade +
-      (notes.length ? `\n  note: ${notes.join("\n  note: ")}` : "") +
-      "\n  Nothing was pushed.\n"
-  );
-  // `170`: the merged result is verified here, with the project's own command, every time.
-  return verifyMerged();
+  // overwrite one the branch also changes. The TASK TRACKER is Maestro's to merge; any other such
+  // file is named, with the resolving commands, before git gets to refuse it bare. `192`: except the
+  // auto-commit paths, which are committed before the merge.
+  refuseOverwritten(top, branch, overwrittenByMerge(gitTry, top, branch, [trackerRel, ...target.tolerated]) || [], []);
+  const heldRels = [...target.tolerated, ...untracked.map((c) => c.rel)].filter(never);
+  return { target, wtPath, heldRels };
 }
 
 // `170`: run the project's full verification on the merged result (verify_command in maestro.json,
@@ -1259,6 +1673,239 @@ function verifyMerged() {
     return code === 0 ? 0 : 1;
   }
   process.stdout.write(`Maestro tasks: ${formatVerifyResult(verify, null)}\n`);
+  return 0;
+}
+
+// ── rebasing a task branch, and recording what landed (`192`) ───────────────
+
+function rebaseRefuse(message) {
+  process.stdout.write(`Maestro tasks: rebase REFUSED — ${message}. Nothing was rebased.\n`);
+  return 1;
+}
+
+// The state directory of a rebase in progress in `checkout`, or null.
+function rebaseStateDir(checkout) {
+  for (const name of ["rebase-merge", "rebase-apply"]) {
+    const r = gitTry(checkout, ["rev-parse", "--git-path", name]);
+    if (r.ok && r.out && fs.existsSync(path.resolve(checkout, r.out))) return path.resolve(checkout, r.out);
+  }
+  return null;
+}
+
+// The checkout whose stopped rebase is rebasing `branch` (git shows it as detached meanwhile).
+function checkoutRebasing(branch) {
+  const r = gitTry(projectDir, ["worktree", "list", "--porcelain"]);
+  const checkouts = r.out
+    .split("\n")
+    .filter((l) => l.startsWith("worktree "))
+    .map((l) => l.slice("worktree ".length));
+  return (
+    checkouts.find((checkout) => {
+      const dir = fs.existsSync(checkout) ? rebaseStateDir(checkout) : null;
+      if (!dir) return false;
+      try {
+        return fs.readFileSync(path.join(dir, "head-name"), "utf8").trim() === `refs/heads/${branch}`;
+      } catch {
+        return false;
+      }
+    }) || null
+  );
+}
+
+// `rebase <task>`: rebase the task branch onto the default branch, in the checkout that holds it.
+// Conflicts confined to configured generated paths are regenerated and the rebase continues; any
+// other conflict leaves it stopped, with the files listed, for the user to decide.
+function rebaseTask(arg) {
+  const freeform = isFreeformBranch(path.basename(arg));
+  const filename = freeform ? path.basename(arg) : resolveTaskName(arg).filename;
+  const branch = freeform ? filename : worktreeBranchFor(filename);
+  if (!branch) return rebaseRefuse(`"${filename}" has no task number, so it has no task branch`);
+  const busy = checkoutRebasing(branch);
+  if (busy)
+    return rebaseRefuse(
+      `a rebase of ${branch} is already stopped in ${busy}: resolve it there (the user decides how), then \`git -C ${shellQuote(busy)} rebase --continue\`, or \`rebase --abort\``
+    );
+  if (!branchExists(branch)) return rebaseRefuse(`branch ${branch} does not exist`);
+  const def = defaultBranch(gitTry, projectDir);
+  if (!def) return rebaseRefuse(originHeadUnsetMessage(projectDir));
+  const checkout = worktreeForBranch(branch);
+  if (!checkout)
+    return rebaseRefuse(`branch ${branch} is not checked out anywhere; switch a checkout to it, then ask again`);
+  const onto = resolveCommit(gitTry, projectDir, `refs/heads/${def}`) ? def : `origin/${def}`;
+
+  const top = gitTopLevel(gitTry, checkout);
+  const prefix = projectPrefixFor(gitTry, projectDir);
+  const settings = readLandingSettings(projectDir);
+  // git rebases only a clean checkout: never-commit changes step aside and come back afterwards.
+  const dirtyHeld = [...new Set([...(locallyModifiedPaths(gitTry, top) || []), ...stagedPaths(gitTry, top)])].filter(
+    (rel) => isNeverCommitPath(rel, prefix, settings)
+  );
+  const hold = holdPaths(top, dirtyHeld);
+  if (!hold.ok) return rebaseRefuse(hold.reason);
+  // What git itself overwrites among the files it holds no copy of is saved and named at the end.
+  const start = snapshotUserFiles(gitTry, top, prefix, settings.lockFiles);
+  let step = gitTry(checkout, ["rebase", onto]);
+  const regenerated = new Set();
+  let overwritten = "";
+  let unchecked = [];
+  const named = new Set(dirtyHeld);
+  const overwrittenNotes = () => {
+    const byGit = overwrittenByGitSince(gitTry, top, start).filter((rel) => !named.has(rel));
+    return (
+      overwritten +
+      keepEarlierCopies(top, start, byGit, `rebasing ${branch}`) +
+      goneUnread(top, start, `rebasing ${branch}`) +
+      notChecked(top, unchecked)
+    );
+  };
+  const stopped = (why, files, failed) => {
+    if (failed) unchecked = failed.unchecked;
+    process.stdout.write(
+      `Maestro tasks: rebase STOPPED rebasing ${branch} onto ${onto} — ${why}. The rebase is left in progress in ${checkout}.\n` +
+        (files.length ? `Files to resolve:\n${listed(files)}\n` : "") +
+        `Show the user these files; resolve them only as they decide, \`git add\` them, then \`git -C ${shellQuote(checkout)} rebase --continue\` ` +
+        `(or \`git -C ${shellQuote(checkout)} rebase --abort\` to go back).\n` +
+        leftAside(hold.held) +
+        (failed && failed.restored.length
+          ? `The regenerate command changed these untracked or ignored file(s); they were put back:\n${briefly(failed.restored)}\n`
+          : "") +
+        (failed && failed.unrestored.length
+          ? `note: the regenerate command changed these untracked or ignored file(s) and they could NOT be put back; show the user:\n${briefly(failed.unrestored)}\n`
+          : "") +
+        keptForUnrestored(top, failed) +
+        overwrittenNotes()
+    );
+    return 1;
+  };
+  if (!step.ok && !rebaseStateDir(checkout)) {
+    process.stdout.write(putHeldBack(hold.held));
+    return rebaseRefuse(`git could not start it (${(step.err || step.out).split("\n")[0] || "git refused"})`);
+  }
+  while (rebaseStateDir(checkout)) {
+    const conflicts = conflictedPaths(gitTry, top);
+    if (!conflicts.length)
+      return stopped(
+        `git stopped without a conflicted file (${(step.err || step.out).split("\n")[0] || "no message"})`,
+        []
+      );
+    const r = regenerateConflicts({ git: gitTry, top, prefix, settings, conflicts, run: runRegenerate, log: say });
+    if (!r.ok) {
+      const other = r.files.filter((f) => !conflicts.includes(f));
+      return stopped(`${r.reason}${other.length ? ` (${other.join(", ")})` : ""}`, conflicts, r);
+    }
+    for (const f of r.staged) regenerated.add(f);
+    for (const f of r.overwritten) named.add(f);
+    overwritten += keepEarlierCopies(top, r.userFiles, r.overwritten, "the regenerate command");
+    unchecked = r.userFiles.unchecked;
+    step = gitTry(checkout, ["-c", "core.editor=true", "rebase", "--continue"]);
+    // A commit that only changed generated files can come out empty once they are rebuilt.
+    if (
+      !step.ok &&
+      rebaseStateDir(checkout) &&
+      !conflictedPaths(gitTry, top).length &&
+      gitTry(checkout, ["diff", "--cached", "--quiet"]).ok
+    )
+      step = gitTry(checkout, ["rebase", "--skip"]);
+  }
+  process.stdout.write(
+    `Maestro tasks: rebased ${branch} onto ${onto} in ${checkout}` +
+      (regenerated.size ? `; regenerated ${[...regenerated].join(", ")}` : "") +
+      ". Nothing was pushed.\n" +
+      putHeldBack(hold.held) +
+      overwrittenNotes()
+  );
+  return 0;
+}
+
+function fail(message) {
+  process.stderr.write(`maestro-task-status: ${message}\n`);
+  return 1;
+}
+
+const statusEntry = (filename) => readStatus(projectDir)[filename];
+
+// `land-result <task> pr-opened <url> --head <sha>`: the writer a landing skill that opens a pull
+// request uses. The task stays unmerged and its dependents wait until `mark-merged`.
+function landResult(args) {
+  const usage = "usage: land-result <filename|NNN> pr-opened <url> --head <sha>";
+  const [task, result, url] = args;
+  const head = flagValue("--head");
+  if (!task || result !== "pr-opened" || !url) return fail(usage);
+  if (!isPullRequestUrl(url)) return fail(`"${url}" is not an http(s) pull request URL; ${usage}`);
+  if (!head || !isCommitId(head))
+    return fail(`--head needs the PR head's commit id (7 to 40 hex characters); ${usage}`);
+  const sha = resolveCommit(gitTry, projectDir, head);
+  if (!sha) return fail(`commit ${head} is not in this repository`);
+  const { filename } = resolveTaskName(task);
+  const entry = statusEntry(filename);
+  if (!entry || entry.status !== "done") {
+    // A task committed on its own branch is marked done in that branch's tracker only.
+    const top = gitTopLevel(gitTry, projectDir);
+    const branch = worktreeBranchFor(filename);
+    const onBranch =
+      branch &&
+      branchExists(branch) &&
+      trackerMarksDone(gitTry, top, branch, trackerRelPath(top, projectDir), filename);
+    if (!onBranch || !markDone(projectDir, filename, { unmerged: true }).marked)
+      return fail(
+        `"${filename}" is ${entry ? "not done" : "not in the queue"} — land-result only applies to a done task`
+      );
+  }
+  const current = statusEntry(filename);
+  if (current.landing && current.landing.result === "merged")
+    return fail(`"${filename}" is already recorded as merged; nothing was changed`);
+  const { map } = recordLanding(projectDir, filename, { result: "pr-opened", url, head: sha }, { unmerged: true });
+  process.stdout.write(
+    `Maestro tasks: recorded "${filename}" as pr-opened ${url} (head ${sha.slice(0, 12)}) — ${summary(map)}\n` +
+      `  Tasks that depend on it wait until the PR is merged: pull the default branch, then \`mark-merged ${filename}\` ` +
+      "(add `--merged-as <sha>` when it landed as a different commit).\n"
+  );
+  return 0;
+}
+
+// The commit a hand-merged task landed as, when none was named: the branch tip if the default branch
+// holds it. Otherwise it cannot be told, and no commit is recorded.
+function landedCommit(filename) {
+  const branch = worktreeBranchFor(filename);
+  const v = branch ? reachableFromDefault(gitTry, projectDir, `refs/heads/${branch}`) : null;
+  return v && v.ok ? v.sha : undefined;
+}
+
+// `mark-merged <task> [--merged-as <sha>]` (`146`, `192`).
+function markMergedCommand(task) {
+  const mergedAs = flagValue("--merged-as");
+  if (process.argv.includes("--merged-as") && (!mergedAs || !isCommitId(mergedAs)))
+    return fail("--merged-as needs the commit id the task landed as (7 to 40 hex characters)");
+  const { filename } = resolveTaskName(task);
+  const entry = statusEntry(filename);
+  const landing = entry && entry.status === "done" ? entry.landing : undefined;
+  const prOpen = !!landing && landing.result === "pr-opened";
+  let sha;
+  if (entry && entry.status === "done") {
+    if (mergedAs) {
+      const v = reachableFromDefault(gitTry, projectDir, mergedAs);
+      if (!v.ok) return fail(`mark-merged refused for "${filename}": ${v.message}`);
+      sha = v.sha;
+    } else if (prOpen) {
+      const v = landing.head
+        ? reachableFromDefault(gitTry, projectDir, landing.head)
+        : { ok: false, message: "the recorded pull request has no head commit" };
+      if (!v.ok)
+        return fail(
+          `mark-merged refused for "${filename}": its pull request ${landing.url} is not on the local default branch — ${v.message}. ` +
+            "If the PR landed as a different commit (squash or rebase), pass `--merged-as <sha>`."
+        );
+      sha = v.sha;
+    } else if (!landing || landing.result !== "merged") sha = landedCommit(filename);
+  }
+  const result = markMerged(projectDir, filename, sha);
+  if (!result.done)
+    return fail(
+      `"${filename}" is ${result.known ? "not done" : "not in the queue"} — mark-merged only applies to a done task`
+    );
+  process.stdout.write(
+    `Maestro tasks: "${filename}" ${result.cleared || prOpen ? "marked merged" : "was already merged"} — ${summary(result.map)}\n`
+  );
   return 0;
 }
 
@@ -1320,8 +1967,13 @@ function switchBack() {
     if (r.ok && fs.existsSync(path.resolve(projectDir, r.out)))
       return no(`the main checkout (${projectDir}) is in the middle of a rebase — finish or abort it first`);
   }
-  const dirty = dirtyTrackedPaths(gitTry, projectDir);
-  if (dirty === null) return no(`could not read the status of ${projectDir}`);
+  const settings = readLandingSettings(projectDir);
+  const prefix = projectPrefixFor(gitTry, projectDir);
+  const never = (rel) => isNeverCommitPath(rel, prefix, settings);
+  const all = dirtyTrackedPaths(gitTry, projectDir);
+  if (all === null) return no(`could not read the status of ${projectDir}`);
+  const dirty = all.filter((rel) => !never(rel));
+  const held = all.filter(never);
   if (dirty.length)
     return no(
       `the main checkout (${projectDir}) has uncommitted changes to ${dirty.length} tracked path(s) (e.g. ${dirty[0]}) on ${cur || "a detached HEAD"}`,
@@ -1340,26 +1992,44 @@ function switchBack() {
     );
     return 1;
   }
-  const r = gitTry(projectDir, ["switch", def]);
+  const top = gitTopLevel(gitTry, projectDir);
+  // Only a path the switch rewrites is moved; git carries any other change across by itself.
+  const moved = held.filter((rel) => changed.includes(rel));
+  const hold = holdPaths(top, moved);
+  if (!hold.ok) return no(hold.reason);
+  // `192`: git overwrites an ignored local file without asking; this makes it refuse instead.
+  const r = gitTry(projectDir, ["switch", "--no-overwrite-ignore", def]);
+  const putMovedBack = () => process.stdout.write(putHeldBack(hold.held));
   if (r.ok) {
+    putMovedBack();
     say(`switched the main checkout (${projectDir}) from ${cur || "a detached HEAD"} to ${def} (origin/HEAD).`);
     return 0;
   }
   const reason = (r.err || "").split("\n")[0] || "git refused";
   const now = currentBranch(gitTry, projectDir);
-  const after = dirtyTrackedPaths(gitTry, projectDir) || [];
+  const after = (dirtyTrackedPaths(gitTry, projectDir) || []).filter((rel) => !never(rel));
   if (now === cur && after.length === 0) {
+    putMovedBack();
+    // git lists the paths that stop a switch on tab-indented lines.
+    const blocking = (r.err || "")
+      .split("\n")
+      .filter((line) => line.startsWith("\t"))
+      .map((line) => line.slice(1));
     say(
-      `switch-back FAILED — \`git switch ${def}\` (origin/HEAD) refused (${reason}); the main checkout is unchanged on ${cur || "a detached HEAD"}. ` +
-        `Do NOT retry it from this session; ask the user to run:\n  ${manual}`
+      `switch-back FAILED — \`git switch --no-overwrite-ignore ${def}\` (origin/HEAD) refused (${reason}); the main checkout is unchanged on ${cur || "a detached HEAD"}. ` +
+        (blocking.length
+          ? `These local path(s) are in the way:\n${briefly(blocking)}\nEach must be moved or renamed to a free name, never deleted or overwritten; ask first who answers for it: the epic's manager, or the user when there is none (land-the-task, step 8). Then run switch-back again, or the user runs:\n  ${manual}`
+          : `Do NOT retry it from this session; ask the user to run:\n  ${manual}`)
     );
     return 1;
   }
+  const untouched = held.filter((rel) => !moved.includes(rel));
+  process.stdout.write(leftAside(hold.held));
   say(
-    `switch-back STOPPED PARTWAY — \`git switch ${def}\` (origin/HEAD) failed (${reason}). HEAD is now ${now || "detached"} and ${after.length} tracked path(s) were left half-switched (e.g. ${after[0] || "?"}). ` +
-      `The tree had no tracked changes before the switch, so these should be only the failed switch's. Do not commit, merge, discard or switch from this session. Ask the user to look first:\n` +
+    `switch-back STOPPED PARTWAY — \`git switch --no-overwrite-ignore ${def}\` (origin/HEAD) failed (${reason}). HEAD is now ${now || "detached"} and ${after.length} tracked path(s) were left half-switched (e.g. ${after[0] || "?"}). ` +
+      `Apart from never-commit paths, the tree had no tracked changes before the switch, so these should be only the failed switch's. Do not commit, merge, discard or switch from this session. Ask the user to look first:\n` +
       `  ! git -C ${shellQuote(projectDir)} status\n` +
-      `Only if every listed change is one the switch left (nothing the user wants to keep), finishing the switch to ${def} (origin/HEAD) is \`git -C ${shellQuote(projectDir)} switch --discard-changes ${shellQuote(def)}\`, which DISCARDS uncommitted changes to tracked files: the user decides and runs it.`
+      `How to finish the switch to ${def} (origin/HEAD) depends on that list, so the user decides and runs it. No command is offered: forcing a switch discards uncommitted changes and overwrites ignored local files without asking.${untouched.length ? ` No copy was saved of your never-committed ${untouched.join(", ")} (copy them elsewhere first).` : ""}`
   );
   return 1;
 }
@@ -1911,8 +2581,22 @@ try {
   }
 
   // `189`: before anything that runs git.
-  if ((command === "merge" || command === "switch-back") && containerWorkerReason()) {
+  if ((command === "merge" || command === "switch-back" || command === "rebase") && containerWorkerReason()) {
     process.exit(refuseInContainer(command, arg));
+  }
+
+  if (command === "rebase") {
+    if (!arg) {
+      process.stderr.write(
+        'maestro-task-status: "rebase" needs a task filename or number (e.g. rebase 002-add-login.md)\n'
+      );
+      process.exit(1);
+    }
+    process.exit(rebaseTask(arg));
+  }
+
+  if (command === "land-result") {
+    process.exit(landResult(process.argv.slice(3)));
   }
 
   if (command === "merge") {
@@ -1936,18 +2620,7 @@ try {
       );
       process.exit(1);
     }
-    const { filename } = resolveTaskName(arg);
-    const result = markMerged(projectDir, filename);
-    if (!result.done) {
-      process.stderr.write(
-        `maestro-task-status: "${filename}" is ${result.known ? "not done" : "not in the queue"} — mark-merged only applies to a done task\n`
-      );
-      process.exit(1);
-    }
-    process.stdout.write(
-      `Maestro tasks: "${filename}" ${result.cleared ? "marked merged" : "was already merged"} — ${summary(result.map)}\n`
-    );
-    process.exit(0);
+    process.exit(markMergedCommand(arg));
   }
 
   if (command === "release") {
@@ -1981,7 +2654,7 @@ try {
   }
 
   process.stderr.write(
-    "maestro-task-status: unknown command. Usage:\n  maestro-task-status.cjs sync\n  maestro-task-status.cjs done <filename>\n  maestro-task-status.cjs claim <filename>\n  maestro-task-status.cjs release <filename>\n  maestro-task-status.cjs worktree <filename>\n  maestro-task-status.cjs merge <filename|NNN>\n  maestro-task-status.cjs mark-merged <filename|NNN>\n  maestro-task-status.cjs switch-back\n  maestro-task-status.cjs plan <step>...\n  maestro-task-status.cjs plan-step <step> <done|pending>\n  maestro-task-status.cjs plan-show\n  maestro-task-status.cjs handoff-issues\n"
+    "maestro-task-status: unknown command. Usage:\n  maestro-task-status.cjs sync\n  maestro-task-status.cjs done <filename>\n  maestro-task-status.cjs claim <filename>\n  maestro-task-status.cjs release <filename>\n  maestro-task-status.cjs worktree <filename>\n  maestro-task-status.cjs rebase <filename|NNN>\n  maestro-task-status.cjs merge <filename|NNN>\n  maestro-task-status.cjs land-result <filename|NNN> pr-opened <url> --head <sha>\n  maestro-task-status.cjs mark-merged <filename|NNN> [--merged-as <sha>]\n  maestro-task-status.cjs switch-back\n  maestro-task-status.cjs plan <step>...\n  maestro-task-status.cjs plan-step <step> <done|pending>\n  maestro-task-status.cjs plan-show\n  maestro-task-status.cjs handoff-issues\n"
   );
   process.exit(1);
 } catch (err) {

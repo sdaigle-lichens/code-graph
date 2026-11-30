@@ -86,6 +86,15 @@
             "command": "node \"$(git rev-parse --show-toplevel 2>/dev/null || echo \"$CLAUDE_PROJECT_DIR\")/.claude/scripts/maestro-human-review-gate.cjs\""
           }
         ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|Monitor",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$(git rev-parse --show-toplevel 2>/dev/null || echo \"$CLAUDE_PROJECT_DIR\")/.claude/scripts/maestro-approval-guard.cjs\""
+          }
+        ]
       }
     ],
     "SubagentStart": [
@@ -175,6 +184,11 @@
   "permissions": {
     "allow": [
       "Write(/.claude/channels/**)"
+    ],
+    "deny": [
+      "Read(~/.config/maestro/keys/**)",
+      "Edit(~/.config/maestro/keys/**)",
+      "Edit(~/.config/maestro/approvals/**)"
     ]
   }
 }

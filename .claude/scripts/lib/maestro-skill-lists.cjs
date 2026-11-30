@@ -28,6 +28,7 @@ __export(maestro_skill_lists_exports, {
 module.exports = __toCommonJS(maestro_skill_lists_exports);
 
 // src/core/skill-lists.ts
+var DEFAULT_LANDING_SKILL = "maestro:land-the-task";
 function isPlainObject(v) {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
@@ -41,16 +42,31 @@ function ids(v) {
   }
   return out;
 }
+function landingSkillOf(value, end) {
+  if (value === null) return null;
+  const [id] = ids([value]);
+  return id ?? (end.includes(DEFAULT_LANDING_SKILL) ? DEFAULT_LANDING_SKILL : null);
+}
 function resolveSkillLists(cfg) {
   if (!isPlainObject(cfg) || cfg.version !== 3) {
-    return { maestroStart: [], toMaestroTasksStart: [], maestroEnd: [], managerStart: [], managerEnd: [] };
+    return {
+      maestroStart: [],
+      toMaestroTasksStart: [],
+      maestroEnd: [],
+      landingSkill: null,
+      managerStart: [],
+      managerEnd: []
+    };
   }
   const start = isPlainObject(cfg.start_skills) ? cfg.start_skills : {};
   const end = isPlainObject(cfg.end_skills) ? cfg.end_skills : {};
+  const listed = ids(end.maestro);
+  const landingSkill = landingSkillOf(cfg.landing_skill, listed);
   return {
     maestroStart: ids(start.maestro),
     toMaestroTasksStart: ids(start.to_maestro_tasks),
-    maestroEnd: ids(end.maestro),
+    maestroEnd: listed.filter((id) => id !== landingSkill && id !== DEFAULT_LANDING_SKILL),
+    landingSkill,
     managerStart: ids(start.maestro_manager),
     managerEnd: ids(end.maestro_manager)
   };
