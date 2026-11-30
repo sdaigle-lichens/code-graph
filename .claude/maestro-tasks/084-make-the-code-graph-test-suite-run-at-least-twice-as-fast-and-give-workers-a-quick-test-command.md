@@ -25,4 +25,4 @@ criterion below is met.
 
 ## Blocked by
 
-- `083-stop-repeating-the-rename-question-in-worker-stops-and-give-a-sandboxed-session-a-way-to-install-a-staged-draft.md`
+- `082-commit-a-complete-unattended-update-run-s-own-files-and-keep-the-run-s-state-files-out-of-git.md`

@@ -12,7 +12,7 @@ Two smaller snags from the Maestro worker trials. First: the Stop/SubagentStop `
 - [ ] The rename message shows once per HEAD in an interactive Stop, and not at all in a SubagentStop or a non-interactive session; tests cover each case and a new HEAD showing it again
 - [ ] Installing a staged draft whose target write is refused (EROFS/EPERM/EACCES) exits with the stamp's not-written code, prints the target and staged paths and the follow-up commands, and writes nothing
 - [ ] The incomplete-run report's "To finish" section names that command
-- [ ] Version bumped to 0.3.51 in the three version files; pnpm build, pnpm check and pnpm --filter code-graph test green, bundle regenerated, just eval 7/7
+- [ ] Version bumped to 0.3.52 in the three version files; pnpm build, pnpm check and pnpm --filter code-graph test green, bundle regenerated, just eval 7/7
 
 ## Touched surfaces
 
@@ -25,6 +25,7 @@ Two smaller snags from the Maestro worker trials. First: the Stop/SubagentStop `
 ## Blocked by
 
 - `082-commit-a-complete-unattended-update-run-s-own-files-and-keep-the-run-s-state-files-out-of-git.md`
+- `084-make-the-code-graph-test-suite-run-at-least-twice-as-fast-and-give-workers-a-quick-test-command.md`
 
 ## Notes from 081 (merged in d3ca29a)
 
