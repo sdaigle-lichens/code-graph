@@ -523,10 +523,11 @@
     }
   },
   "085-let-the-unattended-update-session-run-code-graph-through-plain-node-so-a-guardrails-hook-allows-it.md": {
-    "status": "ready",
+    "status": "done",
     "blockedBy": [
       "083-stop-repeating-the-rename-question-in-worker-stops-and-give-a-sandboxed-session-a-way-to-install-a-staged-draft.md"
     ],
-    "epic": "concept-skills-auto-update"
+    "epic": "concept-skills-auto-update",
+    "unmerged": true
   }
 }

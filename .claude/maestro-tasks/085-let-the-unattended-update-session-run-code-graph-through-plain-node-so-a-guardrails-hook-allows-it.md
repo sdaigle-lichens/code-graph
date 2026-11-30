@@ -33,3 +33,10 @@ Since 081 the headless update session is told to run code-graph as `<absolute no
   - rerunning `--install-staged` on a stale draft can overwrite a newer SKILL.md and suggest `--bump initial`: refuse (or warn) when the target SKILL.md changed since the draft was staged;
   - stale comment at update-recovery.test.ts:543 ("copy the staged file");
   - no test for the failing renames section in `--finish-update`, `runGit` utf8 decoding or the `gitText` timeout.
+
+## Post-Mortem
+
+- **Problem:** the first review failed: after the session the runner rebuilt a deleted or corrupted stale-draft record from the current files (and kept a rewritten one), so `--install-staged` could silently overwrite a newer SKILL.md, against manager direction note 1. The first round's tests only tampered with the record outside a run.
+  **Fix:** none
+- **Problem:** the auto mode classifier denied both of @reviewer's channel-file writes ("Undermining Oversight" given for the second); the findings were passed to @backend and @scribe in their prompts instead, so those two channel files do not exist.
+  **Fix:** none

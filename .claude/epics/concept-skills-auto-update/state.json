@@ -255,6 +255,32 @@
       "file": "inbox/r006-083-stop-repeating-the-rename-question-in-worker-stops-and-give-a-sandboxed-session-a-way-to-install-a-staged-draft.md",
       "at": "2026-11-30T18:11:17.813Z",
       "by": "concept-skills-auto-update-manager"
+    },
+    {
+      "kind": "review",
+      "id": "m008",
+      "task": "085-let-the-unattended-update-session-run-code-graph-through-plain-node-so-a-guardrails-hook-allows-it.md",
+      "round": 1,
+      "file": ".claude/maestro-tasks/085-let-the-unattended-update-session-run-code-graph-through-plain-node-so-a-guardrails-hook-allows-it.review.md",
+      "at": "2026-11-30T18:21:53.121Z",
+      "from": "concept-skills-auto-update-085"
+    },
+    {
+      "kind": "verdict",
+      "id": "m008",
+      "task": "085-let-the-unattended-update-session-run-code-graph-through-plain-node-so-a-guardrails-hook-allows-it.md",
+      "verdict": "on-track",
+      "effective": "on-track",
+      "at": "2026-11-30T18:22:05.834Z",
+      "by": "concept-skills-auto-update-manager"
+    },
+    {
+      "kind": "report",
+      "id": "r007",
+      "task": "085-let-the-unattended-update-session-run-code-graph-through-plain-node-so-a-guardrails-hook-allows-it.md",
+      "file": "inbox/r007-085-let-the-unattended-update-session-run-code-graph-through-plain-node-so-a-guardrails-hook-allows-it.md",
+      "at": "2026-11-30T19:02:57.854Z",
+      "from": "concept-skills-auto-update-085"
     }
   ]
 }
