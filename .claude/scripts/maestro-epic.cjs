@@ -44,6 +44,8 @@
 //   node maestro-epic.cjs finish-worker <slug> <session name>
 //       `180`: run after the USER confirmed the worker's session was stopped. Marks the worker
 //       finished and drops its pane id, so `show` no longer lists it or its pane as active.
+//       `188`: for a containerized worker it also removes the worker's kept transcript directory
+//       (~/.cache/maestro/workers/<project>/<worker>), so it can no longer be resumed.
 //   node maestro-epic.cjs of <NNN-task.md>
 //       Prints the slug of the epic the task belongs to, or nothing (exit 0) when it belongs to none.
 //       The orchestrator runs it once, when it builds the task list, to word the last node.
@@ -359,8 +361,11 @@ try {
       // `180`: the user confirmed this worker's session was stopped; its pane is no longer active.
       const slug = need(positional[0], "finish-worker <slug> <name>");
       const name = need(positional[1], "finish-worker <slug> <name>");
-      epics.finishWorker(projectDir, slug, name);
-      process.stdout.write(`Maestro epic: worker "${name}" on "${slug}" is finished; its pane is no longer active\n`);
+      const finished = epics.finishWorker(projectDir, slug, name);
+      process.stdout.write(
+        `Maestro epic: worker "${name}" on "${slug}" is finished; its pane is no longer active` +
+          `${finished && finished.removedTranscripts ? "; its kept conversation was removed" : ""}\n`
+      );
       break;
     }
     case "remove-worker": {

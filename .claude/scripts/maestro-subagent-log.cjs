@@ -71,6 +71,15 @@ const {
   readGlobalHandoff,
 } = require("./lib/maestro-session.cjs");
 
+// How long to wait for the agent's hand-back to be flushed to its transcript. MAESTRO_HANDBACK_WAIT_MS
+// (a number of milliseconds, 0 for one read) overrides it so a test suite does not pay the real
+// wait on every interim stop; unset or not a number keeps awaitHandback's own default.
+function handbackWaitMs() {
+  const raw = process.env.MAESTRO_HANDBACK_WAIT_MS;
+  if (raw === undefined || raw.trim() === "" || !Number.isFinite(Number(raw))) return undefined;
+  return Math.max(0, Number(raw));
+}
+
 // Resolve the loaded/referenced skills the SubagentStart hook would offer this
 // agent, so the dispatch entry records what was on the table. /session-log diffs
 // this against the agent's reported skillsTriage to surface silent omissions.
@@ -271,7 +280,8 @@ function parseHandoff(msg) {
                 }
               },
               (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-              undefined,
+              // MAESTRO_HANDBACK_WAIT_MS shortens the flush wait (the test suite sets 0); unset keeps the default.
+              handbackWaitMs(),
               undefined,
               runSince
             );

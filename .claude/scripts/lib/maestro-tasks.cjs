@@ -66,7 +66,34 @@ function listTaskFiles(projectDir) {
     return [];
   }
   // `130`: `<task>.review.md` files sit beside the tasks but are not tasks.
-  return files.filter((f) => f.endsWith(".md") && !/\.review(-\d+)?\.md$/.test(f)).sort((a, b) => a.localeCompare(b));
+  const named = files.filter((f) => f.endsWith(".md") && !/\.review(-\d+)?\.md$/.test(f)).sort((a, b) => a.localeCompare(b));
+  return withoutSideFiles(named, (f) => {
+    try {
+      return fs.readFileSync(path.join(tasksDir(projectDir), f), "utf8");
+    } catch {
+      return "";
+    }
+  });
+}
+
+// `196`: a worker's side file (`195-verify-timings.md`) is named like a task. Task numbers are unique,
+// so when several files share a number only the one(s) with a `## Acceptance criteria` section are
+// tasks (the first by name when none has it); the others are side files and never become entries.
+// Twin of `withoutSideFiles` in apps/maestro/src/core/tasks.ts.
+function withoutSideFiles(sorted, read) {
+  const byNumber = new Map();
+  for (const f of sorted) {
+    const m = /^(\d+)-/.exec(f);
+    if (m) byNumber.set(m[1], [...(byNumber.get(m[1]) || []), f]);
+  }
+  const drop = new Set();
+  for (const group of byNumber.values()) {
+    if (group.length < 2) continue;
+    const tasks = group.filter((f) => /^##\s+Acceptance criteria/im.test(read(f)));
+    const keep = new Set(tasks.length ? tasks : [group[0]]);
+    for (const f of group) if (!keep.has(f)) drop.add(f);
+  }
+  return sorted.filter((f) => !drop.has(f));
 }
 
 // Pull the sibling filenames referenced in a file's "## Blocked by" section.
@@ -107,11 +134,118 @@ function writeStatus(projectDir, statusMap) {
   for (const k of Object.keys(statusMap).sort((a, b) => a.localeCompare(b))) {
     ordered[k] = statusMap[k];
   }
-  const p = statusPath(projectDir);
-  const tmp = `${p}.${process.pid}.tmp`; // per process: two writers never share a temp file
-  fs.writeFileSync(tmp, JSON.stringify(ordered, null, 2) + "\n");
-  fs.renameSync(tmp, p);
+  // `191`: stamped, so a container can tell its view of the file is stale
+  writeStamped(statusPath(projectDir), JSON.stringify(ordered, null, 2) + "\n");
   return ordered;
+}
+
+// `191`: stale shared files in a container. Twin of apps/maestro/src/core/shared-stamp.ts; the stamp
+// name must stay identical (test/core/shared-stamp-191.test.ts compares them). A file the host
+// rewrites by rename can stay at its old content inside a running Docker container; every writer
+// leaves an empty stamp named after the content it wrote in `.stamps/`, and a container refuses to
+// rewrite a file whose content matches no stamp.
+const STAMP_DIR = ".stamps";
+
+function stampName(file, text) {
+  return `${path.basename(file)}.${require("crypto").createHash("sha256").update(text).digest("hex").slice(0, 20)}`;
+}
+
+function stampsOf(file) {
+  const prefix = `${path.basename(file)}.`;
+  try {
+    return fs.readdirSync(path.join(path.dirname(file), STAMP_DIR)).filter((n) => n.startsWith(prefix));
+  } catch {
+    return [];
+  }
+}
+
+function isFreshShared(file) {
+  const stamps = stampsOf(file);
+  if (stamps.length === 0) return true;
+  let text;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch {
+    return true;
+  }
+  return stamps.includes(stampName(file, text));
+}
+
+function stampDirFor(file) {
+  const dir = path.join(path.dirname(file), STAMP_DIR);
+  fs.mkdirSync(dir, { recursive: true });
+  const ignore = path.join(dir, ".gitignore");
+  if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, "*\n");
+  return dir;
+}
+
+function writeStamped(file, text) {
+  const dir = stampDirFor(file);
+  const mine = stampName(file, text);
+  fs.writeFileSync(path.join(dir, mine), "");
+  const tmp = `${file}.${process.pid}.tmp`; // per process: two writers never share a temp file
+  fs.writeFileSync(tmp, text);
+  fs.renameSync(tmp, file);
+  for (const n of stampsOf(file)) if (n !== mine) fs.rmSync(path.join(dir, n), { force: true });
+}
+
+function stampExisting(file) {
+  let text;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch {
+    return;
+  }
+  const dir = stampDirFor(file);
+  const mine = stampName(file, text);
+  fs.writeFileSync(path.join(dir, mine), "");
+  for (const n of stampsOf(file)) if (n !== mine) fs.rmSync(path.join(dir, n), { force: true });
+}
+
+function inContainerWorker() {
+  return String(process.env.MAESTRO_WORKER_RUNTIME || "").trim().toLowerCase() === "docker";
+}
+
+function staleSharedMessage(file, what) {
+  return (
+    `${what} (${file}) is out of date in this container: the host changed it after this container started, ` +
+    "and the container still shows the old content. Nothing was written, so the host's version is safe. " +
+    "Stop this worker and start it again with --resume (a new container sees the current file), " +
+    "or ask the epic manager to run the command on the host."
+  );
+}
+
+// Throws the refusal when this is a container worker and `file` is stale.
+function assertFreshShared(file, what) {
+  if (inContainerWorker() && !isFreshShared(file)) throw new Error(staleSharedMessage(file, what));
+}
+
+// A container must see the current tracker AND task files. The tracker is checked by stamp; a task
+// file cannot be, so its `## Blocked by` is compared with the tracker's entry: a disagreement means
+// the container's copy is stale (or the file was edited since the host's last sync), and rewriting
+// the tracker from it would record the wrong dependencies.
+function assertFreshStatus(projectDir) {
+  if (!inContainerWorker()) return;
+  assertFreshShared(statusPath(projectDir), "the task tracker (status.json)");
+  const previous = readStatus(projectDir);
+  for (const filename of listTaskFiles(projectDir)) {
+    const entry = previous[filename];
+    if (!entry || !Array.isArray(entry.blockedBy)) continue;
+    let content = "";
+    try {
+      content = fs.readFileSync(path.join(tasksDir(projectDir), filename), "utf8");
+    } catch {
+      continue;
+    }
+    const now = parseBlockedBy(content).slice().sort().join(",");
+    if (now !== entry.blockedBy.slice().sort().join(",")) {
+      throw new Error(
+        `${filename} lists different blockers than the host's tracker (status.json), so this container's copy of the task file is out of date ` +
+          "or it was edited after the host's last sync. Nothing was written. " +
+          "Run `maestro-task-status.cjs sync` on the host, then stop this worker and start it again with --resume."
+      );
+    }
+  }
 }
 
 // `146`: whether every blocker of a task is satisfied. A blocker is satisfied when its file is gone
@@ -194,6 +328,7 @@ function doneSetFrom(statusMap) {
 // missing ones, refresh every blockedBy from the markdown, preserve `done`, and
 // recompute all ready/blocked. Returns the written map.
 function sync(projectDir) {
+  assertFreshStatus(projectDir);
   const previous = readStatus(projectDir);
   return writeStatus(projectDir, buildStatusMap(projectDir, doneSetFrom(previous), previous));
 }
@@ -203,6 +338,7 @@ function sync(projectDir) {
 // changed since the last write. `opts.unmerged` (`146`) records that the task ran in a worktree
 // whose branch is not merged yet. Returns { map, marked, known }.
 function markDone(projectDir, filename, opts = {}) {
+  assertFreshStatus(projectDir);
   const previous = readStatus(projectDir);
   const doneSet = doneSetFrom(previous);
   const known = listTaskFiles(projectDir).includes(filename);
@@ -217,6 +353,7 @@ function markDone(projectDir, filename, opts = {}) {
 // `done` is false for a task that is not done (nothing changes), `cleared` whether a flag was set.
 // `192`: `sha` is the commit the task landed as; it replaces the landing result with `merged`.
 function markMerged(projectDir, filename, sha) {
+  assertFreshStatus(projectDir);
   const previous = readStatus(projectDir);
   const known = listTaskFiles(projectDir).includes(filename);
   const done = known && !!previous[filename] && previous[filename].status === "done";
@@ -240,6 +377,7 @@ function markMerged(projectDir, filename, sha) {
 // `192`: write a task's landing result and recompute the cascade. `unmerged` marks a done task whose
 // work is not on the default branch yet. Returns { map, known }; an unknown task changes nothing.
 function recordLanding(projectDir, filename, record, opts = {}) {
+  assertFreshStatus(projectDir);
   const previous = readStatus(projectDir);
   if (!listTaskFiles(projectDir).includes(filename) || !previous[filename]) {
     return { map: previous, known: false };
@@ -263,6 +401,12 @@ module.exports = {
   parseBlockedBy,
   readStatus,
   writeStatus,
+  assertFreshStatus,
+  assertFreshShared,
+  stampName,
+  stampExisting,
+  writeStamped,
+  isFreshShared,
   buildStatusMap,
   doneSetFrom,
   sync,
