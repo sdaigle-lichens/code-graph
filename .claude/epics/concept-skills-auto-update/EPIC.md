@@ -7,6 +7,7 @@ Keep concept skills current with no user input after install and the first conce
 ## Scope
 
 In:
+
 - 077: refactor-scout from maestro.json end_skills.maestro_manager / start_skills.maestro_manager, with no wrapper skill; one `refactor-scout not run:` line when it is skipped. Done (371543e).
 - 078: the unattended update loop started by the Stop/SubagentStop hook, plus the scribe subagent path. Done (2931c14).
 - 079: hardening the unattended run. Done (690ed59).
@@ -16,8 +17,10 @@ In:
   - 082: a complete run commits its own files; the runner's state files are gitignored. Done (58c82af).
   - 083: the rename question once per HEAD and never in worker stops; installing a staged draft under a sandbox (`refresh-skills --install-staged`). Done (04adba4).
 - 085: the headless session runs code-graph as `node <script>` when PATH's node is the same binary, because maestro's guardrails hook denied the absolute-path form 081 introduced (run of 2026-11-30: five concepts failed); `--install-staged` refuses a SKILL.md changed since staging. Done (573d015).
+- 086: the runner's own install respects the stale-draft record; the pending-rename lines name the run's command form (085's follow-ups). Queued.
 
 Out:
+
 - Remembering declined refactor-scout findings (wait for a trial epic).
 - Maestro-side fixes from the 078 post-mortem (the HANDOFF quote parser, scribe leftovers): the maestro manager tickets them.
 - Test-defect routes in code-graph's maestro.json: added after 079 (6f6fa14).
@@ -35,16 +38,16 @@ Out:
 
 ## Merge plan
 
-| Order | Task | Base | Version bump | Shared surfaces |
-|---|---|---|---|---|
-| 1 | 077 | main | 077 (0.3.45) | bundle, version files: merged |
-| 2 | 078 | main after 077 | 078 (0.3.46) | bundle, version files, skill-refresh/update-run: merged |
-| 3 | 079 | main after 078 | 079 (0.3.47) | bundle, version files, update-run/update-staging, cli.ts: merged |
-| 4 | 080 | main after 079 | 080 (0.3.48) | bundle, version files, update-run/update-staging, update-concept-skills skill, docs/usage.md: merged |
-| 5 | 081 | main after 080 | 081 (0.3.49) | bundle, version files, update-run/update-staging, update-concept-skills skill, docs/usage.md: merged |
-| 6 | 082 | main after 081 | 082 (0.3.50) | same, plus skill-refresh.ts and this file's decisions: merged |
-| - | 084 (standalone, not in this epic) | main after 082 | 084 (0.3.51) | test files, update-fixture.ts, package.json, justfile: merged (eca991c) |
-| 7 | 083 | main after 084 | 083 (0.3.52) | same as 082, plus cli.ts: merged |
-| 8 | 085 | main after 083 | 085 (0.3.53) | bundle, version files, update-run/update-staging, update-concept-skills skill, docs/usage.md: merged |
+| Order | Task                               | Base           | Version bump | Shared surfaces                                                                                      |
+| ----- | ---------------------------------- | -------------- | ------------ | ---------------------------------------------------------------------------------------------------- |
+| 1     | 077                                | main           | 077 (0.3.45) | bundle, version files: merged                                                                        |
+| 2     | 078                                | main after 077 | 078 (0.3.46) | bundle, version files, skill-refresh/update-run: merged                                              |
+| 3     | 079                                | main after 078 | 079 (0.3.47) | bundle, version files, update-run/update-staging, cli.ts: merged                                     |
+| 4     | 080                                | main after 079 | 080 (0.3.48) | bundle, version files, update-run/update-staging, update-concept-skills skill, docs/usage.md: merged |
+| 5     | 081                                | main after 080 | 081 (0.3.49) | bundle, version files, update-run/update-staging, update-concept-skills skill, docs/usage.md: merged |
+| 6     | 082                                | main after 081 | 082 (0.3.50) | same, plus skill-refresh.ts and this file's decisions: merged                                        |
+| -     | 084 (standalone, not in this epic) | main after 082 | 084 (0.3.51) | test files, update-fixture.ts, package.json, justfile: merged (eca991c)                              |
+| 7     | 083                                | main after 084 | 083 (0.3.52) | same as 082, plus cli.ts: merged                                                                     |
+| 8     | 085                                | main after 083 | 085 (0.3.53) | bundle, version files, update-run/update-staging, update-concept-skills skill, docs/usage.md: merged |
 
 Work lands directly on main and nothing is pushed until the user says so. 081-083 all change the runner, so they run one at a time, as the user asked. The user moved 084 ahead of 083 so 083's test runs are shorter; 083 starts only at the user's call.

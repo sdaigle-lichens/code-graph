@@ -533,5 +533,10 @@
       "sha": "573d01570731558ed60b25a21a17d9c64f75f39f",
       "at": "2026-11-30T19:08:14.347Z"
     }
+  },
+  "086-make-the-runner-s-own-install-respect-the-stale-draft-record-and-name-the-chosen-command-form-in-the-pending-rename-lines.md": {
+    "status": "ready",
+    "blockedBy": [],
+    "epic": "concept-skills-auto-update"
   }
 }
