@@ -35,3 +35,8 @@ Two smaller snags from the Maestro worker trials. First: the Stop/SubagentStop `
 ## Notes from 082
 
 - 082 adds a second hook notice: the `git rm --cached …` untrack command, shown once per HEAD (recorded in `.update-skills.tracked`) and suppressed in a SubagentStop. Put it and the rename question behind one shared gate (once per HEAD; never in a SubagentStop, a non-interactive session, or one the hook input marks as a subagent), reusing 082's once-per-HEAD record pattern.
+- In 082 the suppression is the `deps.hookEvent === "SubagentStop"` condition in `maybeStartUpdate` (update-run.ts), fed by `hookEventName` from cli.ts. Replace it with the shared gate, and make sure a suppressed stop does not consume the once-per-HEAD record.
+- Small fixes left open by 082's review, to take here:
+  - `finishSessionRun` (the `--finish-update` report) still calls `pendingRenamesSection` without its own try;
+  - `runGit` in update-commit.ts appends output chunks without utf8 decoding, so a non-ASCII path split across chunks can be corrupted;
+  - `gitText` in state-ignore.ts has no timeout.
