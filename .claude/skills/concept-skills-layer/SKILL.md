@@ -3,8 +3,8 @@ name: concept-skills-layer
 description: How the code-graph skills command group (layer 1) stamps versioned concept-skill markers, tracks git freshness, and resolves a concept's SKILL.md. Read before changing packages/code-graph/src/skills.
 metadata:
   type: concept-skill
-  version: "1.2"
-  last-update: 28e38768aa61d58b21718e3822d422675186c999
+  version: "1.3"
+  last-update: 9680d923653ee989cabaaf8cdd5cfbb4fe8e3595
 ---
 
 # Concept skills layer
