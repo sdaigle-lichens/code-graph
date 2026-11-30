@@ -18,7 +18,7 @@ In:
   - 083: the rename question once per HEAD and never in worker stops; installing a staged draft under a sandbox (`refresh-skills --install-staged`). Done (04adba4).
 - 085: the headless session runs code-graph as `node <script>` when PATH's node is the same binary, because maestro's guardrails hook denied the absolute-path form 081 introduced (run of 2026-11-30: five concepts failed); `--install-staged` refuses a SKILL.md changed since staging. Done (573d015).
 - 086: the runner's own install respects the stale-draft record; the pending-rename lines name the run's command form (085's follow-ups). Done (1698024).
-- 087: a hook-started run holds back a concept whose SKILL.md or globs a branch checked out in another worktree changes, so an unattended stamp on main no longer collides with a task branch's stamp (085's merge conflict). Queued, after 086.
+- 087: a hook-started run holds back a concept whose SKILL.md or globs a branch checked out in another worktree changes, so an unattended stamp on main no longer collides with a task branch's stamp (085's merge conflict); `--install-staged` refusing a changed SKILL.md names the commands to run after a hand merge (086's follow-up). Ready.
 
 Out:
 
