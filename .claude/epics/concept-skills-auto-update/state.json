@@ -41,11 +41,11 @@
     {
       "name": "concept-skills-auto-update-084",
       "task": "084-make-the-code-graph-test-suite-run-at-least-twice-as-fast-and-give-workers-a-quick-test-command.md",
-      "pane": "w2:pZ",
       "added_at": "2026-11-30T01:09:03.908Z",
       "runtime": "host",
       "manager_approval": false,
-      "approvals_in_manager": false
+      "approvals_in_manager": false,
+      "finished_at": "2026-11-30T16:37:30.360Z"
     }
   ],
   "log": [
@@ -206,6 +206,13 @@
       "file": "inbox/r005-084-make-the-code-graph-test-suite-run-at-least-twice-as-fast-and-give-workers-a-quick-test-command.md",
       "at": "2026-11-30T16:25:21.827Z",
       "from": "concept-skills-auto-update-084"
+    },
+    {
+      "kind": "ack",
+      "id": "r005",
+      "file": "inbox/r005-084-make-the-code-graph-test-suite-run-at-least-twice-as-fast-and-give-workers-a-quick-test-command.md",
+      "at": "2026-11-30T16:37:29.872Z",
+      "by": "concept-skills-auto-update-manager"
     }
   ]
 }

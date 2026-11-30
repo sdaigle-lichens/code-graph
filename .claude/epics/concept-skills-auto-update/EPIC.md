@@ -42,7 +42,7 @@ Out:
 | 4 | 080 | main after 079 | 080 (0.3.48) | bundle, version files, update-run/update-staging, update-concept-skills skill, docs/usage.md: merged |
 | 5 | 081 | main after 080 | 081 (0.3.49) | bundle, version files, update-run/update-staging, update-concept-skills skill, docs/usage.md: merged |
 | 6 | 082 | main after 081 | 082 (0.3.50) | same, plus skill-refresh.ts and this file's decisions: merged |
-| - | 084 (standalone, not in this epic) | main after 082 | 084 (0.3.51) | test files, update-fixture.ts, package.json, justfile |
+| - | 084 (standalone, not in this epic) | main after 082 | 084 (0.3.51) | test files, update-fixture.ts, package.json, justfile: merged (eca991c) |
 | 7 | 083 | main after 084 | 083 (0.3.52) | same as 082, plus cli.ts |
 
 Work lands directly on main and nothing is pushed until the user says so. 081-083 all change the runner, so they run one at a time, as the user asked. The user moved 084 ahead of 083 so 083's test runs are shorter; 083 starts only at the user's call.
