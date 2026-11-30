@@ -358,10 +358,6 @@
     ],
     "epic": "absorb-concept-skills"
   },
-  "061-diagnosis.md": {
-    "status": "ready",
-    "blockedBy": []
-  },
   "061-make-search-rank-partly-enriched-stores-as-well-as-un-enriched-ones-eval-tasks-2-and-6.md": {
     "status": "done",
     "blockedBy": [
