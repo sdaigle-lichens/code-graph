@@ -513,6 +513,7 @@
     "status": "ready",
     "blockedBy": [
       "082-commit-a-complete-unattended-update-run-s-own-files-and-keep-the-run-s-state-files-out-of-git.md"
-    ]
+    ],
+    "epic": "concept-skills-auto-update"
   }
 }
