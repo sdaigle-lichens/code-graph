@@ -55,6 +55,15 @@
       "manager_approval": false,
       "approvals_in_manager": false,
       "finished_at": "2026-11-30T18:11:18.253Z"
+    },
+    {
+      "name": "concept-skills-auto-update-085",
+      "task": "085-let-the-unattended-update-session-run-code-graph-through-plain-node-so-a-guardrails-hook-allows-it.md",
+      "pane": "w2:p11",
+      "added_at": "2026-11-30T18:12:02.128Z",
+      "runtime": "host",
+      "manager_approval": false,
+      "approvals_in_manager": false
     }
   ],
   "log": [
