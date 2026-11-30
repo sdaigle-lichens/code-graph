@@ -64,6 +64,15 @@
       "manager_approval": false,
       "approvals_in_manager": false,
       "finished_at": "2026-11-30T19:14:04.169Z"
+    },
+    {
+      "name": "concept-skills-auto-update-086",
+      "task": "086-make-the-runner-s-own-install-respect-the-stale-draft-record-and-name-the-chosen-command-form-in-the-pending-rename-lines.md",
+      "added_at": "2026-11-30T21:28:55.182Z",
+      "runtime": "host",
+      "manager_approval": false,
+      "approvals_in_manager": false,
+      "finished_at": "2026-11-30T22:07:39.317Z"
     }
   ],
   "log": [
@@ -302,6 +311,39 @@
       "id": "r008",
       "file": "inbox/r008-085-let-the-unattended-update-session-run-code-graph-through-plain-node-so-a-guardrails-hook-allows-it.md",
       "at": "2026-11-30T19:14:03.736Z",
+      "by": "concept-skills-auto-update-manager"
+    },
+    {
+      "kind": "review",
+      "id": "m009",
+      "task": "086-make-the-runner-s-own-install-respect-the-stale-draft-record-and-name-the-chosen-command-form-in-the-pending-rename-lines.md",
+      "round": 1,
+      "file": ".claude/maestro-tasks/086-make-the-runner-s-own-install-respect-the-stale-draft-record-and-name-the-chosen-command-form-in-the-pending-rename-lines.review.md",
+      "at": "2026-11-30T21:37:15.529Z",
+      "from": "concept-skills-auto-update-086"
+    },
+    {
+      "kind": "verdict",
+      "id": "m009",
+      "task": "086-make-the-runner-s-own-install-respect-the-stale-draft-record-and-name-the-chosen-command-form-in-the-pending-rename-lines.md",
+      "verdict": "on-track",
+      "effective": "on-track",
+      "at": "2026-11-30T21:37:29.158Z",
+      "by": "concept-skills-auto-update-manager"
+    },
+    {
+      "kind": "report",
+      "id": "r009",
+      "task": "086-make-the-runner-s-own-install-respect-the-stale-draft-record-and-name-the-chosen-command-form-in-the-pending-rename-lines.md",
+      "file": "inbox/r009-086-make-the-runner-s-own-install-respect-the-stale-draft-record-and-name-the-chosen-command-form-in-the-pending-rename-lines.md",
+      "at": "2026-11-30T21:59:32.305Z",
+      "from": "concept-skills-auto-update-086"
+    },
+    {
+      "kind": "ack",
+      "id": "r009",
+      "file": "inbox/r009-086-make-the-runner-s-own-install-respect-the-stale-draft-record-and-name-the-chosen-command-form-in-the-pending-rename-lines.md",
+      "at": "2026-11-30T21:59:50.360Z",
       "by": "concept-skills-auto-update-manager"
     }
   ]

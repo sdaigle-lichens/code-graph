@@ -24,3 +24,12 @@ Two follow-ups from 085 (report r008). First: 085 records `.update-skills.baseli
 ## Blocked by
 
 None — can start immediately
+
+## Post-Mortem
+
+- **Problem:** Known limit left open (manager m009): a `stamp-only` entry whose SKILL.md was edited during the run is still stamped, so the stamp covers an edit nobody reviewed (documented in docs/usage.md).
+  **Fix:** none
+- **Problem:** The auto mode classifier denied the channel file writes of @backend (`test/backend.1.md`, "Destructive or Unwanted Actions") and @test (`reviewer/test.1.md`, "Unsanctioned Communication"). The orchestrator did not write them; the content went into the next step's prompt (per m009 for the test step, and the same way for the reviewer).
+  **Fix:** none
+- **Problem:** A concept first declared during the session did not take the "no record entry" path in the first implementation; @backend was resumed after the manager review to change it.
+  **Fix:** none
