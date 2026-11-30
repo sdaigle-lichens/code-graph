@@ -14,7 +14,7 @@ In:
 - 081-083, from the Maestro worker trials (snags passed on by maestro-epic-manager on 2026-11-28):
   - 081: the session's code-graph commands match the allowlist after a plugin update; an incomplete run releases its lock and says how to finish. Done (d3ca29a).
   - 082: a complete run commits its own files; the runner's state files are gitignored. Done (58c82af).
-  - 083: the rename question once per HEAD and never in worker stops; installing a staged draft under a sandbox. After 082 and the standalone 084 (a faster test suite), at the user's call.
+  - 083: the rename question once per HEAD and never in worker stops; installing a staged draft under a sandbox (`refresh-skills --install-staged`). Done (04adba4).
 - 085: the headless session runs code-graph as `node <script>` when PATH's node is the same binary, because maestro's guardrails hook denied the absolute-path form 081 introduced (run of 2026-11-30: five concepts failed). After 083.
 
 Out:
@@ -44,7 +44,7 @@ Out:
 | 5 | 081 | main after 080 | 081 (0.3.49) | bundle, version files, update-run/update-staging, update-concept-skills skill, docs/usage.md: merged |
 | 6 | 082 | main after 081 | 082 (0.3.50) | same, plus skill-refresh.ts and this file's decisions: merged |
 | - | 084 (standalone, not in this epic) | main after 082 | 084 (0.3.51) | test files, update-fixture.ts, package.json, justfile: merged (eca991c) |
-| 7 | 083 | main after 084 | 083 (0.3.52) | same as 082, plus cli.ts |
+| 7 | 083 | main after 084 | 083 (0.3.52) | same as 082, plus cli.ts: merged |
 | 8 | 085 | main after 083 | 085 (0.3.53) | bundle, version files, update-run/update-staging, update-concept-skills skill, docs/usage.md |
 
 Work lands directly on main and nothing is pushed until the user says so. 081-083 all change the runner, so they run one at a time, as the user asked. The user moved 084 ahead of 083 so 083's test runs are shorter; 083 starts only at the user's call.

@@ -50,11 +50,11 @@
     {
       "name": "concept-skills-auto-update-083",
       "task": "083-stop-repeating-the-rename-question-in-worker-stops-and-give-a-sandboxed-session-a-way-to-install-a-staged-draft.md",
-      "pane": "w2:p0",
       "added_at": "2026-11-30T16:49:16.271Z",
       "runtime": "host",
       "manager_approval": false,
-      "approvals_in_manager": false
+      "approvals_in_manager": false,
+      "finished_at": "2026-11-30T18:11:18.253Z"
     }
   ],
   "log": [
@@ -239,6 +239,13 @@
       "file": "inbox/r006-083-stop-repeating-the-rename-question-in-worker-stops-and-give-a-sandboxed-session-a-way-to-install-a-staged-draft.md",
       "at": "2026-11-30T18:04:01.398Z",
       "from": "concept-skills-auto-update-083"
+    },
+    {
+      "kind": "ack",
+      "id": "r006",
+      "file": "inbox/r006-083-stop-repeating-the-rename-question-in-worker-stops-and-give-a-sandboxed-session-a-way-to-install-a-staged-draft.md",
+      "at": "2026-11-30T18:11:17.813Z",
+      "by": "concept-skills-auto-update-manager"
     }
   ]
 }
