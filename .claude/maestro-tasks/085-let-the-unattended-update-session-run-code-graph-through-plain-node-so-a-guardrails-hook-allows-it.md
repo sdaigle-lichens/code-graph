@@ -25,3 +25,11 @@ Since 081 the headless update session is told to run code-graph as `<absolute no
 ## Blocked by
 
 - `083-stop-repeating-the-rename-question-in-worker-stops-and-give-a-sandboxed-session-a-way-to-install-a-staged-draft.md`
+
+## Notes from 083 (report r006)
+
+- 083 added `refresh-skills --install-staged <id> [--print]`. The "To finish" section and the `--print` output show code-graph commands: they must use the same command form as the prompt (plain `node` when it is the same binary).
+- Small fixes left open by 083's review, to take here if they fit (update-staging.ts):
+  - rerunning `--install-staged` on a stale draft can overwrite a newer SKILL.md and suggest `--bump initial`: refuse (or warn) when the target SKILL.md changed since the draft was staged;
+  - stale comment at update-recovery.test.ts:543 ("copy the staged file");
+  - no test for the failing renames section in `--finish-update`, `runGit` utf8 decoding or the `gitText` timeout.
