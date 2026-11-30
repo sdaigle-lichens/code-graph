@@ -11,6 +11,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { analyzeConceptGaps, fetchConceptCounts } from "../query/gaps.js";
 import { enrichmentIsCurrent } from "./enrich.js";
+import { fromSnapshot } from "../fixture-snapshot.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.resolve(here, "../..");
@@ -49,7 +50,10 @@ function project() {
   );
   write(
     "tsconfig.json",
-    JSON.stringify({ compilerOptions: { target: "ES2022", module: "ESNext", strict: true }, include: ["src"] })
+    JSON.stringify({
+      compilerOptions: { lib: ["ES2022"], target: "ES2022", module: "ESNext", strict: true },
+      include: ["src"],
+    })
   );
   write("src/a.ts", A_SRC);
   write("src/b.ts", B_SRC);
@@ -186,19 +190,20 @@ describe("enrich targets", () => {
 });
 
 describe("enrich targets --core", () => {
-  const coreProject = (skillBody: string) => {
-    project();
-    write(
-      "scribe.config.json",
-      JSON.stringify({
-        project: "p",
-        tsconfig: "tsconfig.json",
-        concepts: { c: { globs: ["src/**/*.ts"], skill: "skills/c/SKILL.md" } },
-      })
-    );
-    write("skills/c/SKILL.md", skillBody);
-    run(["extract", "c"]);
-  };
+  const coreProject = (skillBody: string) =>
+    fromSnapshot(`coreProject:${skillBody}`, tmp, () => {
+      project();
+      write(
+        "scribe.config.json",
+        JSON.stringify({
+          project: "p",
+          tsconfig: "tsconfig.json",
+          concepts: { c: { globs: ["src/**/*.ts"], skill: "skills/c/SKILL.md" } },
+        })
+      );
+      write("skills/c/SKILL.md", skillBody);
+      run(["extract", "c"]);
+    });
   const full = (...extra: string[]) => JSON.parse(run(["enrich", "targets", "c", "--json", ...extra]).stdout);
 
   it("lists only core vertices as new and reports the left-out count", () => {
@@ -276,6 +281,10 @@ describe("enrich targets — lazy after the first touch", () => {
 
   /** alpha is core (named in SKILL.md); beta, gamma, delta are non-core. Core enriched and applied. */
   function coreEnriched() {
+    fromSnapshot("coreEnriched", tmp, buildCoreEnriched);
+  }
+
+  function buildCoreEnriched() {
     project();
     write(
       "scribe.config.json",
@@ -424,6 +433,10 @@ describe("enrich targets --summary and --vertex on a 200+ vertex concept", () =>
   const N = 220;
   const CORE = 20;
   function bigProject() {
+    fromSnapshot("bigProject", tmp, buildBigProject);
+  }
+
+  function buildBigProject() {
     write(
       "scribe.config.json",
       JSON.stringify({
@@ -434,7 +447,10 @@ describe("enrich targets --summary and --vertex on a 200+ vertex concept", () =>
     );
     write(
       "tsconfig.json",
-      JSON.stringify({ compilerOptions: { target: "ES2022", module: "ESNext", strict: true }, include: ["src"] })
+      JSON.stringify({
+        compilerOptions: { lib: ["ES2022"], target: "ES2022", module: "ESNext", strict: true },
+        include: ["src"],
+      })
     );
     // a call chain: every fn has one outbound calls edge (no hubs), the last calls nothing
     write(
@@ -556,6 +572,10 @@ describe("enrich targets --summary with no concept (cross-concept roll-up)", () 
   const CONCEPT_KEYS = ["applied", "concept", "core", "counts", "extracted", "total"];
 
   function multiProject() {
+    fromSnapshot("multiProject", tmp, buildMultiProject);
+  }
+
+  function buildMultiProject() {
     write(
       "scribe.config.json",
       JSON.stringify({
@@ -571,7 +591,10 @@ describe("enrich targets --summary with no concept (cross-concept roll-up)", () 
     );
     write(
       "tsconfig.json",
-      JSON.stringify({ compilerOptions: { target: "ES2022", module: "ESNext", strict: true }, include: ["src"] })
+      JSON.stringify({
+        compilerOptions: { lib: ["ES2022"], target: "ES2022", module: "ESNext", strict: true },
+        include: ["src"],
+      })
     );
     write("src/applied/a.ts", A_SRC);
     write("src/applied/b.ts", B_SRC);

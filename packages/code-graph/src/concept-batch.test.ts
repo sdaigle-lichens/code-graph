@@ -17,6 +17,7 @@ import {
   resolveConceptArgs,
   runConceptBatch,
 } from "./concept-batch.js";
+import { fromSnapshot } from "./fixture-snapshot.js";
 import { bootstrapStore } from "./scribe/bootstrap.js";
 import { isConceptApplied } from "./scribe/enrich.js";
 import { docKey, putRecord } from "./scribe/rows.js";
@@ -364,7 +365,10 @@ describe("drift on a never-applied concept", () => {
     );
     write(
       "tsconfig.json",
-      JSON.stringify({ compilerOptions: { target: "ES2022", module: "ESNext", strict: true }, include: ["src"] })
+      JSON.stringify({
+        compilerOptions: { lib: ["ES2022"], target: "ES2022", module: "ESNext", strict: true },
+        include: ["src"],
+      })
     );
     write("docs/g1/SKILL.md", skill("g1"));
     write(
@@ -442,7 +446,7 @@ const skillHash = (c: string): string | undefined =>
 const vertexRows = (c: string): string => JSON.stringify(storeDocs("SELECT doc FROM vertices WHERE concept = ?", c));
 
 const TSCONFIG = JSON.stringify({
-  compilerOptions: { target: "ES2022", module: "ESNext", strict: true },
+  compilerOptions: { lib: ["ES2022"], target: "ES2022", module: "ESNext", strict: true },
   include: ["src"],
 });
 // Two independent functions: neither is named in the SKILL.md nor a hub, so neither is core.
@@ -547,16 +551,21 @@ describe("isConceptApplied drives apply's touched_at and enrich targets", () => 
 
 describe("apply --defer-renames in a batch", () => {
   /** c (code) + g1, g2 (docs-only) applied, then c gets a rename candidate and g1/g2 an edited SKILL.md. */
+  /** What the store held after setup; identical in every copy of the snapshot. */
+  let applied: { cRows: string; g1Hash: string | undefined; g2Hash: string | undefined };
   function deferredSetup() {
-    codeProject(["g1", "g2"]);
-    assert.equal(run(["extract", "--all"]).code, 0);
-    run(["bootstrap"]);
-    assert.equal(run(["apply", "--all"]).code, 0);
-    write("src/a.ts", RENAMED);
-    write("docs/g1/SKILL.md", skill("g1") + "\nEdited.\n");
-    write("docs/g2/SKILL.md", skill("g2") + "\nEdited.\n");
-    assert.equal(run(["extract", "--all"]).code, 0);
-    return { cRows: vertexRows("c"), g1Hash: skillHash("g1"), g2Hash: skillHash("g2") };
+    fromSnapshot("deferred", tmp, () => {
+      codeProject(["g1", "g2"]);
+      assert.equal(run(["extract", "--all"]).code, 0);
+      run(["bootstrap"]);
+      assert.equal(run(["apply", "--all"]).code, 0);
+      write("src/a.ts", RENAMED);
+      write("docs/g1/SKILL.md", skill("g1") + "\nEdited.\n");
+      write("docs/g2/SKILL.md", skill("g2") + "\nEdited.\n");
+      assert.equal(run(["extract", "--all"]).code, 0);
+      applied = { cRows: vertexRows("c"), g1Hash: skillHash("g1"), g2Hash: skillHash("g2") };
+    });
+    return applied;
   }
 
   it("a deferred concept does not stop the rest; the batch exits 10", () => {

@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { diffFileHashes, scanConceptFiles, unextractedChanges } from "./unextracted.js";
+import { fromSnapshot } from "../fixture-snapshot.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.resolve(here, "../..");
@@ -39,13 +40,21 @@ function write(rel: string, content: string): void {
 const A = "export function alpha(x: number): number {\n  return x + 1;\n}\n";
 const B = "import { alpha } from './a';\nexport function beta(x: number): number {\n  return alpha(x) * 2;\n}\n";
 
+/** A git project with concept `c` extracted and applied. */
 function project() {
+  fromSnapshot("project", tmp, buildProject);
+}
+
+function buildProject() {
   execFileSync("git", ["-C", tmp, "init", "-q"]);
   write(
     "scribe.config.json",
     JSON.stringify({ project: "p", tsconfig: "tsconfig.json", concepts: { c: { globs: ["src/**/*.ts"] } } })
   );
-  write("tsconfig.json", JSON.stringify({ compilerOptions: { target: "ES2022", module: "ESNext" }, include: ["src"] }));
+  write(
+    "tsconfig.json",
+    JSON.stringify({ compilerOptions: { lib: ["ES2022"], target: "ES2022", module: "ESNext" }, include: ["src"] })
+  );
   write(".gitignore", "node_modules\nscribe-output\n");
   write("src/a.ts", A);
   write("src/b.ts", B);

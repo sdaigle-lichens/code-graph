@@ -97,7 +97,10 @@ beforeEach(() => {
   write(
     main,
     "tsconfig.json",
-    JSON.stringify({ compilerOptions: { target: "ES2022", module: "ESNext", strict: true }, include: ["src"] })
+    JSON.stringify({
+      compilerOptions: { lib: ["ES2022"], target: "ES2022", module: "ESNext", strict: true },
+      include: ["src"],
+    })
   );
   write(main, "src/main/a.ts", ALPHA);
   write(main, ".claude/skills/c/SKILL.md", SKILL_UNMARKED);

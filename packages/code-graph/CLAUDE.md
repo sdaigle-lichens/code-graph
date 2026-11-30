@@ -16,6 +16,33 @@ from here.
 - `eval/tasks.json` is the default Layer-A fixture shipped in the npm `files` set — not this
   repo's own gate (that is the root `eval/`).
 
+## Tests
+
+- While iterating, run `just test-changed` (`--list` shows the selection, `--base=<ref>` replaces `main`):
+  only the test files related to what differs from `main`, after rebuilding `dist/` and the bundle. A changed
+  test file runs; a changed `src/` module runs `<module>.test.ts` and every test file that imports it. Ignored:
+  `.claude/`, `docs/` (except `docs/usage.md`) and `CLAUDE.md` files; a version file whose `version` is its only
+  change while all three agree; `plugin/scripts/code-graph.cjs` beside such a bump or a `src/` module change.
+  It runs the full suite and says why when it cannot tell (any other file outside `src/`, `cli.ts`, a deleted
+  module, a module no test imports, a bundle changed by itself, git failing). It is not the gate: tests that
+  reach a module only through the spawned CLI are not selected. A new test that reads a file under an ignored
+  path needs that path taken off the list in `scripts/test-changed.mjs`.
+- **Before reporting a task done, run the full suite once**: `pnpm build`, then `pnpm --filter code-graph test`.
+  It takes minutes (`docs/test-timings.md`), so run it in the background where a foreground command has a time
+  limit.
+- One file or one test: `pnpm --filter code-graph test src/scribe/orphans.test.ts`, with
+  `--test-name-pattern=<regex>` to narrow it. `scripts/run-tests.mjs` starts the largest files first and
+  shares a V8 compile cache between the spawned CLI processes.
+- Files run in parallel, the tests inside a file one after another, so one long file sets the wall time: split
+  it (as `update-commit*.test.ts`, shared helpers in `update-commit-fixture.ts`).
+- Every spawned `extract` costs about half a second or more (loading ts-morph and the TypeScript libraries).
+  A fixture `tsconfig.json` declares `"lib": ["ES2022"]` unless the test is about the default libraries:
+  without it the DOM types load too. A project that several tests build the same way goes through `fromSnapshot(key, dir, build)` (`src/fixture-snapshot.ts`): built once per file, then copied.
+  `key` names everything `build` depends on, assertions about the behaviour under test stay outside `build`,
+  and a `dir` that already holds files is never cached. `buildBehindProject` (`scribe/update-fixture.ts`)
+  already does this.
+- No fixed sleeps. A test that needs a later timestamp awaits `nextSecond()` (`src/test-clock.ts`).
+
 ## Library surface
 
 The `exports` map points at `dist`, not source: relative imports carry explicit `.js` extensions

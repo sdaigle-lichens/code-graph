@@ -10,6 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { fromSnapshot } from "../fixture-snapshot.js";
 import { DatabaseSync } from "node:sqlite";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -45,7 +46,10 @@ function project(name: string, opts: { declareTsconfig?: boolean } = {}): string
   write(".claude/skills/shared/SKILL.md", "# shared\n\nThe shared concept.\n");
   write(
     "tsconfig.json",
-    JSON.stringify({ compilerOptions: { module: "esnext", moduleResolution: "bundler" }, include: ["src/**/*.ts"] })
+    JSON.stringify({
+      compilerOptions: { lib: ["ES2022"], module: "esnext", moduleResolution: "bundler" },
+      include: ["src/**/*.ts"],
+    })
   );
   const config: Record<string, unknown> = {
     project: name,
@@ -66,6 +70,16 @@ function index(root: string) {
   assert.equal(built.status, 0, built.stderr);
   const applied = run(DIST, root, ["apply", "--all", "--approve-drift"]);
   assert.equal(applied.status, 0, applied.stderr);
+}
+
+/**
+ * `project()` already extracted and applied: built once per file and options, then copied under `name`.
+ * The copy's `config.project` is the first caller's name; nothing reads it.
+ */
+function indexedProject(name: string, opts: { declareTsconfig?: boolean } = {}): string {
+  const root = path.join(tmp, name);
+  fromSnapshot(`indexed:${opts.declareTsconfig !== false}`, root, () => index(project(name, opts)));
+  return root;
 }
 
 function scopeFile(root: string, lines: string[]): string {
@@ -92,8 +106,7 @@ const CLIS = [
 describe("scout exit 1: an unexpected failure is one stderr line and no prompts", () => {
   for (const [name, cli] of CLIS) {
     it(`${name}: a store that is not a database is exit 1, one scout failed line, no prompt directory`, () => {
-      const root = project(`corrupt-${name}`);
-      index(root);
+      const root = indexedProject(`corrupt-${name}`);
       fs.writeFileSync(storeOf(root), "this is not a sqlite database\n".repeat(100));
       const r = run(cli, root, ["scout", scopeFile(root, ["src/app/main.ts"])]);
       assert.equal(r.status, 1, r.stdout + r.stderr);
@@ -104,8 +117,7 @@ describe("scout exit 1: an unexpected failure is one stderr line and no prompts"
     });
 
     it(`${name}: control, the same project with a healthy store plans and is exit 0`, () => {
-      const root = project(`healthy-${name}`);
-      index(root);
+      const root = indexedProject(`healthy-${name}`);
       const r = run(cli, root, ["scout", scopeFile(root, ["src/app/main.ts"])]);
       assert.equal(r.status, 0, r.stderr);
       assert.doesNotMatch(r.stderr, /scout failed/);
@@ -119,8 +131,7 @@ describe("scout exit 1: an unexpected failure is one stderr line and no prompts"
       `${name}: a prompt file the clean-up cannot remove is exit 1, one scout failed line`,
       { skip: !notRoot && "runs as root" },
       () => {
-        const root = project(`readonly-${name}`);
-        index(root);
+        const root = indexedProject(`readonly-${name}`);
         const old = path.join(root, "scribe-output", "scout", "old");
         fs.mkdirSync(old, { recursive: true });
         fs.writeFileSync(path.join(old, "stale.md"), "old\n");
@@ -152,8 +163,7 @@ describe("scout exit 12: the tsconfig key, with and without a store", () => {
     });
 
     it(`${name}: key removed from a config whose store exists: exit 12 names the key, the store is unchanged`, () => {
-      const root = project(`removed-${name}`);
-      index(root);
+      const root = indexedProject(`removed-${name}`);
       const file = path.join(root, "scribe.config.json");
       const config = JSON.parse(fs.readFileSync(file, "utf8"));
       const before = fs.readFileSync(storeOf(root));
@@ -170,8 +180,7 @@ describe("scout exit 12: the tsconfig key, with and without a store", () => {
     });
 
     it(`${name}: control, the key put back on that config plans and is exit 0`, () => {
-      const root = project(`restored-${name}`);
-      index(root);
+      const root = indexedProject(`restored-${name}`);
       const file = path.join(root, "scribe.config.json");
       const config = JSON.parse(fs.readFileSync(file, "utf8"));
       delete config.tsconfig;
@@ -187,8 +196,7 @@ describe("scout exit 12: the tsconfig key, with and without a store", () => {
 
 describe("scout exit 3: a store written by a newer code-graph", () => {
   it("dist: a newer store is exit 3, names the upgrade, and is left at its version", () => {
-    const root = project("newer-store");
-    index(root);
+    const root = indexedProject("newer-store");
     const db = new DatabaseSync(storeOf(root));
     db.exec("PRAGMA user_version = 999");
     db.close();

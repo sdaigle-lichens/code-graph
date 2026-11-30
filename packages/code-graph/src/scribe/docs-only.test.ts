@@ -183,7 +183,10 @@ describe("drift --json / apply --dry-run --json", () => {
     );
     write(
       "tsconfig.json",
-      JSON.stringify({ compilerOptions: { target: "ES2022", module: "ESNext", strict: true }, include: ["src"] })
+      JSON.stringify({
+        compilerOptions: { lib: ["ES2022"], target: "ES2022", module: "ESNext", strict: true },
+        include: ["src"],
+      })
     );
     write("src/a.ts", "export function alpha(x: number): number {\n  return x + 1;\n}\n");
     fs.symlinkSync(path.join(PKG, "node_modules"), path.join(tmp, "node_modules"), "dir");
@@ -275,7 +278,7 @@ describe("skills status: graph freshness and unknown freshness", () => {
     );
     write(
       "tsconfig.json",
-      JSON.stringify({ compilerOptions: { target: "ES2022", module: "ESNext" }, include: ["src"] })
+      JSON.stringify({ compilerOptions: { lib: ["ES2022"], target: "ES2022", module: "ESNext" }, include: ["src"] })
     );
     write("src/a.ts", "export function alpha(x: number): number {\n  return x + 1;\n}\n");
     fs.symlinkSync(path.join(PKG, "node_modules"), path.join(tmp, "node_modules"), "dir");

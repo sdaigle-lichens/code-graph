@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { claimUpdateRun, runUpdate, UPDATE_REPORT_FILE } from "./update-run.js";
+import { fromSnapshot } from "../fixture-snapshot.js";
 import {
   cg,
   assertDist,
@@ -49,6 +50,12 @@ beforeEach(() => {
   assertDist();
   base = makeBase();
   root = path.join(base, "repo");
+  // The captured keys and entry are the same in every copy (store keys use project-relative paths).
+  fromSnapshot("pending-renames", base, buildRenamedProject);
+});
+
+/** Both concepts applied and alpha enriched, then the renames written to alpha and extracted. */
+function buildRenamedProject(): void {
   fs.mkdirSync(root, { recursive: true });
   writeProjectFiles(root);
   writeRel(root, "src/alpha/a.ts", BEFORE);
@@ -66,7 +73,7 @@ beforeEach(() => {
   labelEntryBefore = enrichedEntryText(root, "alpha", oldLabelKey);
   writeRel(root, "src/alpha/a.ts", AFTER);
   mustCg(root, ["extract", "alpha"]);
-});
+}
 afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
 
 /** The record file's `renames` list, or null when no record exists. */
