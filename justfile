@@ -10,21 +10,25 @@ default:
 install:
     pnpm install
 
+# Run every package's dev task (turbo); `app` runs the desktop app alone
+dev:
+    pnpm dev
+
+# Fix vulnerabilities from `pnpm audit`; `just audit --interactive` picks the updates
+audit *args:
+    pnpm audit --fix=update {{args}}
+
 # Build every workspace package (turbo orders them by dependsOn)
-build:
-    pnpm build
+build: (_quiet "build" "pnpm build")
 
 # Regenerate the committed plugin bundle (plugin/scripts/code-graph.cjs); `build` runs it too
-bundle:
-    pnpm bundle
+bundle: (_quiet "bundle" "pnpm bundle")
 
 # Type-check without emit, across the workspace
-typecheck:
-    pnpm typecheck
+typecheck: (_quiet "typecheck" "pnpm typecheck")
 
 # Run unit tests (node:test via tsx for the CLI, vitest for the app)
-test:
-    pnpm test
+test: (_quiet "test" "pnpm test")
 
 # Only the code-graph test files related to what changed against main (full suite when it cannot tell);
 # for iterating, not the gate. `just test-changed --list` shows the selection without running it.
@@ -32,12 +36,17 @@ test-changed *args:
     pnpm --filter code-graph test:changed {{args}}
 
 # check + typecheck + test, the pre-push gate
-verify:
-    pnpm verify
+verify: (_quiet "verify" "pnpm verify")
 
 # Prettier over the enforced set (scope lives in .prettierignore)
-check:
-    pnpm check
+check: (_quiet "check" "pnpm check")
+
+# Format the whole workspace; marks graph enrichment stale, so run `just regraph` after
+format: (_quiet "format" "pnpm format")
+
+# Format one file in place (used by the Claude auto-lint-format hook)
+format-file file:
+    @node_modules/.bin/prettier --write --log-level warn --ignore-unknown --ignore-path .prettierignore {{quote(file)}}
 
 # Wipe build output
 clean:
@@ -59,6 +68,25 @@ link:
 # Unlink global binary
 unlink:
     pnpm remove -g code-graph
+
+# Run a command quietly: only a summary on success, the tail of the output and the log path on failure.
+# Not a shebang recipe: just writes those to a runtime dir that Claude Code's sandbox mounts read-only.
+[private]
+[no-exit-message]
+_quiet label cmd:
+    @if [ -n "${FULL_OUTPUT:-}" ]; then {{cmd}}; exit $?; fi; \
+    log="$(mktemp "${TMPDIR:-/tmp}/just-{{label}}.XXXXXX")"; \
+    if { {{cmd}}; } >"$log" 2>&1; then \
+        echo "ok: {{label}} passed ($(wc -l <"$log" | tr -d ' ') lines of output hidden). Last lines:"; \
+        tail -n 3 "$log"; \
+        rm -f "$log"; \
+    else \
+        status=$?; \
+        echo "FAILED: {{label}} (exit $status). Last 80 lines of output:"; \
+        tail -n 80 "$log"; \
+        echo "Full log: $log"; \
+        exit "$status"; \
+    fi
 
 # ─── Graph store ────────────────────────────────────────────────────────────
 

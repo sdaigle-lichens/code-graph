@@ -40,6 +40,15 @@
     ],
     "PreToolUse": [
       {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/use-just-commands.mjs\""
+          }
+        ]
+      },
+      {
         "matcher": "Skill",
         "hooks": [
           {
@@ -125,6 +134,15 @@
     ],
     "PostToolUse": [
       {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/auto-lint-format.mjs\""
+          }
+        ]
+      },
+      {
         "matcher": "TaskCreate",
         "hooks": [
           {
@@ -182,9 +200,7 @@
     ]
   },
   "permissions": {
-    "allow": [
-      "Write(/.claude/channels/**)"
-    ],
+    "allow": ["Write(/.claude/channels/**)"],
     "deny": [
       "Read(~/.config/maestro/keys/**)",
       "Edit(~/.config/maestro/keys/**)",

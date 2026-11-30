@@ -1,0 +1,8 @@
+{
+  "rules": [
+    {
+      "match": ["*.ts", "*.tsx", "*.js", "*.mjs", "*.cjs", "*.json", "*.css", "*.html", "*.yaml", "*.yml", "*.md"],
+      "commands": ["just format-file {file}"]
+    }
+  ]
+}

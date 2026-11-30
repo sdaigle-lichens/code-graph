@@ -1,0 +1,25 @@
+{
+  "justfile": "justfile",
+  "blocked": [
+    { "command": "pnpm install", "message": "Use `just install`." },
+    { "command": "pnpm dev", "message": "Use `just dev`, or `just app` for the desktop app." },
+    { "command": "pnpm run dev", "message": "Use `just dev`, or `just app` for the desktop app." },
+    { "command": "pnpm audit", "message": "Use `just audit`." },
+    { "command": "pnpm build", "message": "Use `just build`." },
+    { "command": "pnpm run build", "message": "Use `just build`." },
+    { "command": "pnpm bundle", "message": "Use `just bundle`." },
+    { "command": "pnpm run bundle", "message": "Use `just bundle`." },
+    { "command": "pnpm typecheck", "message": "Use `just typecheck`." },
+    { "command": "pnpm run typecheck", "message": "Use `just typecheck`." },
+    { "command": "pnpm test", "message": "Use `just test` or `just test-changed`." },
+    { "command": "pnpm run test", "message": "Use `just test` or `just test-changed`." },
+    { "command": "pnpm verify", "message": "Use `just verify`." },
+    { "command": "pnpm run verify", "message": "Use `just verify`." },
+    { "command": "pnpm check", "message": "Use `just check`." },
+    { "command": "pnpm run check", "message": "Use `just check`." },
+    { "command": "pnpm format", "message": "Use `just format-file <file>` or `just format`." },
+    { "command": "pnpm run format", "message": "Use `just format-file <file>` or `just format`." },
+    { "command": "prettier", "message": "Use `just check`, `just format-file <file>` or `just format`." },
+    { "command": "cargo build", "message": "Use `just zed-build`." }
+  ]
+}
