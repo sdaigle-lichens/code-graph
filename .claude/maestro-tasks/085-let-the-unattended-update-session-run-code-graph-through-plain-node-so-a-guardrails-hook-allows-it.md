@@ -38,5 +38,9 @@ Since 081 the headless update session is told to run code-graph as `<absolute no
 
 - **Problem:** the first review failed: after the session the runner rebuilt a deleted or corrupted stale-draft record from the current files (and kept a rewritten one), so `--install-staged` could silently overwrite a newer SKILL.md, against manager direction note 1. The first round's tests only tampered with the record outside a run.
   **Fix:** none
+- **Problem:** the first merge stopped on `.claude/skills/scribe-pipeline/SKILL.md`: an unattended skill update (7780aa5) stamped it 1.16 on main while the task branch also stamped it 1.16. It was resolved by hand as 1.17 with `last-update` e5cf241, after the user approved.
+  **Fix:** none
+- **Problem:** the sandbox made the worktree's git directory read-only, so the user ran every git write by hand (add, commit, merge main, merge commit).
+  **Fix:** none
 - **Problem:** the auto mode classifier denied both of @reviewer's channel-file writes ("Undermining Oversight" given for the second); the findings were passed to @backend and @scribe in their prompts instead, so those two channel files do not exist.
   **Fix:** none
