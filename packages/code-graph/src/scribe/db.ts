@@ -25,9 +25,10 @@ export function getStore(dbPath: string): DatabaseSync {
     mkdirSync(dirname(dbPath), { recursive: true });
     store = new DatabaseSync(dbPath);
     // WAL lets the LSP read while `apply` writes; without busy_timeout that
-    // concurrency surfaces as SQLITE_BUSY rather than a short wait.
-    store.exec("PRAGMA journal_mode = WAL");
+    // concurrency surfaces as SQLITE_BUSY rather than a short wait. It comes
+    // first: `journal_mode` itself fails while another process closes the store.
     store.exec("PRAGMA busy_timeout = 5000");
+    store.exec("PRAGMA journal_mode = WAL");
     store.exec("PRAGMA foreign_keys = ON");
     _stores.set(dbPath, store);
   }
