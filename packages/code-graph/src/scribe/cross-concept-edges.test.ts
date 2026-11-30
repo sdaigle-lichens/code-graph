@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
+import { nextSecond } from "../test-clock.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.resolve(here, "../..");
@@ -36,8 +37,6 @@ function write(rel: string, content: string): void {
   fs.writeFileSync(p, content);
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
 const LIB =
   "export function inner(): number {\n  return 1;\n}\nexport function moveTask(): number {\n  return inner();\n}\n";
 const UI = "import { moveTask } from '../lib/store';\nexport function useDrag(): number {\n  return moveTask();\n}\n";
@@ -50,7 +49,10 @@ function project(concepts: Concepts, libSrc = LIB): void {
   write("scribe.config.json", JSON.stringify({ project: "p", tsconfig: "tsconfig.json", concepts }));
   write(
     "tsconfig.json",
-    JSON.stringify({ compilerOptions: { target: "ES2022", module: "ESNext", strict: true }, include: ["src"] })
+    JSON.stringify({
+      compilerOptions: { lib: ["ES2022"], target: "ES2022", module: "ESNext", strict: true },
+      include: ["src"],
+    })
   );
   write("src/lib/store.ts", libSrc);
   write("src/ui/drag.ts", UI);
@@ -225,7 +227,7 @@ describe("cross-concept edges at extract time", () => {
     assert.equal(run(["extract", "ui"]).code, 0);
     const p = path.join(tmp, "scribe-output/ui.ast.json");
     const first = fs.readFileSync(p, "utf8");
-    await sleep(1100);
+    await nextSecond();
     assert.equal(run(["extract", "ui"]).code, 0);
     assert.equal(fs.readFileSync(p, "utf8"), first);
   });

@@ -54,7 +54,10 @@ before(() => {
   write(".claude/skills/app/SKILL.md", "# app\n\nThe app concept.\n");
   write(
     "tsconfig.json",
-    JSON.stringify({ compilerOptions: { module: "esnext", moduleResolution: "bundler" }, include: ["src/**/*.ts"] })
+    JSON.stringify({
+      compilerOptions: { lib: ["ES2022"], module: "esnext", moduleResolution: "bundler" },
+      include: ["src/**/*.ts"],
+    })
   );
   write(
     "scribe.config.json",

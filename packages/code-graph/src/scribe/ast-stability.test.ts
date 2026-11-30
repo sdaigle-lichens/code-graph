@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { nextSecond } from "../test-clock.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.resolve(here, "../..");
@@ -38,8 +39,6 @@ function write(rel: string, content: string): string {
   return p;
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
 const A_SRC = "export function alpha(x: number): number {\n  return x + 1;\n}\n";
 const B_SRC = "import { alpha } from './a';\nexport function beta(x: number): number {\n  return alpha(x) * 2;\n}\n";
 
@@ -50,7 +49,10 @@ function tsProject() {
   );
   write(
     "tsconfig.json",
-    JSON.stringify({ compilerOptions: { target: "ES2022", module: "ESNext", strict: true }, include: ["src"] })
+    JSON.stringify({
+      compilerOptions: { lib: ["ES2022"], target: "ES2022", module: "ESNext", strict: true },
+      include: ["src"],
+    })
   );
   write("src/a.ts", A_SRC);
   write("src/b.ts", B_SRC);
@@ -65,7 +67,7 @@ describe("ast.json is byte-stable across re-extracts", () => {
     tsProject();
     assert.equal(run(["extract", "c"]).code, 0);
     const first = readAst();
-    await sleep(1100);
+    await nextSecond();
     assert.equal(run(["extract", "c"]).code, 0);
     assert.equal(readAst(), first);
 
@@ -94,7 +96,7 @@ describe("ast.json is byte-stable across re-extracts", () => {
     tsProject();
     run(["extract", "c"]);
     const before = JSON.parse(readAst());
-    await sleep(1100);
+    await nextSecond();
     write("src/a.ts", "export function alpha(x: number): number {\n  return x + 5;\n}\n");
     assert.equal(run(["extract", "c"]).code, 0);
     const after = JSON.parse(readAst());
@@ -144,7 +146,7 @@ describe("ast.json is byte-stable across re-extracts", () => {
     old.meta.extractor_version = "code-graph@0.0.1";
     fs.writeFileSync(astPath(), JSON.stringify(old, null, 2));
     const faked = readAst();
-    await sleep(1100);
+    await nextSecond();
     assert.equal(run(["extract", "c"]).code, 0);
     assert.equal(readAst(), faked);
 
@@ -191,11 +193,11 @@ describe("ast.json is byte-stable across re-extracts", () => {
     const old = JSON.parse(readAst());
     for (const v of old.vertices) v.ast.extractor_version = "code-graph@0.0.1";
     fs.writeFileSync(astPath(), JSON.stringify(old, null, 2));
-    await sleep(1100);
+    await nextSecond();
     assert.equal(run(["extract", "c"]).code, 0);
     const rewritten = readAst();
     for (const v of JSON.parse(rewritten).vertices) assert.equal("extractor_version" in v.ast, false);
-    await sleep(1100);
+    await nextSecond();
     run(["extract", "c"]);
     assert.equal(readAst(), rewritten);
   });
@@ -219,7 +221,7 @@ describe("ast.json is byte-stable across re-extracts", () => {
     assert.equal(run(["extract", "guide"]).code, 0);
     const p = path.join(tmp, "scribe-output/guide.ast.json");
     const first = fs.readFileSync(p, "utf8");
-    await sleep(1100);
+    await nextSecond();
     assert.equal(run(["extract", "guide"]).code, 0);
     assert.equal(fs.readFileSync(p, "utf8"), first);
   });
@@ -233,7 +235,7 @@ describe("ast.json is byte-stable across re-extracts", () => {
     assert.equal(run(["extract", "guide"]).code, 0);
     const p = path.join(tmp, "scribe-output/guide.ast.json");
     const before = JSON.parse(fs.readFileSync(p, "utf8"));
-    await sleep(1100);
+    await nextSecond();
     write("docs/SKILL.md", "---\nname: guide\n---\n\nchanged body\n");
     assert.equal(run(["extract", "guide"]).code, 0);
     const after = JSON.parse(fs.readFileSync(p, "utf8"));
@@ -259,11 +261,11 @@ describe("ast.json is byte-stable across re-extracts", () => {
     const p = path.join(tmp, "scribe-output/e.ast.json");
     const before = JSON.parse(fs.readFileSync(p, "utf8"));
 
-    await sleep(1100);
+    await nextSecond();
     writeAstOutput(config, "e", vertices as any, [edge] as any, undefined);
     assert.equal(JSON.parse(fs.readFileSync(p, "utf8")).meta.extracted_at, before.meta.extracted_at, "unchanged");
 
-    await sleep(1100);
+    await nextSecond();
     writeAstOutput(config, "e", vertices as any, [] as any, undefined);
     const after = JSON.parse(fs.readFileSync(p, "utf8"));
     assert.deepEqual(after.vertices, before.vertices);

@@ -16,7 +16,9 @@ pnpm verify     # check + typecheck + test, the pre-push gate
 ```
 
 `just` wraps the same commands (`just build`, `just verify`, `just app`); run `just --list` for the
-full set.
+full set. `just test-changed` runs only the CLI test files related to what changed against `main`, for
+iterating; `packages/code-graph/CLAUDE.md` says how it chooses, and `docs/test-timings.md` how long the
+suite takes.
 
 To put the CLI on PATH, install the package globally — the workspace root is private and has no
 `bin`, so linking the root installs nothing:

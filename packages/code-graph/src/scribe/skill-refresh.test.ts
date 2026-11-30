@@ -24,6 +24,7 @@ import {
   takeLock,
   type RefreshReport,
 } from "./skill-refresh.js";
+import { fromSnapshot } from "../fixture-snapshot.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.resolve(here, "../..");
@@ -132,7 +133,10 @@ function project(o: ProjectOpts = {}): void {
   if (tsconfig === "declared") {
     write(
       "tsconfig.json",
-      JSON.stringify({ compilerOptions: { target: "ES2022", module: "ESNext", strict: true }, include: ["src"] })
+      JSON.stringify({
+        compilerOptions: { lib: ["ES2022"], target: "ES2022", module: "ESNext", strict: true },
+        include: ["src"],
+      })
     );
   }
   write("src/a.ts", SRC);
@@ -144,13 +148,15 @@ function project(o: ProjectOpts = {}): void {
 
 /** project() plus a first extract + apply of every listed concept. */
 function applied(concepts = ["code", "guide"], o: ProjectOpts = {}): void {
-  project(o);
-  for (const c of concepts) assert.equal(run(["extract", c]).code, 0, `extract ${c}`);
-  assert.equal(run(["bootstrap"]).code, 0);
-  for (const c of concepts) {
-    const ap = run(["apply", c]);
-    assert.equal(ap.code, 0, ap.stdout + ap.stderr);
-  }
+  fromSnapshot(`applied:${JSON.stringify([concepts, o])}`, tmp, () => {
+    project(o);
+    for (const c of concepts) assert.equal(run(["extract", c]).code, 0, `extract ${c}`);
+    assert.equal(run(["bootstrap"]).code, 0);
+    for (const c of concepts) {
+      const ap = run(["apply", c]);
+      assert.equal(ap.code, 0, ap.stdout + ap.stderr);
+    }
+  });
 }
 
 describe("apply --defer-renames", () => {

@@ -39,7 +39,10 @@ beforeEach(() => {
   );
   write(
     "tsconfig.json",
-    JSON.stringify({ compilerOptions: { target: "ES2022", module: "ESNext", strict: true }, include: ["src"] })
+    JSON.stringify({
+      compilerOptions: { lib: ["ES2022"], target: "ES2022", module: "ESNext", strict: true },
+      include: ["src"],
+    })
   );
   write("src/a.ts", ALPHA);
   prevCwd = process.cwd();

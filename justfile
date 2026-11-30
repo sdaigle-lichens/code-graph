@@ -26,6 +26,11 @@ typecheck:
 test:
     pnpm test
 
+# Only the code-graph test files related to what changed against main (full suite when it cannot tell);
+# for iterating, not the gate. `just test-changed --list` shows the selection without running it.
+test-changed *args:
+    pnpm --filter code-graph test:changed {{args}}
+
 # check + typecheck + test, the pre-push gate
 verify:
     pnpm verify

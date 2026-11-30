@@ -54,7 +54,10 @@ function project(name: string, opts: { tsconfig?: boolean } = {}): string {
   write(".claude/skills/shared/SKILL.md", "# shared\n\nThe shared concept.\n");
   write(
     "tsconfig.json",
-    JSON.stringify({ compilerOptions: { module: "esnext", moduleResolution: "bundler" }, include: ["src/**/*.ts"] })
+    JSON.stringify({
+      compilerOptions: { lib: ["ES2022"], module: "esnext", moduleResolution: "bundler" },
+      include: ["src/**/*.ts"],
+    })
   );
   write(
     "scribe.config.json",

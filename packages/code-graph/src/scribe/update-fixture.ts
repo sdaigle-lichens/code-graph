@@ -9,6 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { fromSnapshot } from "../fixture-snapshot.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const PKG = path.resolve(here, "../..");
@@ -101,7 +102,7 @@ export function writeProjectFiles(root: string, concepts: Record<string, unknown
   writeRel(
     root,
     "tsconfig.json",
-    JSON.stringify({ compilerOptions: { strict: true }, include: ["src"] }, null, 2) + "\n"
+    JSON.stringify({ compilerOptions: { lib: ["ES2022"], strict: true }, include: ["src"] }, null, 2) + "\n"
   );
   writeRel(
     root,
@@ -133,9 +134,23 @@ export function gitInitCommit(root: string, message: string): void {
 /**
  * The e2e recipe: alpha and beta stamped 1.0 and applied (store built), then one more alpha commit so
  * alpha is one commit behind its stamp. Returns the project root. Leaves a clean tree.
+ * Built once per test file and options value, then copied (see fromSnapshot): each caller owns its copy.
  */
 export function buildBehindProject(base: string, concepts: Record<string, unknown> = CONCEPTS): string {
   const root = path.join(base, "repo");
+  // The cache key is the whole options object, which is all the recipe receives: a new input goes in it and
+  // is part of the key by construction. `base` only says where the copy lands.
+  const options: BehindOptions = { concepts };
+  fromSnapshot(`behind:${JSON.stringify(options)}`, root, () => runBehindRecipe(root, options));
+  return root;
+}
+
+/** Everything that shapes the built project. Values must survive JSON.stringify (no functions, Maps or Sets). */
+interface BehindOptions {
+  concepts: Record<string, unknown>;
+}
+
+function runBehindRecipe(root: string, { concepts }: BehindOptions): void {
   fs.mkdirSync(root, { recursive: true });
   writeProjectFiles(root, concepts);
   gitInitCommit(root, "initial: alpha and beta");
@@ -154,7 +169,6 @@ export function buildBehindProject(base: string, concepts: Record<string, unknow
   );
   git(root, "add", "-A");
   git(root, "commit", "-q", "-m", "alpha: add computeDiscountedTotal");
-  return root;
 }
 
 /** A CLI call that must succeed (fixture setup). */

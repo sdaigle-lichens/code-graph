@@ -11,6 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { planOrphans } from "./enrich.js";
+import { fromSnapshot } from "../fixture-snapshot.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.resolve(here, "../..");
@@ -55,7 +56,10 @@ function project() {
   );
   write(
     "tsconfig.json",
-    JSON.stringify({ compilerOptions: { target: "ES2022", module: "ESNext", strict: true }, include: ["src"] })
+    JSON.stringify({
+      compilerOptions: { lib: ["ES2022"], target: "ES2022", module: "ESNext", strict: true },
+      include: ["src"],
+    })
   );
   write("src/a.ts", ALPHA);
   write("src/b.ts", BETA);
@@ -64,18 +68,20 @@ function project() {
 
 /** extract, enrich alpha + beta, apply: the baseline every case moves a file away from. */
 function enrichedAndApplied() {
-  project();
-  assert.equal(run(["extract", "c"]).code, 0);
-  const partial = {
-    concept: "c",
-    vertices: [
-      { _key: keyOf("alpha"), purpose: "adds one" },
-      { _key: keyOf("beta"), purpose: "doubles" },
-    ],
-    edges: [],
-  };
-  assert.equal(run(["enrich", "merge", "c", write("partial.json", JSON.stringify(partial))]).code, 0);
-  assert.equal(run(["apply", "c"]).code, 0);
+  fromSnapshot("enrichedAndApplied", tmp, () => {
+    project();
+    assert.equal(run(["extract", "c"]).code, 0);
+    const partial = {
+      concept: "c",
+      vertices: [
+        { _key: keyOf("alpha"), purpose: "adds one" },
+        { _key: keyOf("beta"), purpose: "doubles" },
+      ],
+      edges: [],
+    };
+    assert.equal(run(["enrich", "merge", "c", write("partial.json", JSON.stringify(partial))]).code, 0);
+    assert.equal(run(["apply", "c"]).code, 0);
+  });
 }
 
 function moveAlpha(to: string) {
@@ -224,7 +230,10 @@ function twoConceptProject() {
   );
   write(
     "tsconfig.json",
-    JSON.stringify({ compilerOptions: { target: "ES2022", module: "ESNext", strict: true }, include: ["src"] })
+    JSON.stringify({
+      compilerOptions: { lib: ["ES2022"], target: "ES2022", module: "ESNext", strict: true },
+      include: ["src"],
+    })
   );
   write("src/c/a.ts", ALPHA);
   write("src/c/b.ts", BETA);

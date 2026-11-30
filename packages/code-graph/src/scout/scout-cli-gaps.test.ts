@@ -10,6 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { fromSnapshot } from "../fixture-snapshot.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.resolve(here, "../..");
@@ -45,7 +46,10 @@ function project(name: string, opts: { declareTsconfig?: boolean } = {}): string
   write(".claude/skills/shared/SKILL.md", "# shared\n\nThe shared concept.\n");
   write(
     "tsconfig.json",
-    JSON.stringify({ compilerOptions: { module: "esnext", moduleResolution: "bundler" }, include: ["src/**/*.ts"] })
+    JSON.stringify({
+      compilerOptions: { lib: ["ES2022"], module: "esnext", moduleResolution: "bundler" },
+      include: ["src/**/*.ts"],
+    })
   );
   const config: Record<string, unknown> = {
     project: name,
@@ -66,6 +70,16 @@ function index(root: string) {
   assert.equal(built.status, 0, built.stderr);
   const applied = run(DIST, root, ["apply", "--all", "--approve-drift"]);
   assert.equal(applied.status, 0, applied.stderr);
+}
+
+/**
+ * `project()` already extracted and applied: built once per file and options, then copied under `name`.
+ * The copy's `config.project` is the first caller's name; nothing reads it.
+ */
+function indexedProject(name: string, opts: { declareTsconfig?: boolean } = {}): string {
+  const root = path.join(tmp, name);
+  fromSnapshot(`indexed:${opts.declareTsconfig !== false}`, root, () => index(project(name, opts)));
+  return root;
 }
 
 function scopeFile(dir: string, lines: string[], eol = "\n"): string {
@@ -125,8 +139,7 @@ describe("scout stops and plans, real CLI", () => {
   // The bundle loads ts-morph through the project (project-deps.ts). dist does not: catalog.ts imports it
   // statically, so dist finds the package's own copy. That difference is reported, not pinned here.
   it("bundle: ts-morph missing from the project after an index: one stderr line naming deps install, exit 12", () => {
-    const root = project("no-morph");
-    index(root);
+    const root = indexedProject("no-morph");
     fs.rmSync(path.join(root, "node_modules", "ts-morph"));
     const r = run(BUNDLE, root, ["scout", scopeFile(root, ["src/app/main.ts"])]);
     assert.equal(r.status, 12, r.stdout + r.stderr);
@@ -138,8 +151,7 @@ describe("scout stops and plans, real CLI", () => {
   });
 
   it("declared tsconfig missing: exit 12, no fallback to another tsconfig", () => {
-    const root = project("declared-missing");
-    index(root);
+    const root = indexedProject("declared-missing");
     fs.rmSync(path.join(root, "tsconfig.json"));
     fs.writeFileSync(path.join(root, "src", "other.json"), "{}");
     const r = run(DIST, root, ["scout", scopeFile(root, ["src/app/main.ts"])]);
@@ -153,8 +165,7 @@ describe("scout stops and plans, real CLI", () => {
   ] as const) {
     it(`${name}: tsconfig key omitted names the key, not the index: exit 12, one line`, () => {
       // extract makes every concept docs-only without the key, so `extract` + `apply` cannot fix this.
-      const root = project(`no-key-${name}`, { declareTsconfig: false });
-      index(root);
+      const root = indexedProject(`no-key-${name}`, { declareTsconfig: false });
       const r = run(cli, root, ["scout", scopeFile(root, ["src/app/main.ts"])]);
       assert.equal(r.status, 12, r.stdout + r.stderr);
       assert.equal(r.stdout, "");
@@ -173,8 +184,7 @@ describe("scout stops and plans, real CLI", () => {
   });
 
   it("tsconfig key removed from a built store: no auto-detection, the key is named", () => {
-    const root = project("key-removed");
-    index(root);
+    const root = indexedProject("key-removed");
     const file = path.join(root, "scribe.config.json");
     const { tsconfig: _removed, ...config } = JSON.parse(fs.readFileSync(file, "utf8"));
     fs.writeFileSync(file, JSON.stringify(config));
@@ -185,8 +195,7 @@ describe("scout stops and plans, real CLI", () => {
   });
 
   it("a scope mixing ignored and skipped lines, with a session: both counted, no nothing-scanned line", () => {
-    const root = project("mixed");
-    index(root);
+    const root = indexedProject("mixed");
     const scope = scopeFile(root, ["src/app/main.ts", "scripts/gen.cjs", "src/gone.ts"]);
     const r = run(DIST, root, ["scout", scope]);
     assert.equal(r.status, 0, r.stderr);
@@ -198,8 +207,7 @@ describe("scout stops and plans, real CLI", () => {
   });
 
   it("a scope with no session and both ignored and skipped lines: the ignored reason wins, both counts stay", () => {
-    const root = project("mixed-empty");
-    index(root);
+    const root = indexedProject("mixed-empty");
     const scope = scopeFile(root, ["scripts/gen.cjs", "src/gone.ts"]);
     const r = run(DIST, root, ["scout", scope]);
     assert.equal(r.status, 0, r.stderr);
@@ -213,8 +221,7 @@ describe("scout stops and plans, real CLI", () => {
   });
 
   it("CRLF endings, blank lines, a ./ prefix and a NUL byte: good lines kept, the NUL line named as a bad line", () => {
-    const root = project("bytes");
-    index(root);
+    const root = indexedProject("bytes");
     const file = path.join(root, "scope.txt");
     fs.writeFileSync(file, "src/app/main.ts\r\n\r\n./src/shared/util.ts\r\nsrc/app/\u0000x.ts\r\n");
     const r = run(DIST, root, ["scout", file, "--json"]);
@@ -227,8 +234,7 @@ describe("scout stops and plans, real CLI", () => {
   });
 
   it("the bundle prints the same plain lines as dist for a mixed scope", () => {
-    const root = project("bundle-plain");
-    index(root);
+    const root = indexedProject("bundle-plain");
     const scope = scopeFile(root, ["src/app/main.ts", "scripts/gen.cjs", "src/gone.ts"]);
     const fromDist = run(DIST, root, ["scout", scope]).stdout.replace(/session-1\.md/, "session-N.md");
     const fromBundle = run(BUNDLE, root, ["scout", scope]).stdout.replace(/session-1\.md/, "session-N.md");
