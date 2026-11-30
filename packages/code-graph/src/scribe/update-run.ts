@@ -425,9 +425,9 @@ function untrackReportLines(configRoot: string, stateDir: string, dbName?: strin
 }
 
 /** `pendingRenamesSection`, or a section saying why it could not be built: a report is never lost to it. */
-function pendingRenamesLines(stateDir: string, configRoot: string): string[] {
+function pendingRenamesLines(stateDir: string, configRoot: string, command?: string): string[] {
   try {
-    return pendingRenamesSection(stateDir, configRoot);
+    return pendingRenamesSection(stateDir, configRoot, command);
   } catch (err) {
     const why = (err as Error).message.replace(/\s+/g, " ");
     return ["## Ambiguous renames left for a person", "", `The section could not be built: ${why}`];
@@ -855,15 +855,15 @@ export async function runUpdate(
         }
       }
       // Before anything is installed, the record is written again from memory, so one deleted or rewritten
-      // while the session ran is not trusted. Only a concept the run's config did not declare is added; a
-      // declared one without an entry (unread, or its skill path moved) stays unchecked.
+      // while the session ran is not trusted. Only a concept the run's config did not declare is added, and
+      // only to the file, for a later `--install-staged`: its bytes are read after the session, so the
+      // install below holds no record for it. A declared one without an entry (unread, or its skill path
+      // moved) stays unchecked.
       if (stagedByThisRun) {
         const after = config ? tryLoadConfig(root) : null;
-        if (config && after) {
-          const added = await snapshotBaselines(after, (id) => !Object.hasOwn(config.concepts, id));
-          baselines = { ...baselines, ...added };
-        }
-        unrecorded = writeStagedBaselines(stagingDir, baselines);
+        const added =
+          config && after ? await snapshotBaselines(after, (id) => !Object.hasOwn(config.concepts, id)) : {};
+        unrecorded = writeStagedBaselines(stagingDir, { ...baselines, ...added });
       }
       // Install what the session staged (still holding the lock: the heartbeat runs until the end).
       let installConfig: ReturnType<typeof tryLoadConfig> = null;
@@ -894,6 +894,8 @@ export async function runUpdate(
           dbPath: dbPathFor(installConfig),
           inScope: concepts,
           cli: o.cli ?? nodeCli(cliScript, configRoot),
+          baselines,
+          command,
           ...(configBefore ? { configBefore } : {}),
           ...(selfStamped.length > 0 ? { selfStamped } : {}),
           ...(noSession ? { noSession } : {}),
@@ -927,7 +929,7 @@ export async function runUpdate(
       `- finished: ${new Date().toISOString()}`,
       `- concepts behind HEAD: ${originalConcepts.join(", ") || "(all)"}`,
       `- model: ${updateModelLabel(env)}`,
-      `- permissions: ${UNATTENDED_PERMISSION_MODE}; file edits only under ${relative(configRoot, stagingDir)}/ and scribe.config.json; git diff|log|show only through code-graph git, which refuses --output`,
+      `- permissions: ${UNATTENDED_PERMISSION_MODE}; file edits only under ${relative(configRoot, stagingDir)}/ and scribe.config.json; git diff|log|show only through \`${command} git\`, which refuses --output`,
       `- code-graph command: ${command}`,
       `- code-graph command form: ${commandForm}`,
       ...(unrecorded
@@ -959,7 +961,7 @@ export async function runUpdate(
     }
     const reportPath = join(stateDir, UPDATE_REPORT_FILE);
     try {
-      const pending = pendingRenamesLines(stateDir, configRoot);
+      const pending = pendingRenamesLines(stateDir, configRoot, command);
       if (pending.length > 0) lines.push("", ...pending);
       // Last in the report: what a person still has to do.
       if (!isComplete()) {

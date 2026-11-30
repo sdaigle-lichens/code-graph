@@ -85,9 +85,10 @@ export function isSettled(r: PendingRename, keys: Set<string>): boolean {
 /**
  * The report section for every unsettled record (plus, once, each settled record never reported),
  * as markdown lines; [] when there is none. Drops settled records that were already reported and marks
- * the listed ones reported.
+ * the listed ones reported. `command` is how the lines name code-graph: the unattended run's chosen form
+ * (`unattendedCommand`), bare `code-graph` when there is none (a session's `--finish-update`).
  */
-export function pendingRenamesSection(stateDir: string, configRoot: string): string[] {
+export function pendingRenamesSection(stateDir: string, configRoot: string, command = "code-graph"): string[] {
   const all = readPendingRenames(stateDir);
   if (all.length === 0) return [];
   const keysByConcept = new Map<string, Set<string>>();
@@ -107,7 +108,7 @@ export function pendingRenamesSection(stateDir: string, configRoot: string): str
         ? "already settled"
         : "not applied; no enrichment entry was orphaned"
       : `enriched entry \`${r.oldKey}\` kept as an orphan in \`scribe-output/${r.concept}.enriched.json\`; ` +
-        `settle with \`code-graph enrich prune ${r.concept}\` (dry run, then \`--yes\`) or re-enrich ${r.newName}`;
+        `settle with \`${command} enrich prune ${r.concept}\` (dry run, then \`--yes\`) or re-enrich ${r.newName}`;
     listed.push(`- ${r.concept}: ${r.oldName} → ${r.newName} (${where}): ${what}`);
     if (!settled) kept.push({ ...r, reported: true });
   }

@@ -84,7 +84,8 @@ concept list (`create-concept-skills`) always ask the user; this mode never crea
   that rename unapplied, keeps its enriched entry in `scribe-output/<concept>.enriched.json` as an
   orphan and prints `Not applied: N ambiguous rename candidate(s)` with one `ambiguous:` line each. It
   also records them in `scribe-output/ambiguous-renames.json`, and every update report lists them until a
-  person settles each with `code-graph enrich prune <concept>` or a re-enrich. Copy the lines into the
+  person settles each with `enrich prune <concept>` (the hook run's report prints the full command) or a
+  re-enrich. Copy the lines into the
   report under "ambiguous renames left for a person"; settle none of them yourself.
 - **Staging (the hook's run).** When `$ARGUMENTS` names `staging: <dir>`, a headless session cannot
   write under the project's `.claude/` (the sandbox and Claude Code's own protection refuse it, whatever
@@ -105,7 +106,9 @@ concept list (`create-concept-skills`) always ask the user; this mode never crea
   docs, and advances the repo-level record only when every entry succeeded. A missing manifest makes
   the run incomplete, and its report ends with a "To finish" section for each concept left undone. The
   runner already stamped, without you, any concept whose SKILL.md moved with its code in every commit
-  since its last update; those are left out of your concept scope.
+  since its last update; those are left out of your concept scope. The runner never installs a draft over a
+  SKILL.md edited while you ran: that concept is left to finish (the draft is kept). One it holds no record
+  for is installed, and the report says its stale-draft check was skipped.
 - **Finishing an earlier incomplete run** (a normal session, never the hook's run). Install a staged
   draft with `cg refresh-skills --install-staged <concept>`, only when the draft is complete, then run the
   stamp, `extract` and `apply` it names. Exit 9 = the write was refused (the sandbox protects

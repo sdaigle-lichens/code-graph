@@ -230,7 +230,11 @@ hook still refuses; put the runner's Node first on `PATH` then. The allow rules 
 `Bash(<command prefix>:*)` for either text, plus the double-quoted and as-given-path spellings of the same
 script. Any other script path is still denied. The report header's `code-graph command:` line, its "To
 finish" commands (the repo-level stamp included) and the commands `--install-staged` prints use the same
-form (`--install-staged` reads the `PATH` of the shell that runs it). The header line `code-graph command
+form (`--install-staged` reads the `PATH` of the shell that runs it). Since 0.3.54 so do the other lines of
+that report that name a code-graph command: the `settle with ... enrich prune` lines of "Ambiguous renames
+left for a person", the header's `git` command on the `permissions:` line and a command quoted from a failed
+step's output. A session's `--finish-update` report has no chosen form and keeps bare `code-graph`, as the
+output of `apply` and `enrich` does. The header line `code-graph command
 form:` says which one was picked and why (`plain node: ...`, `absolute path: no node on PATH`, or
 `absolute path: node on PATH is a different binary: ...` with both paths), to diagnose a denial.
 
@@ -269,7 +273,7 @@ writes each revised or created SKILL.md there as `<concept>/SKILL.md`, plus a `m
 `{ id, action: revised|created|stamp-only|untouched|failed, reason? }` entry per concept. After
 `claude` exits 0, the runner (a plain node process) does the rest:
 
-- copies the staged files into place;
+- copies the staged files into place, except over a SKILL.md edited during the run (below, **A stale draft**);
 - stamps them (`--bump minor`; `--bump initial` for a created one; `stamp-only` with `--reviewed`);
 - runs `extract` + `apply --approve-unambiguous-renames` on them when a store exists;
 - runs the repo-level `skills stamp --bump minor` only when nothing failed.
@@ -279,7 +283,7 @@ runner holds the claim and the lock, and the allowlist gives the session no way 
 environment, so the session learns this from the prompt. A session-started run has no such line and
 claims and finishes itself.
 
-A missing manifest, a missing in-scope entry, a `failed` entry or a failed command makes the run
+A missing manifest, a missing in-scope entry, a `failed` entry, a SKILL.md edited during the run or a failed command makes the run
 **incomplete**: the repo-level record is not advanced, the staging directory is kept, and the report
 (section "Installed by the runner", line `result: INCOMPLETE`) and the next stop's message say so.
 The runner is meant to run outside the sandbox (Claude Code sandboxes Bash tool commands, not hooks).
@@ -377,8 +381,14 @@ staged draft or no SKILL.md path, or the write fails another way; 5 with no `scr
 SKILL.md holds in `.update-skills.baseline.json`, next to the staging directory and outside it, where the
 headless session cannot edit. When the session ends the runner writes the file again from what it holds in
 memory, so a record deleted or changed during the session is not trusted; only a concept the session newly
-declared is added then (a declared one whose SKILL.md could not be read before the session, or whose
-`skill` path moved, stays unchecked). A successful install
+declared is added to the file then, for a later `--install-staged` (a declared one whose SKILL.md could not be
+read before the session, or whose `skill` path moved, stays unchecked). Since 0.3.54 the runner's own install
+checks the record taken before the session, as it holds it in memory (without that addition: a concept first
+declared during the session has no entry there), before it copies each `revised` or `created` draft: a SKILL.md
+that holds neither the recorded bytes nor the draft is not overwritten. That concept is left to finish (step
+`install`, the reason names the edit), its staged draft and the record stay, "To finish" names `--install-staged <concept>`, and
+the other concepts are installed as usual; the run is incomplete. A concept with no record entry is installed
+as before, with a `stale-draft check skipped` line in "Installed by the runner". A successful install
 records the installed content, and a run that resets or removes the staging directory removes the record.
 When the SKILL.md has changed since (a stamp, an edit, a commit, including one made while the session ran)
 and differs from the draft, the command exits 1, writes nothing and says so, with `--print` too: compare the
@@ -387,6 +397,8 @@ for the concept or its skill path: a draft staged by an earlier version, a chang
 be compared: the output has a `stale-draft check skipped: <why>` line and the draft replaces whatever is
 there. A runner that cannot write the record says so in the report header (`stale-draft check:`). A runner
 killed mid-session leaves the record as it was before the session: a concept the session declared has no entry (its check is skipped), and a SKILL.md edited during the session is compared with its pre-session bytes.
+Known limit: a `stamp-only` entry whose SKILL.md was edited during the run is still stamped, so the stamp then
+covers an edit nobody reviewed (only metadata lines are rewritten, nothing is lost).
 
 `CODE_GRAPH_UPDATE_MODEL` sets the run's `--model`; `CODE_GRAPH_UPDATE_PLUGIN_DIR` passes
 `--plugin-dir` (to run a plugin checkout instead of the installed version). The state lives in

@@ -35,7 +35,7 @@ path): the session types that text in place of the quoted `${CLAUDE_PLUGIN_ROOT}
 allow rule. The headless run cannot write `.claude/`, so it
 stages its SKILL.md files and a manifest in `scribe-output/update-staging/`. The runner installs and
 stamps them afterwards, and reports the run as incomplete (repo-level record untouched) when any concept
-failed. An incomplete run's report ends with "To finish": each unfinished concept, its staged file and
+failed, or its SKILL.md was edited during the run (the runner does not overwrite it). An incomplete run's report ends with "To finish": each unfinished concept, its staged file and
 the command or skill that finishes it; the lock is released however the run ends. A staged file is
 installed with `refresh-skills --install-staged <concept>` (see `update-concept-skills`; it refuses a draft
 whose SKILL.md changed since it was staged). Before starting `claude`, the runner stamps by itself (no session) every concept whose SKILL.md

@@ -11,8 +11,9 @@ import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { type ClaudeRun, claimUpdateRun, runUpdate, UPDATE_REPORT_FILE } from "./update-run.js";
-import { type CliRun, nodeCli, stagingDirFor } from "./update-staging.js";
+import { type CliRun, baselinePathFor, nodeCli, stagingDirFor } from "./update-staging.js";
 import type { JustifyingCommit } from "../skills/report.js";
 import {
   ALPHA_SKILL,
@@ -792,6 +793,268 @@ describe("a concept whose SKILL.md moved with the code is stamped without a sess
     );
     assert.equal(r.state?.complete, false);
   });
+});
+
+// The runner's own install checks each target against the record taken before the session (the in-memory
+// copy, written again after it). An edit made while the session ran is never overwritten by the install.
+describe("the runner's install refuses a SKILL.md edited during the run", () => {
+  const ALPHA_REL = ".claude/skills/alpha/SKILL.md";
+  const BETA_REL = ".claude/skills/beta/SKILL.md";
+  const EDITED = ALPHA_SKILL + "\nA newer hand edit, made while the session ran.\n";
+  const BETA_REVISED = BETA_SKILL + "\nThe label is trimmed as well.\n";
+  const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+  const recordPath = () => baselinePathFor(staging);
+  const recordEntries = () =>
+    JSON.parse(fs.readFileSync(recordPath(), "utf-8")) as Record<string, { path: string; sha256: string | null }>;
+  const refusedAlpha = /^- failed: alpha: \.claude\/skills\/alpha\/SKILL\.md was edited during the run/m;
+
+  it("the edited concept is left to finish: not overwritten, draft and record kept, To finish names --install-staged, no commit", async () => {
+    const headBefore = git(root, "rev-parse", "HEAD").trim();
+    const calls: string[][] = [];
+    const r = await runOnce(
+      session((s) => {
+        stageRevisedAlpha(s);
+        writeRel(root, ALPHA_REL, EDITED);
+      }),
+      { cli: recordingCli(calls) }
+    );
+    assert.match(r.report, /^- result: INCOMPLETE/m);
+    assert.match(r.report, refusedAlpha);
+    assert.equal(readRel(root, ALPHA_REL), EDITED, "the edit is kept");
+    assert.equal(fs.readFileSync(path.join(staging, "alpha", "SKILL.md"), "utf8"), REVISED, "the draft is kept");
+    assert.equal(fs.existsSync(recordPath()), true, "the record is kept");
+    assert.match(r.report, /^## To finish$/m);
+    assert.match(r.report, /refresh-skills --install-staged alpha/, "To finish names --install-staged alpha");
+    assert.equal(calls.length, 0, "no stamp, extract or apply ran");
+    assert.equal(r.state?.complete, false);
+    assert.equal(r.state?.commit, undefined, "nothing was committed");
+    assert.equal(git(root, "rev-parse", "HEAD").trim(), headBefore, "HEAD did not move");
+  });
+
+  it("an edited and an unchanged concept in one run: the unchanged one installs, the edited one is left, the run is incomplete", async () => {
+    const calls: string[][] = [];
+    const r = await runOnce(
+      session((s) => {
+        stageSkill(s, "alpha", REVISED);
+        stageSkill(s, "beta", BETA_REVISED);
+        writeManifest(s, [
+          { id: "alpha", action: "revised" },
+          { id: "beta", action: "revised" },
+        ]);
+        writeRel(root, ALPHA_REL, EDITED);
+      }),
+      { cli: recordingCli(calls), concepts: ["alpha", "beta"] }
+    );
+    assert.match(r.report, /^- result: INCOMPLETE/m);
+    assert.match(r.report, refusedAlpha);
+    assert.equal(readRel(root, ALPHA_REL), EDITED, "alpha's edit is kept");
+    assert.ok(readRel(root, BETA_REL).includes("The label is trimmed as well."), "beta, unchanged, is installed");
+    assert.match(r.report, /^- beta: revised, installed \.claude\/skills\/beta\/SKILL\.md$/m);
+    assert.doesNotMatch(r.report, /beta: stale-draft check skipped/, "beta has a record entry: no skipped note");
+    assert.ok(
+      calls.some((a) => a[0] === "skills" && a[1] === "stamp" && a.includes("beta") && a.includes("minor")),
+      "beta is stamped"
+    );
+    assert.equal(repoLevelStamps(calls).length, 0, "no repo-level stamp for an incomplete run");
+    assert.equal(fs.existsSync(path.join(staging, "alpha", "SKILL.md")), true, "alpha's draft is kept");
+    assert.equal(r.state?.complete, false);
+  });
+
+  it("a record the session rewrote to match the edited bytes does not let the install overwrite them", async () => {
+    const found = readRel(root, ALPHA_REL);
+    const r = await runOnce(
+      session((s) => {
+        stageRevisedAlpha(s);
+        writeRel(root, ALPHA_REL, EDITED);
+        fs.writeFileSync(recordPath(), JSON.stringify({ alpha: { path: ALPHA_REL, sha256: sha(EDITED) } }));
+      })
+    );
+    assert.match(r.report, refusedAlpha);
+    assert.equal(readRel(root, ALPHA_REL), EDITED);
+    assert.equal(recordEntries().alpha?.sha256, sha(found), "the record is written back from the runner's memory");
+    assert.equal(r.state?.complete, false);
+  });
+
+  it("a record the session deleted is written back from memory, and the edit is still refused", async () => {
+    const r = await runOnce(
+      session((s) => {
+        stageRevisedAlpha(s);
+        writeRel(root, ALPHA_REL, EDITED);
+        fs.rmSync(recordPath());
+      })
+    );
+    assert.match(r.report, refusedAlpha);
+    assert.equal(readRel(root, ALPHA_REL), EDITED);
+    assert.equal(fs.existsSync(recordPath()), true, "the record exists again");
+    assert.equal(r.state?.complete, false);
+  });
+
+  it("a record that cannot be replaced is reported, and the in-memory record still refuses the edit", async (t) => {
+    if (process.getuid?.() === 0) return t.skip("root replaces a read-only directory's contents");
+    const r = await runOnce(
+      session((s) => {
+        stageRevisedAlpha(s);
+        writeRel(root, ALPHA_REL, EDITED);
+        // The record path becomes a directory whose child cannot be removed: the runner's rewrite fails.
+        fs.rmSync(recordPath());
+        fs.mkdirSync(recordPath());
+        fs.writeFileSync(path.join(recordPath(), "stuck"), "x");
+        fs.chmodSync(recordPath(), 0o555);
+        RESTORE.push(() => fs.chmodSync(recordPath(), 0o755));
+      })
+    );
+    assert.match(r.report, /stale-draft check: no record of the SKILL\.md files was written/);
+    assert.match(r.report, refusedAlpha);
+    assert.equal(readRel(root, ALPHA_REL), EDITED);
+    assert.equal(r.state?.complete, false);
+  });
+
+  it("a SKILL.md missing before the run (record sha null), created during it: refused, not overwritten", async () => {
+    fs.rmSync(alphaSkill);
+    const r = await runOnce(
+      session((s) => {
+        stageSkill(s, "alpha", REVISED);
+        writeManifest(s, [{ id: "alpha", action: "created" }]);
+        writeRel(root, ALPHA_REL, EDITED);
+      })
+    );
+    assert.equal(recordEntries().alpha?.sha256, null, "the record holds the file as missing");
+    assert.match(r.report, refusedAlpha);
+    assert.equal(readRel(root, ALPHA_REL), EDITED);
+    assert.equal(r.state?.complete, false);
+  });
+
+  it("a SKILL.md missing before the run and still missing at install: created, stamped 1.0, complete", async () => {
+    fs.rmSync(alphaSkill);
+    const r = await runOnce(
+      session((s) => {
+        stageSkill(s, "alpha", REVISED);
+        writeManifest(s, [{ id: "alpha", action: "created" }]);
+      })
+    );
+    assert.equal(r.state?.complete, true, r.report);
+    assert.match(readRel(root, ALPHA_REL), /before any discount/);
+    assert.match(readRel(root, ALPHA_REL), /1\.0/);
+  });
+
+  it("a SKILL.md missing before the run (record sha null), then created with the draft's bytes: installed", async () => {
+    fs.rmSync(alphaSkill);
+    const r = await runOnce(
+      session((s) => {
+        stageSkill(s, "alpha", REVISED);
+        writeManifest(s, [{ id: "alpha", action: "created" }]);
+        writeRel(root, ALPHA_REL, REVISED);
+      })
+    );
+    assert.equal(r.state?.complete, true, r.report);
+    assert.doesNotMatch(r.report, /stale-draft check skipped/, "the record holds an entry for alpha");
+    assert.match(readRel(root, ALPHA_REL), /1\.0/);
+  });
+
+  it("a SKILL.md unreadable before the run has no record entry: installed, and the report says the check was skipped", async (t) => {
+    if (process.getuid?.() === 0) return t.skip("root reads any file");
+    fs.chmodSync(alphaSkill, 0o000);
+    RESTORE.push(() => fs.chmodSync(alphaSkill, 0o644));
+    const r = await runOnce(
+      session((s) => {
+        fs.chmodSync(alphaSkill, 0o644);
+        stageRevisedAlpha(s);
+      })
+    );
+    assert.equal(r.state?.complete, true, r.report);
+    assert.match(
+      r.report,
+      /^- alpha: stale-draft check skipped: no record of \.claude\/skills\/alpha\/SKILL\.md for alpha; whether it changed during the run is unknown$/m
+    );
+    assert.match(readRel(root, ALPHA_REL), /before any discount/);
+  });
+
+  it("a declared concept whose skill path moved during the run has no entry for the new path: installed, check skipped", async () => {
+    const moved = ".claude/skills/alpha-moved/SKILL.md";
+    const r = await runOnce(
+      session((s) => {
+        stageRevisedAlpha(s);
+        const config = JSON.parse(readRel(root, "scribe.config.json")) as { concepts: Record<string, unknown> };
+        config.concepts.alpha = { ...(config.concepts.alpha as object), skill: moved };
+        writeRel(root, "scribe.config.json", JSON.stringify(config, null, 2) + "\n");
+      })
+    );
+    assert.match(
+      r.report,
+      /^- alpha: stale-draft check skipped: no record of \.claude\/skills\/alpha-moved\/SKILL\.md for alpha;/m
+    );
+    assert.ok(readRel(root, moved).includes("before any discount"), "the draft landed at the moved path");
+  });
+
+  // A concept first declared during the session has no entry in the record taken before it ran, so its install
+  // is noted as unchecked, whether its SKILL.md was absent, created during the session, or edited during it.
+  const GAMMA_REL = ".claude/skills/gamma/SKILL.md";
+  const GAMMA_SKILL =
+    "---\nname: gamma\ndescription: Doubling helpers (gamma concept).\n---\n\n# gamma\n\n`src/gamma/g.ts` exports `doubled(n)`.\n";
+  const GAMMA_BY_HAND = "---\nname: gamma\ndescription: Written by hand during the run.\n---\n\n# gamma\n";
+  const cases: [string, (s: string) => void][] = [
+    ["with no SKILL.md on disk", () => {}],
+    ["whose SKILL.md was created during the session", () => writeRel(root, GAMMA_REL, GAMMA_BY_HAND)],
+  ];
+  for (const [name, before] of cases) {
+    it(`a concept first declared during the session ${name} installs with the skipped-check note`, async () => {
+      writeRel(
+        root,
+        "src/gamma/g.ts",
+        "/** Doubles. */\nexport function doubled(n: number): number {\n  return n * 2;\n}\n"
+      );
+      const r = await runOnce(
+        session((s) => {
+          before(s);
+          declareGamma();
+          stageSkill(s, "gamma", GAMMA_SKILL);
+          writeManifest(s, [
+            { id: "alpha", action: "untouched" },
+            { id: "gamma", action: "created" },
+          ]);
+        })
+      );
+      assert.match(
+        r.report,
+        /^- gamma: stale-draft check skipped: no record of \.claude\/skills\/gamma\/SKILL\.md for gamma;/m
+      );
+      assert.equal(r.state?.complete, true, r.report);
+      assert.match(readRel(root, GAMMA_REL), /1\.0/);
+    });
+  }
+
+  it("a concept first declared during the session whose SKILL.md was edited during it installs with the note", async () => {
+    writeRel(
+      root,
+      "src/gamma/g.ts",
+      "/** Doubles. */\nexport function doubled(n: number): number {\n  return n * 2;\n}\n"
+    );
+    writeRel(root, GAMMA_REL, GAMMA_BY_HAND);
+    const r = await runOnce(
+      session((s) => {
+        writeRel(root, GAMMA_REL, GAMMA_BY_HAND + "\nAn edit made during the session.\n");
+        declareGamma();
+        stageSkill(s, "gamma", GAMMA_SKILL);
+        writeManifest(s, [
+          { id: "alpha", action: "untouched" },
+          { id: "gamma", action: "created" },
+        ]);
+      })
+    );
+    assert.match(
+      r.report,
+      /^- gamma: stale-draft check skipped: no record of \.claude\/skills\/gamma\/SKILL\.md for gamma;/m
+    );
+    assert.equal(r.state?.complete, true, r.report);
+    assert.match(readRel(root, GAMMA_REL), /1\.0/);
+  });
+
+  /** Declares gamma in scribe.config.json, as the session does. */
+  function declareGamma(): void {
+    const config = JSON.parse(readRel(root, "scribe.config.json")) as { concepts: Record<string, unknown> };
+    config.concepts.gamma = { globs: ["src/gamma/**"], skill: GAMMA_REL };
+    writeRel(root, "scribe.config.json", JSON.stringify(config, null, 2) + "\n");
+  }
 });
 
 function escapeRe(s: string): string {
