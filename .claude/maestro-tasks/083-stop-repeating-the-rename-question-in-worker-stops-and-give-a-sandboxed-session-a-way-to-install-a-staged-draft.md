@@ -40,3 +40,10 @@ Two smaller snags from the Maestro worker trials. First: the Stop/SubagentStop `
   - `finishSessionRun` (the `--finish-update` report) still calls `pendingRenamesSection` without its own try;
   - `runGit` in update-commit.ts appends output chunks without utf8 decoding, so a non-ASCII path split across chunks can be corrupted;
   - `gitText` in state-ignore.ts has no timeout.
+
+## Notes from 084
+
+- The commit tests are now three files (update-commit, update-commit-refused, update-commit-state) with helpers in `scribe/update-commit-fixture.ts`.
+- `buildBehindProject` (update-fixture.ts) caches by its whole options object (`BehindOptions`): put any new fixture input there.
+- New fixtures declare `"lib": ["ES2022"]` in their tsconfig.json and use `nextSecond()` (`src/test-clock.ts`) instead of sleeps.
+- While iterating, use `just test-changed`; run the full suite once before reporting done. 083 touches cli.ts, so test-changed may still pick the full suite.
