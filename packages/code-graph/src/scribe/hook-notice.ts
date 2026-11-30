@@ -1,0 +1,83 @@
+// The one gate for the hook's notices that ask a person to do something: the deferred-rename question and
+// the command that untracks state files. Each is shown at most once per HEAD, and never to a stop nobody
+// can answer: a SubagentStop, a subagent, or a non-interactive session. A suppressed stop records
+// nothing, so the next stop that can answer is still told.
+//
+// Node builtins only: the hook path loads this.
+
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  ensureStateIgnore,
+  gitText,
+  RENAME_NOTICE_FILE,
+  trackedStateFiles,
+  UNTRACK_NOTICE_FILE,
+  untrackCommand,
+} from "./state-ignore.js";
+import { isUnattended } from "./unattended-guard.js";
+
+/**
+ * Whether the stop described by the hook's stdin payload (and environment) has a person to tell. No:
+ * a SubagentStop, a payload with an `agent_id` (present only inside a subagent; `agent_type` alone also
+ * marks a `--agent` session, so it does not count), `permission_mode: "dontAsk"`, an unattended update
+ * run, `CLAUDE_CODE_SESSION_ATTENDED=0`, or an Agent SDK entry point (`claude -p` is `sdk-cli`). The two
+ * `CLAUDE_CODE_*` variables are set by Claude Code but not documented: absent, they mark nothing.
+ */
+export function noticesAllowed(stdin: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (isUnattended(env) || env.CLAUDE_CODE_SESSION_ATTENDED === "0") return false;
+  if (env.CLAUDE_CODE_ENTRYPOINT?.startsWith("sdk-")) return false;
+  let payload: { hook_event_name?: unknown; agent_id?: unknown; permission_mode?: unknown } | null;
+  try {
+    payload = JSON.parse(stdin) as typeof payload;
+  } catch {
+    return true; // no payload: nothing marks the session
+  }
+  if (payload?.hook_event_name === "SubagentStop" || payload?.permission_mode === "dontAsk") return false;
+  return !(typeof payload?.agent_id === "string" && payload.agent_id);
+}
+
+/**
+ * True the first time it is asked at the current HEAD of `root`, which it records in `record` in
+ * `stateDir`. False when this HEAD was already told, or when the record cannot be written (the notice
+ * would otherwise be repeated at every stop). Outside git, or before the first commit, the HEAD is
+ * `unborn`.
+ */
+function takeOncePerHead(root: string, stateDir: string, record: string, dbName?: string): boolean {
+  const head = gitText(root, ["rev-parse", "-q", "--verify", "HEAD"])?.trim() || "unborn";
+  const path = join(stateDir, record);
+  try {
+    if (readFileSync(path, "utf-8").trim() === head) return false;
+  } catch {
+    // not recorded yet
+  }
+  try {
+    mkdirSync(stateDir, { recursive: true });
+    ensureStateIgnore(stateDir, dbName);
+    writeFileSync(path, head + "\n");
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+/** Whether this stop may ask the rename question (and, if so, records that this HEAD was asked). */
+export function takeRenameNotice(allowed: boolean, root: string, stateDir: string, dbName?: string): boolean {
+  return allowed && takeOncePerHead(root, stateDir, RENAME_NOTICE_FILE, dbName);
+}
+
+/**
+ * `untrackCommand` for the hook, behind the same gate; null when nothing is tracked or the notice is not
+ * due (the run's report still names the command).
+ */
+export function takeUntrackNotice(
+  allowed: boolean,
+  root: string,
+  stateDir: string,
+  dirs: string[],
+  dbName?: string
+): string | null {
+  if (!allowed) return null;
+  const command = untrackCommand(trackedStateFiles(root, dirs, dbName));
+  return command && takeOncePerHead(root, stateDir, UNTRACK_NOTICE_FILE, dbName) ? command : null;
+}

@@ -7,7 +7,7 @@
 // Node builtins only: the hook path loads this.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 
 export const STATE_IGNORE_FILE = ".gitignore";
@@ -16,6 +16,11 @@ export const STATE_IGNORE_HEADER = "# code-graph: runner state, never committed 
 
 /** The HEAD at which the hook last named the tracked state files. */
 export const UNTRACK_NOTICE_FILE = ".update-skills.tracked";
+/** The HEAD at which the hook last asked for a decision on deferred renames. */
+export const RENAME_NOTICE_FILE = ".refresh-skills.renames";
+
+/** A git read on the hook path that takes longer than this counts as failed. */
+const GIT_READ_TIMEOUT_MS = 10_000;
 
 /**
  * The ignore patterns, anchored to the directory. `.refresh-skills.lock*` covers the names a lock is
@@ -27,6 +32,7 @@ export function stateIgnorePatterns(dbName: string = "graph.db"): string[] {
     "/.update-skills.head",
     "/.update-skills.json",
     `/${UNTRACK_NOTICE_FILE}`,
+    `/${RENAME_NOTICE_FILE}`,
     "/.refresh-skills.lock*",
     "/update-staging/",
     "/update-skills-report.md",
@@ -41,6 +47,7 @@ const ROOT_STATE_PATTERNS = [
   "/.update-skills.head",
   "/.update-skills.json",
   `/${UNTRACK_NOTICE_FILE}`,
+  `/${RENAME_NOTICE_FILE}`,
   "/.refresh-skills.lock",
   "/ambiguous-renames.json",
   "/update-skills-report.md",
@@ -102,7 +109,8 @@ export function isStateFile(path: string, dirs: string[], dbName?: string): bool
   });
 }
 
-function gitText(cwd: string, args: string[]): string | null {
+/** `git -C <cwd> <args>`'s output, or null when it fails or exceeds GIT_READ_TIMEOUT_MS. */
+export function gitText(cwd: string, args: string[]): string | null {
   const env: NodeJS.ProcessEnv = { ...process.env };
   for (const k of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete env[k];
   try {
@@ -111,6 +119,7 @@ function gitText(cwd: string, args: string[]): string | null {
       encoding: "utf-8",
       stdio: ["ignore", "pipe", "ignore"],
       maxBuffer: 64 * 1024 * 1024,
+      timeout: GIT_READ_TIMEOUT_MS,
     });
   } catch {
     return null;
@@ -137,29 +146,4 @@ const shellWord = (s: string): string => (/^[\w./-]+$/.test(s) ? s : `'${s.repla
 export function untrackCommand(files: string[]): string | null {
   if (files.length === 0) return null;
   return `git rm --cached ${files.map(shellWord).join(" ")} && git commit -m 'stop tracking code-graph state files'`;
-}
-
-/**
- * `untrackCommand` for the hook: once per HEAD. The HEAD is recorded in `UNTRACK_NOTICE_FILE` in
- * `stateDir`; null when nothing is tracked, this HEAD was already told, or the record cannot be written
- * (it would otherwise be repeated at every stop; the run's report still names the command).
- */
-export function takeUntrackNotice(root: string, stateDir: string, dirs: string[], dbName?: string): string | null {
-  const command = untrackCommand(trackedStateFiles(root, dirs, dbName));
-  if (!command) return null;
-  const head = gitText(root, ["rev-parse", "-q", "--verify", "HEAD"])?.trim() || "unborn";
-  const record = join(stateDir, UNTRACK_NOTICE_FILE);
-  try {
-    if (readFileSync(record, "utf-8").trim() === head) return null;
-  } catch {
-    // not recorded yet
-  }
-  try {
-    mkdirSync(stateDir, { recursive: true });
-    ensureStateIgnore(stateDir, dbName);
-    writeFileSync(record, head + "\n");
-  } catch {
-    return null;
-  }
-  return command;
 }

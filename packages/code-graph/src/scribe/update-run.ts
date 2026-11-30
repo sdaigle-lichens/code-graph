@@ -40,13 +40,8 @@ import {
   type CommitOutcome,
   type RunSnapshot,
 } from "./update-commit.js";
-import {
-  ensureStateIgnore,
-  STATE_IGNORE_FILE,
-  takeUntrackNotice,
-  trackedStateFiles,
-  untrackCommand,
-} from "./state-ignore.js";
+import { ensureStateIgnore, STATE_IGNORE_FILE, trackedStateFiles, untrackCommand } from "./state-ignore.js";
+import { takeUntrackNotice } from "./hook-notice.js";
 import { UNATTENDED_ROOT_ENV } from "./unattended-guard.js";
 import { HOOK_TIMEOUT_SECONDS, LOCK_FILE, releaseLock, takeLock } from "./skill-refresh.js";
 
@@ -246,8 +241,11 @@ export type TriggerDeps = {
   claudeAvailable?: () => boolean;
   /** Starts the run; the default spawns the detached runner. Must not block. */
   spawn?: (launch: UpdateLaunch) => void;
-  /** The hook input's `hook_event_name`: a SubagentStop is not told about tracked state files. */
-  hookEvent?: string;
+  /**
+   * False when nobody can act on this stop (`noticesAllowed`, `hook-notice.ts`): tracked state files are
+   * then neither named nor recorded as told. Defaults to true.
+   */
+  noticesAllowed?: boolean;
 };
 
 /** Where the lock, state and report live: the directory of graph.db (honours `dbPath`). */
@@ -364,6 +362,16 @@ function untrackReportLines(configRoot: string, stateDir: string, dbName?: strin
     : [];
 }
 
+/** `pendingRenamesSection`, or a section saying why it could not be built: a report is never lost to it. */
+function pendingRenamesLines(stateDir: string, configRoot: string): string[] {
+  try {
+    return pendingRenamesSection(stateDir, configRoot);
+  } catch (err) {
+    const why = (err as Error).message.replace(/\s+/g, " ");
+    return ["## Ambiguous renames left for a person", "", `The section could not be built: ${why}`];
+  }
+}
+
 /**
  * `refresh-skills --finish-update` (a session's run): marks it finished and, when it was unfinished,
  * writes `UPDATE_REPORT_FILE` with the ambiguous renames still left for a person, so a session run
@@ -377,7 +385,7 @@ export function finishSessionRun(root: string, now: number = Date.now()): { fini
   // Only a session's own claim: a stray --finish-update must not end a hook run that the runner still
   // holds, nor overwrite the report the runner will write.
   if (state?.by !== "session" || !finishUpdateRun(stateDir, 0, now)) return { finished: false, pending: [] };
-  const pending = pendingRenamesSection(stateDir, config.configRoot);
+  const pending = pendingRenamesLines(stateDir, config.configRoot);
   const lines = [
     `# update-concept-skills (session run)`,
     ``,
@@ -493,11 +501,13 @@ export async function maybeStartUpdate(cwd: string, deps: TriggerDeps = {}): Pro
   const root = config.configRoot;
   const stateDir = dirname(dbPathFor(config));
   const finished = existsSync(stateDir) ? takeFinishedAnnouncement(stateDir, root) : undefined;
-  // Not taken at all in a SubagentStop, so the once-per-HEAD record is left for the session's own stop.
-  const command =
-    deps.hookEvent === "SubagentStop"
-      ? null
-      : takeUntrackNotice(root, stateDir, stateDirs(root, stateDir), basename(dbPathFor(config)));
+  const command = takeUntrackNotice(
+    deps.noticesAllowed ?? true,
+    root,
+    stateDir,
+    stateDirs(root, stateDir),
+    basename(dbPathFor(config))
+  );
   const extra = { ...(finished ? { finished } : {}), ...(command ? { untrack: { command, root } } : {}) };
 
   const interval = intervalMs(deps.intervalMinutes, env);
@@ -851,13 +861,8 @@ export async function runUpdate(
     }
     const reportPath = join(stateDir, UPDATE_REPORT_FILE);
     try {
-      try {
-        const pending = pendingRenamesSection(stateDir, configRoot);
-        if (pending.length > 0) lines.push("", ...pending);
-      } catch (err) {
-        const why = (err as Error).message.replace(/\s+/g, " ");
-        lines.push("", "## Ambiguous renames left for a person", "", `The section could not be built: ${why}`);
-      }
+      const pending = pendingRenamesLines(stateDir, configRoot);
+      if (pending.length > 0) lines.push("", ...pending);
       // Last in the report: what a person still has to do.
       if (!isComplete()) {
         try {

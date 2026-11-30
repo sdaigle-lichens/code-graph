@@ -73,6 +73,9 @@ function runGit(cwd: string, args: string[], env: NodeJS.ProcessEnv, input?: str
       child.stderr.destroy();
       done({ code, stdout, stderr, timedOut });
     };
+    // Decoded by the stream, so a character split across two chunks (a non-ASCII path) stays whole.
+    child.stdout.setEncoding("utf-8");
+    child.stderr.setEncoding("utf-8");
     child.stdout.on("data", (d) => (stdout += d));
     child.stderr.on("data", (d) => (stderr += d));
     child.stdin.on("error", () => {}); // git exited before reading the message

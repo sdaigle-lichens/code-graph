@@ -11,7 +11,7 @@
 
 import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import type { ScribeConfig } from "../config.js";
 import {
   findConceptSkill,
@@ -328,8 +328,14 @@ export async function installStaged(o: {
 
   const complete =
     problems.length === 0 && (await step("skills stamp --bump minor", ["skills", "stamp", "--bump", "minor"]));
-  if (complete) rmSync(o.stagingDir, { recursive: true, force: true });
-  else if (o.configBefore) {
+  if (complete) {
+    try {
+      rmSync(o.stagingDir, { recursive: true, force: true });
+    } catch (err) {
+      // Everything is installed and stamped: a leftover directory (reset by the next run) fails nothing.
+      notes.push(`the staging directory could not be removed: ${(err as Error).message}`);
+    }
+  } else if (o.configBefore) {
     // A failed run leaves the config as it found it: a concept it created is undeclared, its SKILL.md put back.
     const known = new Set(o.configBefore.concepts);
     const undeclare = created.filter((id) => !known.has(id));
@@ -391,6 +397,84 @@ export async function installStaged(o: {
   };
 }
 
+/** The commands that follow an install by hand: the stamp, then extract and apply when a store exists. */
+function followUps(command: string, id: string, bump: string, graph: boolean) {
+  const refresh = graph ? [`${command} extract ${id}`, `${command} apply ${id}`] : [];
+  return { refresh, all: [`${command} skills stamp ${id} --bump ${bump}`, ...refresh] };
+}
+
+/**
+ * The `--bump` of a concept finished by hand, as the runner stamps it: a created concept starts at 1.0
+ * (`initial`). The manifest entry says whether the session created it; without one, a missing SKILL.md does.
+ */
+function handBump(manifest: StagedConcept[] | null, id: string, target: string | null): "initial" | "minor" {
+  const entry = manifest?.find((e) => e.id === id);
+  const created = entry ? entry.action === "created" : target !== null && !existsSync(target);
+  return created ? "initial" : "minor";
+}
+
+export type DraftInstall = {
+  /** `printed` (`--print`) and `refused` wrote nothing. */
+  status: "installed" | "printed" | "refused";
+  lines: string[];
+};
+
+/**
+ * `refresh-skills --install-staged <id>`: writes the concept's staged draft to its SKILL.md and names the
+ * stamp, extract and apply to run next. When the write is refused (EROFS, EPERM or EACCES: a sandboxed
+ * session), or with `print`, nothing is written and the lines say to install the file with the Write tool.
+ * Throws when the concept is not declared, has no staged draft or no SKILL.md path, or the write fails
+ * another way.
+ */
+export async function installStagedDraft(o: {
+  config: ScribeConfig;
+  stagingDir: string;
+  id: string;
+  /** The code-graph command as typed in a terminal (`<node> <script>`). */
+  command: string;
+  /** A store exists, so finishing the concept includes extract and apply. */
+  graph: boolean;
+  print: boolean;
+}): Promise<DraftInstall> {
+  const root = o.config.configRoot;
+  const concept = o.config.concepts[o.id];
+  if (!concept) throw new Error(`${o.id} is not a concept in scribe.config.json: declare concepts.${o.id} first`);
+  const staged = join(o.stagingDir, o.id, "SKILL.md");
+  if (!existsSync(staged)) throw new Error(`no staged draft for ${o.id}: ${staged} does not exist`);
+  const rel = await resolveConceptSkillPath(root, o.id, concept.skill, o.config.skillsDir);
+  if (!rel) throw new Error(`no SKILL.md path for ${o.id} (declare concepts.${o.id}.skill)`);
+  const target = resolve(root, rel);
+  // Read before the write creates the target.
+  const bump = handBump(readStagingManifest(o.stagingDir), o.id, target);
+  const commands = followUps(o.command, o.id, bump, o.graph).all;
+  const next = [
+    `then run, from ${root}, each alone:`,
+    ...commands.map((c) => `  ${c}`),
+    "if the stamp exits 9, set the lines it prints with Edit",
+  ];
+  const byHand = (head: string, reason: string): string[] => [
+    `${head}: ${target}`,
+    `reason: ${reason}`,
+    `staged file: ${staged}`,
+    `install it with the Write tool: write the whole content of the staged file, unchanged, to ${target}`,
+    ...next,
+  ];
+  if (o.print) return { status: "printed", lines: byHand("not installed", "--print: nothing is written") };
+
+  const content = readFileSync(staged);
+  let madeDir: string | undefined;
+  try {
+    madeDir = mkdirSync(dirname(target), { recursive: true });
+    // Not copyFileSync: it removes the destination when it fails after opening it.
+    writeFileSync(target, content);
+  } catch (err) {
+    if (madeDir) rmSync(madeDir, { recursive: true, force: true });
+    if (!isWriteBlocked(err)) throw err;
+    return { status: "refused", lines: byHand("not installed", (err as Error).message) };
+  }
+  return { status: "installed", lines: [`installed: ${target}`, `staged file: ${staged}`, ...next] };
+}
+
 /**
  * The last section of an incomplete run's report: for each concept left to finish, the staged file
  * (when this run staged one) and the command or skill that finishes it, then the repo-level stamp.
@@ -417,11 +501,8 @@ export async function toFinishSection(o: {
       ""
     );
   } else lines.push('No single concept is left to finish: fix what "Installed by the runner" names first.');
-  // A concept the session created is stamped as the runner stamps it: `--bump initial` (1.0), not minor.
   const manifest = o.stagedByThisRun ? readStagingManifest(o.stagingDir) : null;
-  const createdIds = new Set((manifest ?? []).filter((e) => e.action === "created").map((e) => e.id));
   for (const u of o.unfinished) {
-    const bump = createdIds.has(u.id) ? "initial" : "minor";
     const file = join(o.stagingDir, u.id, "SKILL.md");
     const staged = o.stagedByThisRun && existsSync(file) ? relative(o.configRoot, file) : null;
     const concept = o.config?.concepts[u.id];
@@ -433,15 +514,19 @@ export async function toFinishSection(o: {
         // unresolvable: the line names the config entry instead
       }
     }
-    const refresh = o.graph ? [cmd(`extract ${u.id}`), cmd(`apply ${u.id}`)] : [];
-    const then = (bump: string) => [cmd(`skills stamp ${u.id} --bump ${bump}`), ...refresh].join(", then ");
+    const bump = handBump(manifest, u.id, dest ? resolve(o.configRoot, dest) : null);
+    const ticked = (commands: string[]) => commands.map((c) => `\`${c}\``);
+    const refresh = ticked(followUps(o.command, u.id, "minor", o.graph).refresh);
+    const then = (bump: string) => ticked(followUps(o.command, u.id, bump, o.graph).all).join(", then ");
+    const install = cmd(`refresh-skills --install-staged ${u.id}`);
+    const refusedNote = "a refused write exits 9 and says how to install it with the Write tool";
     const target = dest ? `\`${dest}\`` : `the \`concepts.${u.id}.skill\` path`;
     let finish: string;
     if (o.config && !concept) {
       // Not declared (never, or rolled back): nothing else works until scribe.config.json names it.
       finish = staged
-        ? `declare \`concepts.${u.id}\` (globs, skill) in scribe.config.json, copy the staged file to its skill path, ` +
-          `then ${then("initial")}`
+        ? `declare \`concepts.${u.id}\` (globs, skill) in scribe.config.json, run ${install} ` +
+          `(it writes the staged file to the skill path; ${refusedNote}), then ${then("initial")}`
         : `\`/code-graph:add-concept ${u.id}\``;
     } else if (u.step === "refresh") {
       finish = `it is already stamped (do not stamp it again): ${refresh.join(", then ")}`;
@@ -450,13 +535,18 @@ export async function toFinishSection(o: {
     } else if (u.step === "stamp") {
       finish = then(bump);
     } else if (u.step === "install" && staged) {
-      finish = `fix the failure, copy the staged file to ${target}, then ${then(bump)}`;
+      finish =
+        `fix the failure, run ${install} (it writes the staged file to ${target}; ${refusedNote}), ` +
+        `then ${then(bump)}`;
     } else {
       finish =
         `\`/code-graph:update-single-concept-skill ${u.id}\`` +
         `${staged ? " (give it the staged file as its draft)" : ""}; it stamps` +
         `${o.graph ? ", extracts and applies" : ""} itself` +
-        (staged ? `. Only if the staged file is complete as it is: copy it to ${target}, then ${then(bump)}` : "");
+        (staged
+          ? `. Only if the staged file is complete as it is: run ${install} (it writes it to ${target}; ` +
+            `${refusedNote}), then ${then(bump)}`
+          : "");
     }
     lines.push(`- ${u.id}: ${u.why}`, `  - staged file: ${staged ? `\`${staged}\`` : "none"}`, `  - finish: ${finish}`);
   }

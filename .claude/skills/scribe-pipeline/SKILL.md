@@ -3,8 +3,8 @@ name: scribe-pipeline
 description: How the code-graph write path works — extract a concept to an .ast.json, apply it into the SQLite store with drift detection, and ingest the concept's SKILL.md as a doc vertex. Read before changing packages/code-graph/src/scribe.
 metadata:
   type: concept-skill
-  version: "1.14"
-  last-update: c46de65d4f575960925d478633fa6cbff57086e6
+  version: "1.15"
+  last-update: 1e12826a0f2fb32a2830e4ce192d423eb70fa0d3
 ---
 
 # Scribe pipeline
@@ -23,15 +23,16 @@ The read path (`src/query/`) is the `code-graph-search` skill's concern.
 | `scribe/apply.ts` | upserts vertices/edges, runs drift detection, archives vertices that vanished, rebuilds FTS; modes: interactive rename prompt (`y`/`n`/skip-all), `--approve-drift`, `--dry-run` (exit 0, `--json`), `--defer-renames` (see Invariants), `--approve-unambiguous-renames` (see Invariants) |
 | `scribe/update-run.ts` | the unattended update-concept-skills run (task 078): the trigger `maybeStartUpdate` (`refresh-skills --hook` calls it after its refresh; one detached runner per start), the runner `runUpdate` (`refresh-skills --run-update <token>`), the claim/finish pair `claimUpdateRun` / `finishUpdateRun` / `finishSessionRun` (`refresh-skills --claim-update`, `--finish-update`), the state `.update-skills.json` and `.update-skills.head`, the report `update-skills-report.md`, the dontAsk allowlist `unattendedAllowedTools` and `READ_ONLY_GIT`, the prompt line `CLAIMED_BY_RUNNER`, and `unattendedCommand` (the one command text the prompt names and the report's `code-graph command:` line repeats; `cliRules` builds the Bash rules for it, 0.3.49). The outer `finally` always releases the lock and writes `finishUpdateRun`, whatever the result. `CODE_GRAPH_UPDATE_MODEL` / `CODE_GRAPH_UPDATE_PLUGIN_DIR` pass `--model` / `--plugin-dir` to `claude -p`. The runner sets `CODE_GRAPH_UNATTENDED_ROOT` (the project) beside `CODE_GRAPH_UNATTENDED`. Before starting `claude`, `runUpdate` asks `selfStampable` (`skills/report.ts`, lazily imported; injectable as `selfStamp`) which concepts moved their SKILL.md with the code and takes them out of the session's scope (task 080, see Invariants). Imports no store, ts-morph or typescript |
 | `scribe/update-commit.ts` | the commit of a complete unattended run (task 082): `snapshotBeforeRun` (before anything is written; never throws) and `commitRun` (only when `isComplete()`: one pathspec commit of the run's changed files on the current branch, subject `docs(skills): unattended update (<concept> <version>, ...)`, never `--no-verify`, never retried); a no-commit case returns `{ reason }`. Imports no store, ts-morph or typescript |
-| `scribe/state-ignore.ts` | the runner's state `.gitignore` (hook path, Node builtins only): `ensureStateIgnore` appends missing lines under `STATE_IGNORE_HEADER` and never rewrites one; `stateIgnorePatterns` (the directory next to `graph.db`), `ROOT_STATE_PATTERNS` (a directory holding `scribe.config.json`: the runner's own file names only), `patternsFor`, `isStateFile`; tracked state files: `trackedStateFiles`, `untrackCommand` (text only, never run), `takeUntrackNotice` (the hook's once-per-HEAD record `.update-skills.tracked`) |
-| `scribe/unattended-guard.ts` | the CLI refusals under `CODE_GRAPH_UNATTENDED` (task 079): `unattendedRefusal` for `enrich prune --yes`, `delete-concept --yes` without `--keep-enriched`, and a `--root` outside `CODE_GRAPH_UNATTENDED_ROOT` (else `$CLAUDE_PROJECT_DIR`, else cwd); `refuseUnattended` prints one stderr line and exits 1. The `cli.ts` `preAction` hook runs them before any command. Imports only node:fs and node:path |
-| `scribe/update-staging.ts` | staged install: the session writes SKILL.md files and `manifest.json` under `scribe-output/update-staging/`; `installStaged` copies them into place, stamps them (`--bump minor`, `initial` for a created one, `--reviewed` for stamp-only), stamps the runner's `selfStamped` concepts (`--bump minor --reviewed`, no staged file), re-applies their docs, and advances the repo-level record only when every entry succeeded. When the install does not complete it also undeclares a concept the run created (`configBefore`). `refusedWriteIn` reads an EPERM/EROFS/EACCES path out of a child's output; a refused write makes the run INCOMPLETE. `installStaged` returns `unfinished` (per concept the step left: `revise`, `install`, `stamp`, `reviewed`, `refresh`) and `toFinishSection` turns it into the report's "To finish" section (0.3.49) |
+| `scribe/state-ignore.ts` | the runner's state `.gitignore` (hook path, Node builtins only): `ensureStateIgnore` appends missing lines under `STATE_IGNORE_HEADER` and never rewrites one; `stateIgnorePatterns` (the directory next to `graph.db`), `ROOT_STATE_PATTERNS` (a directory holding `scribe.config.json`: the runner's own file names only), `patternsFor`, `isStateFile`; tracked state files: `trackedStateFiles`, `untrackCommand` (text only, never run); `RENAME_NOTICE_FILE` (`.refresh-skills.renames`) and `UNTRACK_NOTICE_FILE` (`.update-skills.tracked`) are the two hook records; `gitText` (exported; a git read that exceeds `GIT_READ_TIMEOUT_MS` counts as failed) |
+| `scribe/hook-notice.ts` | the one gate for the hook's notices that ask a person to act (hook path, Node builtins only): `noticesAllowed(stdin, env)` (false for a SubagentStop, a payload with `agent_id`, `permission_mode: "dontAsk"`, an unattended run, `CLAUDE_CODE_SESSION_ATTENDED=0`, or a `CLAUDE_CODE_ENTRYPOINT` starting `sdk-`); `takeRenameNotice` (the deferred-rename question) and `takeUntrackNotice` (the `git rm --cached` command, null when nothing is tracked) each return a value only when allowed and not yet asked at this HEAD (`takeOncePerHead`: the HEAD goes into the record beside the lock; an unwritable record means no notice). A suppressed stop records nothing |
+| `scribe/unattended-guard.ts` | the CLI refusals under `CODE_GRAPH_UNATTENDED` (task 079): `unattendedRefusal` for `enrich prune --yes`, `delete-concept --yes` without `--keep-enriched`, `refresh-skills --install-staged` without `--print`, and a `--root` outside `CODE_GRAPH_UNATTENDED_ROOT` (else `$CLAUDE_PROJECT_DIR`, else cwd); `refuseUnattended` prints one stderr line and exits 1. The `cli.ts` `preAction` hook runs them before any command. Imports only node:fs and node:path |
+| `scribe/update-staging.ts` | staged install: the session writes SKILL.md files and `manifest.json` under `scribe-output/update-staging/`; `installStaged` copies them into place, stamps them (`--bump minor`, `initial` for a created one, `--reviewed` for stamp-only), stamps the runner's `selfStamped` concepts (`--bump minor --reviewed`, no staged file), re-applies their docs, and advances the repo-level record only when every entry succeeded. When the install does not complete it also undeclares a concept the run created (`configBefore`). `refusedWriteIn` reads an EPERM/EROFS/EACCES path out of a child's output; a refused write makes the run INCOMPLETE. `installStaged` returns `unfinished` (per concept the step left: `revise`, `install`, `stamp`, `reviewed`, `refresh`) and `toFinishSection` turns it into the report's "To finish" section (0.3.49). `installStagedDraft` (`refresh-skills --install-staged <concept> [--print]`, 0.3.52) writes one staged draft over its SKILL.md and prints the stamp, extract and apply to run next; it stamps nothing itself. A refused write exits 9 and names the Write-tool fallback. `handBump` picks `initial` or `minor` for a concept finished by hand, shared by `installStagedDraft` and `toFinishSection`; `followUps` builds the command list |
 | `scribe/update-fixture.ts` | test-only helpers for the update-run tests (`update-run`, `update-staging`, `update-probes`, `update-recovery`, `update-commit*` `.test.ts`): `buildBehindProject` (a throwaway git project whose concepts are behind HEAD; built once per file through `fromSnapshot`, keyed by its `BehindOptions`, so a new build input goes in `BehindOptions`), `fakeClaudeOnPath`, `stageSkill`/`writeManifest`, `cleanEnv` (drops the `CODE_GRAPH_*` update variables). Runs the built `dist/cli.js` (`assertDist`) |
 | `scribe/update-commit-fixture.ts` | test-only helpers shared by the split `update-commit.test.ts`, `update-commit-refused.test.ts` and `update-commit-state.test.ts` (task 084): `REVISED`, `ALPHA_PATH`, `RUN_FILES`, `session` (a fake `claude` that stages), `commitHelpers(getRoot)` (`runOnce`, `head`, `staged`, `trackScribeOutput`, `assertUncommitted`). New shared commit helpers go here |
 | `src/fixture-snapshot.ts` | test-only `fromSnapshot(key, dest, build)`: runs `build` once per process per `key`, then copies the result into each `dest` (a `dest` that already holds files is built in place, never cached; a result holding its own absolute path throws). The key must name everything `build` depends on |
 | `scribe/pending-renames.ts` | the ambiguous renames `apply --approve-unambiguous-renames` left unapplied, in `scribe-output/ambiguous-renames.json`; `pendingRenamesSection` lists them in each update report until settled |
 | `scribe/read-only-git.ts` | `code-graph git diff\|log\|show [args...]`: runs git with no shell and refuses `--output` / `--output=` (exit 1, nothing written); `gitSafeEnv` removes the program-running `GIT_*` variables (`GIT_EXTERNAL_DIFF`, `GIT_PAGER`, `GIT_CONFIG_*`, `GIT_SSH*`, ...) first; the only history read the headless run is allowed |
-| `scribe/skill-refresh.ts` | `refresh-skills [--hook] [--json]`: finds applied concepts whose SKILL.md changed, runs `extract` + `apply --defer-renames` per concept as child CLI processes under a lock, builds the hook's `systemMessage`; owns `HOOK_TIMEOUT_SECONDS` (120), `takeLock`/`releaseLock`, exports `LOCK_FILE` (the lock the update run shares), and re-exports `EXIT_RENAMES_DEFERRED` (10, defined in `scribe/exit-codes.ts`). Run by `plugin/hooks/hooks.json` on Stop/SubagentStop |
+| `scribe/skill-refresh.ts` | `refresh-skills [--hook] [--json]`: finds applied concepts whose SKILL.md changed, runs `extract` + `apply --defer-renames` per concept as child CLI processes under a lock, builds the hook's `systemMessage` (`gateRenameNotice` drops the deferred lines unless `takeRenameNotice` allows them at this HEAD); owns `HOOK_TIMEOUT_SECONDS` (120), `takeLock`/`releaseLock`, exports `LOCK_FILE` (the lock the update run shares), and re-exports `EXIT_RENAMES_DEFERRED` (10, defined in `scribe/exit-codes.ts`). Run by `plugin/hooks/hooks.json` on Stop/SubagentStop |
 | `scribe/exit-codes.ts` | shared exit codes with no imports: `EXIT_RENAMES_DEFERRED` (10), `EXIT_UPDATE_NOT_CLAIMED` (14: `--claim-update` refused, not an error); `apply.ts` reads it from here so the write path never imports the hook module |
 | `scribe/bootstrap.ts` | schema (`SCHEMA_VERSION`), the single `search_fts` table, `rebuildSearchIndex` (stamps `meta.fts_format` = `FTS_FORMAT`), `ensureSearchIndexFormat` (one-time reindex used by `search`); the newer-store refusal: `assertStoreNotNewer` / `NewerStoreError`, and `openStoreOrExit` (exit 3), which every store command opens through (see Gotchas) |
 | `scribe/db.ts` | `resolveDbPath` (`dbPath` override; delegates to `dbPathFor(cfg)` in `config.ts`, the sqlite-free store-path rule that hook-path code calls directly), cached store handles; `getStore` sets `PRAGMA busy_timeout` before `PRAGMA journal_mode = WAL` (the WAL switch itself fails while another process closes the store), so keep that order |
@@ -90,7 +91,9 @@ The read path (`src/query/`) is the `code-graph-search` skill's concern.
   `refreshSkipReason` returns a silent skip for no config, no concepts, no tsconfig or no `node:sqlite`
   (checked with `isBuiltin`, before any store import), and a missing store is skipped too. `--hook` always
   exits 0 and prints only `{ systemMessage }` or nothing; without `--hook`: 1 if any concept failed, 10 if
-  any was deferred, else 0. A deferred concept is re-reported at every stop until applied by hand.
+  any was deferred, else 0. A deferred concept stays unapplied until applied by hand; the hook names it once per
+  HEAD, and only at a stop a person can answer (`hook-notice.ts`). The refresh itself runs at every stop.
+  `refresh-skills` run by hand always names it.
 - `.ast.json` is byte-stable for unchanged code: no per-item `ast.extracted_at` in the file (`apply`
   stamps it into the store), and the whole `meta` (`extractor_version` + `extracted_at`) is kept when
   vertices, edges and skill are unchanged. So `meta.extractor_version` = the version that last
@@ -139,7 +142,8 @@ The read path (`src/query/`) is the `code-graph-search` skill's concern.
   started` and has no "Session report". The report's `concepts behind HEAD:` line still lists the original scope.
 - **Unattended refusals (task 079).** With `CODE_GRAPH_UNATTENDED` set, `enrich prune --yes`, `delete-concept --yes` without
   `--keep-enriched`, and a `--root` outside `CODE_GRAPH_UNATTENDED_ROOT` exit 1 before the command runs: one stderr line, nothing
-  written (`unattended-guard.ts`). The same commands work in a normal session. Skill text still says never to run them; the CLI is the enforcement.
+  written (`unattended-guard.ts`). `refresh-skills --install-staged` without `--print` is refused the same way (the runner
+  installs staged files itself). The same commands work in a normal session. Skill text still says never to run them; the CLI is the enforcement.
 - **Finishing an incomplete run (task 081).** `runUpdate` decides the result in one place, `isComplete()` (`install.complete`
   and no run failure); the report, the state file and the lock all read it. Anything that throws inside the run ends it INCOMPLETE
   with a report (the self-stamp check is the one error swallowed). An incomplete report ends with `## To finish`: one entry per
@@ -165,8 +169,8 @@ The read path (`src/query/`) is the `code-graph-search` skill's concern.
   `dbPath` can put the store) takes the narrower root list.
 - **Tracked state files (task 082).** An ignore line does not untrack a file git already tracks. `takeUntrackNotice` prints
   `git rm --cached <files> && git commit -m 'stop tracking code-graph state files'` once per HEAD (recorded in
-  `.update-skills.tracked`); the run's report names it on every run. A SubagentStop neither shows nor records it. Only the
-  user runs the command; code-graph never does.
+  `.update-skills.tracked`); the run's report names it on every run. It shares the rename question's gate (`hook-notice.ts`):
+  a SubagentStop or other stop nobody can answer neither shows nor records it. Only the user runs the command; code-graph never does.
 - `finishSessionRun` (`--finish-update`) finishes only a state with `by === 'session'`; a hook-started run is finished only by its
   runner (`runUpdate`). A stray `--finish-update` cannot end a hook run or overwrite its report.
 - The headless session has no Bash rule for `git diff|log|show` (their `--output=<file>` writes any file). It reads history through
@@ -185,6 +189,10 @@ The read path (`src/query/`) is the `code-graph-search` skill's concern.
   their commits. When the install does not complete, a concept the run created is also
   removed from `scribe.config.json` (`configBefore` from the run's start; its staged SKILL.md stays in staging), so a failed run
   leaves the config as it found it.
+- **Installing a staged draft by hand (task 083, 0.3.52).** `refresh-skills --install-staged <concept> [--print]` writes
+  `scribe-output/update-staging/<concept>/SKILL.md` over the concept's SKILL.md and prints the `skills stamp` (then `extract`
+  and `apply` when a store exists) to run next. It never stamps, extracts or applies itself. A refused write (EROFS, EPERM,
+  EACCES) writes nothing, exits 9 and names the path; the user or session then Writes the staged file's whole content to it.
 - `apply --approve-unambiguous-renames` applies the concept (exit 0). A candidate is ambiguous when its old or new key appears in
   more than one raw candidate, or when both keys are already in `.enriched.json`. Unambiguous ones are re-keyed. An ambiguous one is
   not applied: its old key is archived and the new key inserted as new, its old enriched entry stays as an orphan (nothing deleted),
@@ -226,7 +234,7 @@ The read path (`src/query/`) is the `code-graph-search` skill's concern.
   check placed after bootstrap would never fire. Guarded by `scribe/schema-version.test.ts`.
 - Hook-path code that must not load `node:sqlite` takes the store path from `dbPathFor(cfg)` (`config.ts`), never `resolveDbPath`
   (`scribe/db.ts`, which imports `node:sqlite` directly). `update-run.ts`, `update-staging.ts`,
-  `pending-renames.ts` and `read-only-git.ts` import no store module for this reason; `update-run.ts` reaches
+  `pending-renames.ts`, `read-only-git.ts`, `hook-notice.ts` and `state-ignore.ts` import no store module for this reason; `update-run.ts` reaches
   `skills/report.ts` (`selfStampable`, `conceptsBehindHead`) only through a dynamic `import()` and a type-only import.
 - Exit 14 from `refresh-skills --claim-update` means the run was not claimed (lock, unfinished run, or interval). It is not a failure:
   the caller reports the reason it printed and stops.
@@ -237,10 +245,14 @@ The read path (`src/query/`) is the `code-graph-search` skill's concern.
   one command (`unattendedCommand`). A `CLAUDE_PLUGIN_ROOT` in another plugin version folder is a second possible cause, inferred
   and not observed. `update-recovery.test.ts` reproduces the first with a `cliScript` and a plugin root that differ.
 - `installStaged` throwing part-way is the one way "To finish" can mislead. A throw reaches `runUpdate`'s catch, which lists every
-  in-scope concept as `revise` and every self-stamped one as `reviewed`, even a concept already stamped (e.g. when the staging
-  `rmSync` after the repo-level stamp throws). Compare with `skills status <id>` before any `--reviewed` stamp.
-- `pendingRenamesSection` has its own try only in the runner's report (`runUpdate`); `finishSessionRun` calls it unwrapped, so a
-  throw there reaches the session's `--finish-update` call.
+  in-scope concept as `revise` and every self-stamped one as `reviewed`, even a concept already stamped (e.g. when a step after
+  a stamp throws). Compare with `skills status <id>` before any `--reviewed` stamp. The staging-directory removal after a
+  complete install is wrapped: a failure there is a note, not a throw.
+- `pendingRenamesLines` (`update-run.ts`) wraps `pendingRenamesSection` in both the runner's report and `finishSessionRun`
+  (`--finish-update`), so a throw there cannot lose a report or end a session's finish call.
+- Tests that spawn the hook (`refresh-skills --hook`) inherit `CLAUDE_CODE_SESSION_ATTENDED` and `CLAUDE_CODE_ENTRYPOINT` from a
+  Claude Code session, which changes whether a notice shows. Delete both from the child's env (as `skill-refresh.test.ts` does;
+  `update-fixture.ts`'s `cleanEnv` drops them too).
 - A complete run's commit moves HEAD. A test or caller that compares `last-update` with HEAD must read HEAD before the run.
 
 ## Relationships

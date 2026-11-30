@@ -10,8 +10,8 @@ applied. Running the two commands yourself still works and makes the doc searcha
 **The hook never decides a rename.** A concept with rename candidates is left unapplied and named in a
 `code-graph:` system message. Have the user run `code-graph apply <concept>` in a terminal to answer
 the rename prompts; never `--approve-drift` (it records a rename as an insert plus an archive and loses
-enrichment). Such a concept is re-reported at every stop until it is applied by hand: hooks never block
-and always exit 0.
+enrichment). The concept stays unapplied until then, but the hook asks once per HEAD, and never at a
+SubagentStop, in a subagent or in a non-interactive session: hooks never block and always exit 0.
 
 **The hook also starts the update when concepts are behind HEAD.** When `skills status` shows concepts
 with commits since their `last-update`, the hook starts one background `claude -p` run of
@@ -23,8 +23,8 @@ say why the result was left uncommitted (incomplete run, a file of the run alrea
 merge, squash merge, cherry-pick, revert or detached HEAD, a refused commit, or `CODE_GRAPH_AUTO_COMMIT=0`).
 A modified `<concept>.ast.json` does not block: the run re-extracts and commits it, unless the user staged
 its removal, which stays staged. The runner's state files are never
-committed; when git tracks one, the report and the hook (once per HEAD, never at a SubagentStop) name the
-`git rm --cached` command. Only the user runs it. No run starts while the lock is held, while another update (hook- or session-started) is
+committed; when git tracks one, the report and the hook (under the rename question's once-per-HEAD rule)
+name the `git rm --cached` command. Only the user runs it. No run starts while the lock is held, while another update (hook- or session-started) is
 unfinished, or within the minimum interval since the last one started (60 minutes;
 `CODE_GRAPH_UPDATE_INTERVAL_MINUTES`). `CODE_GRAPH_AUTO_UPDATE=0` turns the trigger off;
 `CODE_GRAPH_UPDATE_MODEL` picks the run's model (the `claude` CLI's default otherwise). The run is
@@ -35,7 +35,8 @@ form, which fails the allow rule. The headless run cannot write `.claude/`, so i
 stages its SKILL.md files and a manifest in `scribe-output/update-staging/`. The runner installs and
 stamps them afterwards, and reports the run as incomplete (repo-level record untouched) when any concept
 failed. An incomplete run's report ends with "To finish": each unfinished concept, its staged file and
-the command or skill that finishes it; the lock is released however the run ends. Before starting `claude`, the runner stamps by itself (no session) every concept whose SKILL.md
+the command or skill that finishes it; the lock is released however the run ends. A staged file is
+installed with `refresh-skills --install-staged <concept>` (see `update-concept-skills`). Before starting `claude`, the runner stamps by itself (no session) every concept whose SKILL.md
 already moved with its code (each commit touching its files also touched the SKILL.md, no uncommitted
 change to them); with none left, no `claude -p` session starts. Its prompt carries `claimed: by the runner`: the runner already holds the claim and the lock,
 so that session runs neither `--claim-update` nor `--finish-update` (the headless session cannot read

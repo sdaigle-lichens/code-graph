@@ -104,6 +104,12 @@ concept list (`create-concept-skills`) always ask the user; this mode never crea
   the run incomplete, and its report ends with a "To finish" section for each concept left undone. The
   runner already stamped, without you, any concept whose SKILL.md moved with its code in every commit
   since its last update; those are left out of your concept scope.
+- **Finishing an earlier incomplete run** (a normal session, never the hook's run). Install a staged
+  draft with `cg refresh-skills --install-staged <concept>`, only when the draft is complete, then run the
+  stamp, `extract` and `apply` it names. Exit 9 = the write was refused (the sandbox protects
+  `.claude/skills`) and nothing was written: Read the staged file it names and Write its whole content,
+  unchanged, to the target it names (Read the target first), then run the same commands. Do not replay the
+  differences with Edit. `--print` shows the paths and commands without writing.
 - **Never advance the record over a failure.** When any in-scope concept's revision or stamp was not
   written (a blocked edit, a stamp exit 9 you could not apply, a failed command), stamp nothing for that
   concept, skip the repo-level `cg skills stamp --bump minor`, and start the report with

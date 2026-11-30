@@ -28,6 +28,9 @@ export function cleanEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
     "CODE_GRAPH_UPDATE_INTERVAL_MINUTES",
     "CODE_GRAPH_UPDATE_MODEL",
     "CODE_GRAPH_UPDATE_PLUGIN_DIR",
+    // Either one marks a non-interactive session, which silences the hook's notices.
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_ENTRYPOINT",
   ]) {
     if (!(k in extra)) delete env[k];
   }

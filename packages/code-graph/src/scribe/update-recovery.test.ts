@@ -368,8 +368,10 @@ describe("an incomplete run's report ends with To finish", () => {
       "the skill that finishes alpha, given its staged file"
     );
     assert.ok(
-      text.includes("copy it to `.claude/skills/alpha/SKILL.md`"),
-      "the install path for a complete staged file"
+      text.includes(
+        `\`${cmd} refresh-skills --install-staged alpha\` (it writes it to \`.claude/skills/alpha/SKILL.md\``
+      ),
+      "the install command and path for a complete staged file"
     );
     assert.ok(text.includes(`\`${cmd} extract alpha\``), "extract is named, the store exists");
     assert.ok(text.includes(`\`${cmd} apply alpha\``), "apply is named, the store exists");
