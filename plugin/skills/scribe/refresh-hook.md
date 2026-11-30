@@ -16,9 +16,15 @@ and always exit 0.
 **The hook also starts the update when concepts are behind HEAD.** When `skills status` shows concepts
 with commits since their `last-update`, the hook starts one background `claude -p` run of
 `update-concept-skills` in its unattended mode for those concepts, and says so in its message. The run
-is detached (the stop is not delayed), holds the refresh-skills lock while it works, and leaves its
-changes uncommitted; its report is `scribe-output/update-skills-report.md`, announced at the next stop
-after it ends. No run starts while the lock is held, while another update (hook- or session-started) is
+is detached (the stop is not delayed) and holds the refresh-skills lock while it works; its report is
+`scribe-output/update-skills-report.md`, announced at the next stop after it ends. A complete run commits
+its own files (`docs(skills): unattended update (...)`); the report and that message name the commit, or
+say why the result was left uncommitted (incomplete run, a file of the run already uncommitted, rebase,
+merge, squash merge, cherry-pick, revert or detached HEAD, a refused commit, or `CODE_GRAPH_AUTO_COMMIT=0`).
+A modified `<concept>.ast.json` does not block: the run re-extracts and commits it, unless the user staged
+its removal, which stays staged. The runner's state files are never
+committed; when git tracks one, the report and the hook (once per HEAD, never at a SubagentStop) name the
+`git rm --cached` command. Only the user runs it. No run starts while the lock is held, while another update (hook- or session-started) is
 unfinished, or within the minimum interval since the last one started (60 minutes;
 `CODE_GRAPH_UPDATE_INTERVAL_MINUTES`). `CODE_GRAPH_AUTO_UPDATE=0` turns the trigger off;
 `CODE_GRAPH_UPDATE_MODEL` picks the run's model (the `claude` CLI's default otherwise). The run is
@@ -45,8 +51,8 @@ or a non-zero `unextracted` count, run `update-concept-skills` with
 the whole list: the Stop hook's background run catches the others. The flow claims the run first
 (`refresh-skills --claim-update`); exit 14 means another update is running or ran within the minimum
 interval, so skip it and say so. Nothing touched is behind: skip it. The unattended run applies
-revisions, additions and removals, and leaves its changes uncommitted, with no relay to the main
-session. An ambiguous rename does not block its concept: the concept is applied without it, the old
+revisions, additions and removals, and leaves its changes uncommitted (only the hook's runner commits),
+with no relay to the main session. An ambiguous rename does not block its concept: the concept is applied without it, the old
 entry stays in `<concept>.enriched.json` as an orphan, and every update report (hook run or
 `--finish-update`) lists it under "Ambiguous renames left for a person" until someone runs
 `code-graph enrich prune <concept>` or re-enriches the new vertex. Never settle one yourself.

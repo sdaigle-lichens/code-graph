@@ -349,6 +349,31 @@ export async function selfStampable(projectRoot: string, concepts: string[]): Pr
   return out;
 }
 
+/**
+ * The concepts among `concepts` whose every commit since `last-update` that touched a mapped file has a
+ * subject starting with `prefix`. The unattended run uses it to ignore its own commits: a concept whose
+ * globs match its SKILL.md would otherwise be behind again after each one, forever.
+ */
+export async function behindOnlyBySubject(
+  projectRoot: string,
+  concepts: string[],
+  prefix: string
+): Promise<Set<string>> {
+  const out = new Set<string>();
+  const wanted = new Set(concepts);
+  const skills = await discoverConceptSkills(projectRoot);
+  for (const m of matchConcepts(projectRoot, skills)) {
+    if (!wanted.has(m.concept)) continue;
+    const skill = m.byPath ?? m.byName;
+    if (!skill?.lastUpdate || m.config.globs.length === 0) continue;
+    const pathspecs = ["--", ...m.config.globs.map((g) => `:(glob)${g}`)];
+    const log = git(projectRoot, ["log", "--format=%s", `${skill.lastUpdate}..HEAD`, ...pathspecs]);
+    const subjects = log?.split("\n").filter(Boolean) ?? [];
+    if (subjects.length > 0 && subjects.every((s) => s.startsWith(prefix))) out.add(m.concept);
+  }
+  return out;
+}
+
 /** One concept's status for `skills status <skill>`, matched like `stamp` (id, directory or SKILL.md path). */
 export function findConceptStatus(
   projectRoot: string,

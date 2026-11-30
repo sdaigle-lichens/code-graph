@@ -110,12 +110,15 @@ concept list (`create-concept-skills`) always ask the user; this mode never crea
   `incomplete:` naming each one and why. The concept stays visibly behind, and the next run retries it.
 - **Never orphan an enrichment entry.** `apply` prints a `note:` line for entries it could not remap:
   copy it into the report. Never run `enrich prune`, and never delete a `scribe-output/*.enriched.json`.
-- **Leave everything uncommitted.** No `git add`, no `git commit`: the user reviews the working-tree diff.
+- **Never commit.** No `git add`, no `git commit`. In the hook's run (`claimed: by the runner`) the
+  runner commits the run's files after you end, only when the run is complete and none of them (a
+  `.ast.json` aside) was uncommitted before it; otherwise, and in a session's own run, the user reviews the
+  working-tree diff. A command in a report that untracks state files is the user's: never run it.
 - Enrichment sizing (step 6) does not ask: incremental concepts only, within the 20-target cap; list
   first-time builds and the rest under "left to enrich".
 - **Known limit**: the quality of a concept-list reconcile run by Haiku (the scribe subagent's model) is
   unmeasured. Scoping each run to the touched concepts keeps it small, and the Stop hook's run catches
-  what a scoped run left behind; review the working-tree diff before committing.
+  what a scoped run left behind; review the run's commit or the working-tree diff.
 
 ## Workflow
 
@@ -356,5 +359,6 @@ added and removed with the reason for each (and where `--keep-enriched` moved th
 renames left for a person" (each `ambiguous:` line, with `enrich prune <concept>` or a re-enrich to
 settle it; `--finish-update` prints every unsettled one, from this run or an earlier one); every `note:`
 line about enrichment entries `apply` could not remap; the files the inline large-diff read left
-unread; the proposed `agents` list changes; and the line "changes left uncommitted; review the
-working-tree diff".
+unread; the proposed `agents` list changes; and one closing line. In the hook's run:
+"the runner commits a complete run's files; its report names the commit or why not". In a session's
+own run: "changes left uncommitted; review the working-tree diff".

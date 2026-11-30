@@ -15,10 +15,11 @@ import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, linkSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { tryLoadConfig, type ScribeConfig } from "../config.js";
 import { readConceptSkill } from "./ast-output.js";
 import { EXIT_RENAMES_DEFERRED } from "./exit-codes.js";
+import { ensureStateIgnore } from "./state-ignore.js";
 
 // Defined in ./exit-codes.ts (shared with apply, which must not import this hook module); re-exported.
 export { EXIT_RENAMES_DEFERRED };
@@ -189,6 +190,7 @@ export async function refreshSkills(cwd: string, cliScript: string = process.arg
   if (changed.length === 0) return done({ changed: [], results: [] });
 
   const lockPath = join(dirname(dbPath), LOCK_FILE);
+  ensureStateIgnore(dirname(dbPath), basename(dbPath));
   const lockToken = takeLock(lockPath);
   if (!lockToken) {
     return done({
@@ -261,6 +263,16 @@ export function hookCwd(stdin: string, env: NodeJS.ProcessEnv = process.env): st
     // not JSON (or empty): fall through
   }
   return env.CLAUDE_PROJECT_DIR || process.cwd();
+}
+
+/** The payload's `hook_event_name` (`Stop`, `SubagentStop`), or undefined. */
+export function hookEventName(stdin: string): string | undefined {
+  try {
+    const name = (JSON.parse(stdin) as { hook_event_name?: unknown }).hook_event_name;
+    return typeof name === "string" ? name : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Reads all of stdin when it is piped (Claude Code closes it after the payload); "" for a TTY. */

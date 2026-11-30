@@ -15,7 +15,7 @@
 
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { delimiter, dirname, join, relative, resolve } from "node:path";
+import { basename, delimiter, dirname, join, relative, resolve } from "node:path";
 import { dbPathFor, tryLoadConfig } from "../config.js";
 import { pendingRenamesSection } from "./pending-renames.js";
 import { isWriteBlocked } from "../skills/concept-skills.js";
@@ -32,6 +32,21 @@ import {
   toFinishSection,
   type UnfinishedConcept,
 } from "./update-staging.js";
+import {
+  AUTO_COMMIT_ENV,
+  COMMIT_SUBJECT,
+  commitRun,
+  snapshotBeforeRun,
+  type CommitOutcome,
+  type RunSnapshot,
+} from "./update-commit.js";
+import {
+  ensureStateIgnore,
+  STATE_IGNORE_FILE,
+  takeUntrackNotice,
+  trackedStateFiles,
+  untrackCommand,
+} from "./state-ignore.js";
 import { UNATTENDED_ROOT_ENV } from "./unattended-guard.js";
 import { HOOK_TIMEOUT_SECONDS, LOCK_FILE, releaseLock, takeLock } from "./skill-refresh.js";
 
@@ -180,8 +195,15 @@ export type UpdateState = {
   exitCode?: number | null;
   /** Hook runs: every in-scope concept was installed and stamped, and the repo-level record advanced. */
   complete?: boolean;
-  /** Hook runs: the runner could not write its report (`<code> on <path>`): the hook runner was sandboxed. */
+  /**
+   * Hook runs: why the run failed in the runner (an error it or the install raised, or its report or state
+   * it could not write; a refused write reads `<code> on <path>`: the hook runner was sandboxed).
+   */
   refused?: string;
+  /** Hook runs: the sha of the commit the runner made of the run's files. */
+  commit?: string;
+  /** Hook runs: why the run's result was left uncommitted. */
+  uncommitted?: string;
   /** The hook has told a session that this (hook-started) run finished. */
   announced?: boolean;
 };
@@ -205,7 +227,9 @@ export type UpdateTrigger = {
   /** Relative to the project root. */
   reportPath?: string;
   /** A hook-started run that finished since the last stop, announced once. */
-  finished?: { exitCode: number | null; reportPath: string; complete?: boolean };
+  finished?: { exitCode: number | null; reportPath: string; complete?: boolean; commit?: string; uncommitted?: string };
+  /** Git tracks state files: the command (and where to run it) that untracks them. Told once per HEAD. */
+  untrack?: { command: string; root: string };
 };
 
 export type TriggerDeps = {
@@ -222,6 +246,8 @@ export type TriggerDeps = {
   claudeAvailable?: () => boolean;
   /** Starts the run; the default spawns the detached runner. Must not block. */
   spawn?: (launch: UpdateLaunch) => void;
+  /** The hook input's `hook_event_name`: a SubagentStop is not told about tracked state files. */
+  hookEvent?: string;
 };
 
 /** Where the lock, state and report live: the directory of graph.db (honours `dbPath`). */
@@ -283,6 +309,7 @@ export function claimUpdateRun(
   o: { by: UpdateState["by"]; concepts: string[]; now: number; interval: number; keepLock: boolean }
 ): ClaimResult {
   mkdirSync(stateDir, { recursive: true });
+  ensureStateIgnore(stateDir);
   const lockPath = join(stateDir, LOCK_FILE);
   const token = takeLock(lockPath);
   if (!token) return { claimed: false, reason: "another refresh-skills or update run holds the lock" };
@@ -308,7 +335,8 @@ export function finishUpdateRun(
   exitCode: number | null,
   now: number = Date.now(),
   complete?: boolean,
-  refused?: string
+  refused?: string,
+  commit?: CommitOutcome
 ): boolean {
   const state = readUpdateState(stateDir);
   if (!state || state.finishedAt !== undefined) return false;
@@ -318,8 +346,22 @@ export function finishUpdateRun(
     exitCode,
     ...(complete !== undefined ? { complete } : {}),
     ...(refused ? { refused } : {}),
+    ...(commit ? ("sha" in commit ? { commit: commit.sha } : { uncommitted: commit.reason }) : {}),
   });
   return true;
+}
+
+/** Where state files can be: next to graph.db, and `scribe-output/` (removals keep files there). */
+function stateDirs(configRoot: string, stateDir: string): [string, string] {
+  return [stateDir, join(configRoot, "scribe-output")];
+}
+
+/** The report's line naming the command that untracks state files, or none. The runner never runs it. */
+function untrackReportLines(configRoot: string, stateDir: string, dbName?: string): string[] {
+  const command = untrackCommand(trackedStateFiles(configRoot, stateDirs(configRoot, stateDir), dbName));
+  return command
+    ? [`- git tracks runner state files (no run commits them); to untrack them, run in ${configRoot}: \`${command}\``]
+    : [];
 }
 
 /**
@@ -341,7 +383,8 @@ export function finishSessionRun(root: string, now: number = Date.now()): { fini
     ``,
     `- finished: ${new Date(now).toISOString()}`,
     `- concepts: ${state.concepts.join(", ") || "(all)"}`,
-    `- the session's own report holds the details; changes are left uncommitted: review with git diff`,
+    `- the session's own report holds the details; changes are left uncommitted (a session's own run never commits): review with git diff`,
+    ...untrackReportLines(config.configRoot, stateDir, basename(dbPathFor(config))),
     ...(pending.length > 0 ? ["", ...pending] : []),
   ];
   writeFileSync(join(stateDir, UPDATE_REPORT_FILE), lines.join("\n") + "\n");
@@ -353,11 +396,18 @@ async function defaultSelfStamp(root: string, concepts: string[]): Promise<Map<s
   return selfStampable(root, concepts);
 }
 
-/** Concept keys whose skill's `last-update` is behind HEAD over its globs (countable windows only). */
+/**
+ * Concept keys whose skill's `last-update` is behind HEAD over its globs (countable windows only),
+ * leaving out those that only the runner's own commits put behind.
+ */
 export async function conceptsBehindHead(root: string): Promise<string[]> {
-  const { conceptSkillsStatus } = await import("../skills/report.js");
+  const { behindOnlyBySubject, conceptSkillsStatus } = await import("../skills/report.js");
   const report = await conceptSkillsStatus(root);
-  return report.concepts.filter((c) => c.concept !== null && (c.commitsSince ?? 0) > 0).map((c) => c.concept as string);
+  const behind = report.concepts
+    .filter((c) => c.concept !== null && (c.commitsSince ?? 0) > 0)
+    .map((c) => c.concept as string);
+  const own = await behindOnlyBySubject(root, behind, COMMIT_SUBJECT);
+  return behind.filter((c) => !own.has(c));
 }
 
 async function gitHead(root: string): Promise<string> {
@@ -412,6 +462,8 @@ function takeFinishedAnnouncement(stateDir: string, root: string): UpdateTrigger
       exitCode: fresh.exitCode ?? null,
       reportPath: relative(root, join(stateDir, UPDATE_REPORT_FILE)),
       ...(fresh.complete !== undefined ? { complete: fresh.complete } : {}),
+      ...(fresh.commit ? { commit: fresh.commit } : {}),
+      ...(fresh.uncommitted ? { uncommitted: fresh.uncommitted } : {}),
     };
   } finally {
     releaseLock(lockPath, token);
@@ -441,7 +493,12 @@ export async function maybeStartUpdate(cwd: string, deps: TriggerDeps = {}): Pro
   const root = config.configRoot;
   const stateDir = dirname(dbPathFor(config));
   const finished = existsSync(stateDir) ? takeFinishedAnnouncement(stateDir, root) : undefined;
-  const extra = finished ? { finished } : {};
+  // Not taken at all in a SubagentStop, so the once-per-HEAD record is left for the session's own stop.
+  const command =
+    deps.hookEvent === "SubagentStop"
+      ? null
+      : takeUntrackNotice(root, stateDir, stateDirs(root, stateDir), basename(dbPathFor(config)));
+  const extra = { ...(finished ? { finished } : {}), ...(command ? { untrack: { command, root } } : {}) };
 
   const interval = intervalMs(deps.intervalMinutes, env);
   const busy = updateBusy(readUpdateState(stateDir), now, interval);
@@ -458,7 +515,10 @@ export async function maybeStartUpdate(cwd: string, deps: TriggerDeps = {}): Pro
   }
   const behind = await (deps.behind ?? conceptsBehindHead)(root);
   if (behind.length === 0) {
-    if (existsSync(stateDir)) writeFileSync(headFile, head + "\n");
+    if (existsSync(stateDir)) {
+      ensureStateIgnore(stateDir);
+      writeFileSync(headFile, head + "\n");
+    }
     return none("no concept behind HEAD", extra);
   }
   if (!(deps.claudeAvailable ?? (() => onPath("claude", env)))()) return none("no claude CLI on PATH", extra);
@@ -490,18 +550,31 @@ export async function maybeStartUpdate(cwd: string, deps: TriggerDeps = {}): Pro
 export function updateHookMessage(t: UpdateTrigger, env: NodeJS.ProcessEnv = process.env): string | null {
   const lines: string[] = [];
   if (t.finished) {
+    const { commit, uncommitted } = t.finished;
+    const result = commit
+      ? `Its changes are committed as ${commit}.`
+      : uncommitted
+        ? `Its changes are left uncommitted (review them with git diff) because ${uncommitted}.`
+        : "Its changes are uncommitted: review them with git diff.";
     lines.push(
       `code-graph: the unattended update-concept-skills run finished (exit ${t.finished.exitCode ?? "unknown"}` +
         `${t.finished.complete === false ? ", incomplete: some concept skills were not updated" : ""}); ` +
-        `report in ${t.finished.reportPath}. Its changes are uncommitted: review them with git diff.`
+        `report in ${t.finished.reportPath}. ${result}`
     );
   }
   if (t.started) {
     lines.push(
       `code-graph: ${t.concepts.length} concept skill(s) behind HEAD (${t.concepts.join(", ")}); ` +
         `started an unattended update-concept-skills run in the background. ` +
-        `It leaves its changes uncommitted; report in ${t.reportPath} when it ends. ` +
+        `A complete run commits its own files (${AUTO_COMMIT_ENV}=0 leaves them uncommitted); ` +
+        `report in ${t.reportPath} when it ends. ` +
         `Model: ${updateModelLabel(env)}; ${AUTO_UPDATE_OFF_HINT}.`
+    );
+  }
+  if (t.untrack) {
+    lines.push(
+      `code-graph: git tracks runner state files, so every run leaves them modified (no run commits them). ` +
+        `To untrack them (they stay on disk), run in ${t.untrack.root}: ${t.untrack.command}`
     );
   }
   return lines.length > 0 ? lines.join("\n") : null;
@@ -573,7 +646,8 @@ function refusedText(err: unknown, fallbackPath: string): string {
 /**
  * The detached runner (`refresh-skills --run-update <token>`): heartbeats the lock it was handed, runs
  * `claude -p` on the update-concept-skills skill, writes the report, marks the run finished and
- * releases the lock. Returns the claude exit code (null when it could not start).
+ * releases the lock. A complete run's files are committed (`update-commit.ts`). Returns the claude exit
+ * code (null when it could not start).
  */
 export async function runUpdate(
   root: string,
@@ -603,6 +677,11 @@ export async function runUpdate(
   let result: { code: number | null; stdout: string; stderr: string } = { code: null, stdout: "", stderr: "" };
   let install: InstallResult = { complete: false, lines: [] };
   let runFailure: string | null = null;
+  /** What the run may write and what was uncommitted before it; taken before anything is written. */
+  let snapshot: RunSnapshot = { blocked: "the run ended before it recorded the state of the tree" };
+  /** Every concept the run was for or wrote to: their files are the ones it may commit. */
+  const runConcepts = new Set<string>(concepts);
+  let committed: CommitOutcome = { reason: "the run is incomplete" };
   /** The run's result, decided here only: the report, the state file and any later step ask this. */
   const isComplete = (): boolean => install.complete && !runFailure;
   /** Every concept of the run, left to finish: for the ends where the install never ran. */
@@ -630,8 +709,12 @@ export async function runUpdate(
   // Everything that can fail is inside this try: whatever throws, the run is finished and the lock released.
   try {
     try {
+      // Before anything is written: the commit afterwards must know what was already uncommitted.
+      snapshot = await snapshotBeforeRun(config, env);
+      ensureStateIgnore(stateDir, config ? basename(dbPathFor(config)) : undefined);
       try {
         const scope = concepts.length > 0 ? concepts : await conceptsBehindHead(root);
+        for (const id of scope) runConcepts.add(id);
         const found = await (o.selfStamp ?? defaultSelfStamp)(root, scope);
         selfStamped = [...found].map(([id, commits]) => ({ id, commits }));
         if (selfStamped.length > 0) concepts = scope.filter((c) => !found.has(c));
@@ -713,11 +796,27 @@ export async function runUpdate(
           ...(selfStamped.length > 0 ? { selfStamped } : {}),
           ...(noSession ? { noSession } : {}),
         });
+        for (const id of install.concepts ?? []) runConcepts.add(id);
       }
     } catch (err) {
       // Anything the runner or the install raised: the run still ends INCOMPLETE, with a report.
       runFailure = refusedText(err, stateDir);
       install = notInstalled(runFailure);
+    }
+    if (isComplete()) {
+      const after = tryLoadConfig(root);
+      // An unattended removal keeps the enriched file under scribe-output/, wherever graph.db is.
+      const output = join(configRoot, "scribe-output");
+      if (existsSync(output)) ensureStateIgnore(output);
+      committed = await commitRun({
+        snapshot,
+        config: after,
+        concepts: [...runConcepts],
+        ignoreFiles: [stateDir, output].map((dir) => join(dir, STATE_IGNORE_FILE)),
+        dbName: after ? basename(dbPathFor(after)) : "graph.db",
+        summary: install.lines,
+        env,
+      });
     }
     const lines = [
       `# update-concept-skills (unattended)`,
@@ -738,7 +837,10 @@ export async function runUpdate(
               .join(", ")}`,
           ]
         : []),
-      `- changes are left uncommitted: review with git diff`,
+      "sha" in committed
+        ? `- commit: ${committed.sha} ${committed.subject} (${committed.files.length} file(s))`
+        : `- changes are left uncommitted (review with git diff) because ${committed.reason}`,
+      ...untrackReportLines(configRoot, stateDir, config ? basename(dbPathFor(config)) : undefined),
       ``,
       ...install.lines,
       ``,
@@ -749,8 +851,13 @@ export async function runUpdate(
     }
     const reportPath = join(stateDir, UPDATE_REPORT_FILE);
     try {
-      const pending = pendingRenamesSection(stateDir, configRoot);
-      if (pending.length > 0) lines.push("", ...pending);
+      try {
+        const pending = pendingRenamesSection(stateDir, configRoot);
+        if (pending.length > 0) lines.push("", ...pending);
+      } catch (err) {
+        const why = (err as Error).message.replace(/\s+/g, " ");
+        lines.push("", "## Ambiguous renames left for a person", "", `The section could not be built: ${why}`);
+      }
       // Last in the report: what a person still has to do.
       if (!isComplete()) {
         try {
@@ -783,7 +890,7 @@ export async function runUpdate(
   } finally {
     clearInterval(heartbeat);
     try {
-      finishUpdateRun(stateDir, result.code, Date.now(), isComplete(), runFailure ?? undefined);
+      finishUpdateRun(stateDir, result.code, Date.now(), isComplete(), runFailure ?? undefined, committed);
     } catch (err) {
       const stateFailure = refusedText(err, join(stateDir, UPDATE_STATE_FILE));
       runFailure = runFailure ? `${runFailure}; ${stateFailure}` : stateFailure;

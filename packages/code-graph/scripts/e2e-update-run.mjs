@@ -12,7 +12,7 @@
 // installed SKILL.md read-only to simulate a sandboxed runner (`readonly`).
 //
 // Prints the prompt, the permission mode and --allowedTools, the claude exit code, the report, the
-// state file, git status and git diff. Exit 0 only when claude exited 0 and the report says
+// state file, git status, git diff and the last commit. Exit 0 only when claude exited 0 and the report says
 // `result: complete` (--sim failed and --sim readonly therefore exit 1 by design; they print
 // `expected: INCOMPLETE` when that is what happened). Uses the checkout's built dist/ and
 // plugin/scripts/code-graph.cjs: run `pnpm build` first. The fixture is removed unless --keep.
@@ -223,6 +223,8 @@ async function main() {
     const git = (...a) => execFileSync("git", a, { cwd: repo }).toString();
     console.log(`=== git status --short\n${git("status", "--short") || "(clean)"}`);
     console.log(`=== git diff\n${git("diff")}`);
+    // A complete run commits its own files; an incomplete one leaves the fixture's last commit here.
+    console.log(`=== last commit\n${git("log", "-1", "--stat")}`);
 
     const complete = /^- result: complete$/m.test(reportText);
     if (o.sim === "failed" || o.sim === "readonly") {

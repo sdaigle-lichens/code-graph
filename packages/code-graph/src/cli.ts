@@ -348,7 +348,7 @@ program
       concepts?: string;
       updateInterval?: number;
     }) => {
-      const { refreshSkills, hookMessage, hookCwd, readHookStdin, EXIT_RENAMES_DEFERRED } =
+      const { refreshSkills, hookMessage, hookCwd, hookEventName, readHookStdin, EXIT_RENAMES_DEFERRED } =
         await import("./scribe/skill-refresh.js");
       const concepts = (opts.concepts ?? "")
         .split(",")
@@ -402,7 +402,8 @@ program
       }
       if (opts.hook) {
         // A hook never fails the stop: every outcome, errors included, is a message or silence.
-        const cwd = hookCwd(readHookStdin());
+        const stdin = readHookStdin();
+        const cwd = hookCwd(stdin);
         const lines: string[] = [];
         try {
           const message = hookMessage(await refreshSkills(cwd));
@@ -413,7 +414,11 @@ program
         // After the refresh, so the lock it took is released; the trigger never blocks the stop.
         try {
           const { maybeStartUpdate, updateHookMessage } = await import("./scribe/update-run.js");
-          const message = updateHookMessage(await maybeStartUpdate(cwd, { intervalMinutes: opts.updateInterval }));
+          const trigger = await maybeStartUpdate(cwd, {
+            intervalMinutes: opts.updateInterval,
+            hookEvent: hookEventName(stdin),
+          });
+          const message = updateHookMessage(trigger);
           if (message) lines.push(message);
         } catch (err) {
           lines.push(`code-graph: update-concept-skills trigger failed: ${(err as Error).message}`);
