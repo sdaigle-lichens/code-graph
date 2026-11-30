@@ -149,6 +149,26 @@ export async function snapshotBaselines(
   return baselines;
 }
 
+/** The record's entry for `id`; null when there is none about the skill path `rel` (nothing to compare with). */
+function baselineFor(entries: StagedBaselines, id: string, rel: string): Baseline | null {
+  const entry = entries[id];
+  return entry?.path === rel ? entry : null;
+}
+
+/**
+ * Whether writing `draft` over `target` would lose a change made since `baseline` was taken: the file
+ * exists and holds neither the draft nor the recorded bytes.
+ */
+function wouldLoseChange(target: string, draft: Buffer, baseline: Baseline): boolean {
+  const current = readIfPresent(target);
+  return current !== null && !current.equals(draft) && sha256(current) !== baseline.sha256;
+}
+
+/** `text` with each bare `code-graph <subcommand>` a child CLI printed replaced by the run's `command`. */
+function withCommand(text: string, command: string): string {
+  return text.replace(/(?<![\w./-])code-graph(?= (?:apply|bootstrap|deps|enrich|extract|reindex)\b)/g, () => command);
+}
+
 /** Runs the bundled CLI with `args` (after `--root <root>`). */
 export type CliRun = (args: string[]) => Promise<{ code: number | null; stdout: string; stderr: string }>;
 
@@ -211,7 +231,9 @@ export function refusedWriteIn(text: string): RefusedWrite | null {
 
 /**
  * Installs what the session staged. `inScope` are the concepts the run was started for; each must be in
- * the manifest. Installs `revised`/`created` files, stamps them (`--bump minor` / `--bump initial`) and
+ * the manifest. A `revised`/`created` target that changed since `baselines` was taken is not overwritten:
+ * the concept is left to finish (`install`); one without an entry is installed and noted as unchecked.
+ * Installs `revised`/`created` files, stamps them (`--bump minor` / `--bump initial`) and
  * the `stamp-only` ones (`--reviewed`), runs extract + apply on the installed ones when a store exists
  * (when either fails, each installed SKILL.md is restored as it was, stamp included), then advances the repo-level record (`skills stamp --bump minor`) only when nothing failed. The
  * staging directory is removed on success and kept otherwise.
@@ -222,6 +244,10 @@ export async function installStaged(o: {
   dbPath: string;
   inScope: string[];
   cli: CliRun;
+  /** The runner's in-memory stale-draft record (not re-read from disk, where writing it may have failed). */
+  baselines: StagedBaselines;
+  /** The run's code-graph command (`unattendedCommand`), named in failure details instead of `code-graph`. */
+  command: string;
   /** scribe.config.json as the run found it and the concepts it declared; a concept the run created is rolled back when the run fails. */
   configBefore?: { text: string; concepts: string[] };
   /** Concepts the runner stamps itself (their SKILL.md moved with the code), with the commits that justified it. */
@@ -291,6 +317,21 @@ export async function installStaged(o: {
     }
     try {
       const dest = join(root, rel);
+      const baseline = baselineFor(o.baselines, e.id, rel);
+      if (!baseline) {
+        notes.push(
+          `${e.id}: stale-draft check skipped: no record of ${rel} for ${e.id}; ` +
+            `whether it changed during the run is unknown`
+        );
+      } else if (wouldLoseChange(dest, readFileSync(staged), baseline)) {
+        failConcept(
+          e.id,
+          "install",
+          `${rel} was edited during the run (it differs from the record taken for the draft): not overwritten; ` +
+            `compare it with the staged draft and carry over by hand what is still missing`
+        );
+        continue;
+      }
       const prior = existsSync(dest) ? readFileSync(dest) : null;
       mkdirSync(dirname(dest), { recursive: true });
       copyFileSync(staged, dest);
@@ -363,7 +404,9 @@ export async function installStaged(o: {
         ? { code: "SQLITE_READONLY", path: o.dbPath }
         : null);
     if (hit) refused.push(hit);
-    const detail = hit ? `${hit.code} on ${hit.path}` : lastLine(r.stderr) || lastLine(r.stdout);
+    const detail = hit
+      ? `${hit.code} on ${hit.path}`
+      : withCommand(lastLine(r.stderr) || lastLine(r.stdout), o.command);
     problems.push(`${label} exited ${r.code ?? "without starting"}: ${detail}`);
     return false;
   };
@@ -538,16 +581,14 @@ export async function installStagedDraft(o: {
   const content = readFileSync(staged);
   // A target that already holds the draft loses nothing; any other change since staging would be lost.
   const record = readStagedBaselines(o.stagingDir);
-  const entry = record.entries[o.id];
-  const baseline = entry?.path === rel ? entry : null;
+  const baseline = baselineFor(record.entries, o.id, rel);
   const skipped = baseline
     ? []
     : [
         `stale-draft check skipped: ${record.why ?? `no record of ${rel} for ${o.id}`}; ` +
           `whether it changed since the draft was staged is unknown`,
       ];
-  const current = readIfPresent(target);
-  if (baseline && current && !current.equals(content) && sha256(current) !== baseline.sha256) {
+  if (baseline && wouldLoseChange(target, content, baseline)) {
     throw new Error(
       `${target} changed since the draft for ${o.id} was staged: not installing ${staged} over it ` +
         `(compare the two and carry over by hand what is still missing)`

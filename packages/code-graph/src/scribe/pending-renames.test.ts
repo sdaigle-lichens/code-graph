@@ -8,7 +8,7 @@ import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { claimUpdateRun, runUpdate, UPDATE_REPORT_FILE } from "./update-run.js";
+import { claimUpdateRun, runUpdate, UPDATE_REPORT_FILE, unattendedCommand } from "./update-run.js";
 import { fromSnapshot } from "../fixture-snapshot.js";
 import {
   cg,
@@ -110,6 +110,7 @@ describe("apply --approve-unambiguous-renames", () => {
     assert.equal(r.code, 0, r.stderr || r.stdout);
     assert.match(r.stdout, /Not applied: 1 ambiguous rename candidate\(s\)/);
     assert.match(r.stdout, /ambiguous: formatLabel → (formatLabels|formatLabelx)/);
+    assert.match(r.stdout, /settle: code-graph enrich prune alpha/, "interactive apply keeps the bare command");
   });
 
   it("re-keys the clear rename's enriched entry onto the new key, keeping its purpose, and leaves no orphan for it", () => {
@@ -170,6 +171,7 @@ describe("the ambiguous rename is listed in every report until a person settles 
     const report = readRel(root, path.join("scribe-output", UPDATE_REPORT_FILE));
     assert.match(report, /^## Ambiguous renames left for a person$/m);
     assert.match(report, /formatLabel/);
+    assert.match(report, /settle with `code-graph enrich prune alpha`/, "a session keeps the bare command");
   });
 
   it("a runner's report (claude exits 0, no manifest) lists it too", async () => {
@@ -191,5 +193,46 @@ describe("the ambiguous rename is listed in every report until a person settles 
     const report = readRel(root, path.join("scribe-output", UPDATE_REPORT_FILE));
     assert.match(report, /^## Ambiguous renames left for a person$/m);
     assert.match(report, /formatLabel/);
+  });
+});
+
+describe("the settle line names the command form of the run that wrote the report", () => {
+  /** One claimed runner pass after the ambiguous rename is recorded; returns the report text. */
+  async function runnerReport(env: NodeJS.ProcessEnv): Promise<string> {
+    mustCg(root, ["apply", "alpha", "--approve-unambiguous-renames"]);
+    const claim = claimUpdateRun(path.join(root, "scribe-output"), {
+      by: "hook",
+      concepts: ["alpha"],
+      now: Date.now(),
+      interval: 0,
+      keepLock: true,
+    });
+    if (!claim.claimed) assert.fail(`the test run must claim: ${claim.reason}`);
+    await runUpdate(root, claim.token, ["alpha"], {
+      claude: async () => ({ code: 0, stdout: "", stderr: "" }),
+      env: cleanEnv(env),
+      cliScript: DIST,
+    });
+    return readRel(root, path.join("scribe-output", UPDATE_REPORT_FILE));
+  }
+
+  it("the plain form: the settle line names node <script>, not bare code-graph", async () => {
+    const env = { PATH: process.env.PATH ?? "" };
+    const command = unattendedCommand(DIST, { env: cleanEnv(env), cwd: root });
+    const report = await runnerReport(env);
+    assert.ok(report.includes(`settle with \`${command} enrich prune alpha\` (dry run, then \`--yes\`)`), report);
+    assert.doesNotMatch(report, /`code-graph enrich prune alpha`/);
+  });
+
+  it("the absolute fallback: the settle line names the absolute path when node on PATH is another binary", async () => {
+    const dir = path.join(base, "other-node-settle");
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, "node"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const env = { PATH: dir };
+    const command = unattendedCommand(DIST, { env: cleanEnv(env), cwd: root });
+    assert.ok(command.startsWith("/"), `the absolute form is chosen: ${command}`);
+    const report = await runnerReport(env);
+    assert.ok(report.includes(`settle with \`${command} enrich prune alpha\` (dry run, then \`--yes\`)`), report);
+    assert.doesNotMatch(report, /`code-graph enrich prune alpha`/);
   });
 });
