@@ -7,14 +7,14 @@ SKILL.md).
 
 ## Layout
 
-pnpm + Turborepo. Run everything from the root: `pnpm build|typecheck|test|check|verify` or `just`.
+pnpm + Turborepo. Run everything from the root with `just build|typecheck|test|check|verify`.
 Packages and apps have their own CLAUDE.md where needed (`packages/code-graph`, `apps/desktop`).
 Rules for editing `plugin/skills/**` are in `.claude/rules/plugin-skills.md`; `plugin/` itself
-holds no `CLAUDE.md` or `.claude/` (`pnpm check` fails if one appears).
+holds no `CLAUDE.md` or `.claude/` (`just check` fails if one appears).
 
 - `plugin/` and `.claude-plugin/` stay at the root on purpose: `marketplace.json` points at
   `./plugin` and the plugin ships via git, not npm. `plugin/scripts/code-graph.cjs` is a
-  **generated, committed** bundle — never edit it; regenerate with `pnpm bundle` and check
+  **generated, committed** bundle — never edit it; regenerate with `just bundle` and check
   `git diff plugin/scripts/`.
 - `bench/` is a user-run `claude -p` graph vs no-graph benchmark (`node bench/run.mjs` from a plain
   terminal; see `bench/README.md`); `bench/results/` is gitignored.
@@ -24,7 +24,7 @@ The store is `<configRoot>/scribe-output/graph.db` (gitignored; override with `d
 
 ## Working rules
 
-- After changing `packages/code-graph/src/`, run `pnpm build` from the root (it also runs `bundle`).
+- After changing `packages/code-graph/src/`, run `just build` (it also runs `bundle`).
 - `just eval` must stay green (**7/7**) before shipping retrieval changes. It measures a **stripped,
   un-enriched temp copy** of the store (purposes/tags removed, index rebuilt), so the verdict does not
   depend on the gitignored `scribe-output/*.enriched.json` of whoever runs it; its `store:` line says so
@@ -44,7 +44,7 @@ The store is `<configRoot>/scribe-output/graph.db` (gitignored; override with `d
   build exits 3 naming `just regraph`, so a missing store never shows up as 0/7. The recipes pass
   `--root {{justfile_directory()}}`, so store and `eval/results-*.json` belong to the invoking checkout. A bare
   `code-graph eval` (outside `just`) has no such guard: it scores whatever store it finds and prints 0/7 for an empty one.
-- **`pnpm format` invalidates the graph**: rewritten bodies change `contentHash` and mark
+- **`just format` invalidates the graph**: rewritten bodies change `contentHash` and mark
   enrichment stale. Run `just regraph` after any format pass.
 - **Vertex `_key` includes the filepath**: moving files rewrites keys and orphans
   `scribe-output/<concept>.enriched.json`. `apply` remaps an entry onto the moved vertex when exactly one
@@ -53,7 +53,7 @@ The store is `<configRoot>/scribe-output/graph.db` (gitignored; override with `d
   `code-graph enrich prune <concept>` (dry run; `--yes` writes), or re-enrich them. The enriched file is
   gitignored and unrecoverable: copy it to `$TMPDIR` before pruning.
 - Bump the version in `packages/code-graph/package.json`, `plugin/.claude-plugin/plugin.json` and
-  `.claude-plugin/marketplace.json` together; `check-versions.mjs` (in `pnpm check` and `bundle`) fails on drift.
+  `.claude-plugin/marketplace.json` together; `check-versions.mjs` (in `just check` and `just bundle`) fails on drift.
 - Pilot consumer `~/Documents/gits/lichens-ordonnancement-ui` is not on this machine; never commit
   there from here.
 

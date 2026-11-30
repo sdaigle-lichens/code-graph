@@ -12,7 +12,7 @@ from here.
   `prompt.ts` are ports of the bench's measured text; `bench/refactor.mjs` keeps its own copy (its stored primers are fixed by
   measured commits) and `scout/scout.test.ts` pins the two together, so change them on purpose. The store holds no import
   edges: `run.ts` takes fan-in/out, hubs, cycles and exports from the catalog (ts-morph), concepts and cross relations from the store. `splitScope` packs groups largest first, so the session cap drops the smallest sessions. `proposals.ts` is `scout --proposals [answers-file]`: it makes the sessions' `PROPOSALS:` paths relative to the git root (exit 13 when the input has no `PROPOSALS:` line). The skill writes the sections to the plan's `answers:` file (`scribe-output/scout/answers.md`) with Write, pre-approved by `Edit(scribe-output/scout/**)` in its `allowed-tools`, instead of a heredoc that the Bash pattern did not match; stdin still works without the argument. Known limits: no realpath (a symlinked checkout or macOS `/private/tmp` is kept as given); the `Edit(...)` pattern resolves from the session's directory, so a session not started in the config root still prompts for the write, and no default-mode skill run has confirmed it yet.
-- `scripts/e2e-update-run.mjs [checkout] [--sim revised|failed|readonly] [--keep]` is the manual e2e check of the hook's unattended update run (task 078; not in `pnpm test`): it builds a throwaway fixture under `os.tmpdir()`, then runs the real trigger and runner, with real `claude -p` (from a plain terminal) or an injected session (`--sim`); exit 0 only for claude exit 0 and `result: complete`.
+- `scripts/e2e-update-run.mjs [checkout] [--sim revised|failed|readonly] [--keep]` is the manual e2e check of the hook's unattended update run (task 078; not in `just test`): it builds a throwaway fixture under `os.tmpdir()`, then runs the real trigger and runner, with real `claude -p` (from a plain terminal) or an injected session (`--sim`); exit 0 only for claude exit 0 and `result: complete`.
 - `eval/tasks.json` is the default Layer-A fixture shipped in the npm `files` set — not this
   repo's own gate (that is the root `eval/`).
 
@@ -27,7 +27,7 @@ from here.
   module, a module no test imports, a bundle changed by itself, git failing). It is not the gate: tests that
   reach a module only through the spawned CLI are not selected. A new test that reads a file under an ignored
   path needs that path taken off the list in `scripts/test-changed.mjs`.
-- **Before reporting a task done, run the full suite once**: `pnpm build`, then `pnpm --filter code-graph test`.
+- **Before reporting a task done, run the full suite once**: `just build`, then `pnpm --filter code-graph test`.
   It takes minutes (`docs/test-timings.md`), so run it in the background where a foreground command has a time
   limit.
 - One file or one test: `pnpm --filter code-graph test src/scribe/orphans.test.ts`, with
@@ -91,9 +91,9 @@ write to stdout, which would crash a host process) and `extract.ts` / `catalog.t
   read version/package dir through `version.ts`, never `package.json`.
 - **Versions stay in lockstep**: `packages/code-graph/package.json`, `plugin/.claude-plugin/plugin.json`
   and `.claude-plugin/marketplace.json` must carry the same version. `scripts/check-versions.mjs`
-  enforces it (in `pnpm check` and at the start of the bundle step); bump all three together.
+  enforces it (in `just check` and at the start of the bundle step); bump all three together.
 - **`plugin/` stays clean and the gap-file format is pinned.** `scripts/check-plugin-clean.mjs` (in
-  `pnpm check`) fails if `plugin/` holds a `CLAUDE.md` or `.claude/`. The skill-gap channel file
+  `just check`) fails if `plugin/` holds a `CLAUDE.md` or `.claude/`. The skill-gap channel file
   format lives in `plugin/contracts/skill-gaps.{schema,example}.json`; `src/skills/gap-contract.test.ts`
   tests it, so change all three together.
 - **Scripts' run-directly check compares realpaths.** `.mjs` scripts (and `bench/strip-concept-skills.mjs`)
