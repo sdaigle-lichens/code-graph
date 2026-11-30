@@ -2,8 +2,8 @@
   "slug": "concept-skills-auto-update",
   "created_at": "2026-11-19T01:10:52.587Z",
   "manager": {
-    "name": "maestro-mgr-000d35f2",
-    "set_at": "2026-11-19T01:11:15.819Z"
+    "name": "concept-skills-auto-update-manager",
+    "set_at": "2026-11-30T17:05:50.502Z"
   },
   "workers": [
     {
@@ -46,6 +46,15 @@
       "manager_approval": false,
       "approvals_in_manager": false,
       "finished_at": "2026-11-30T16:37:30.360Z"
+    },
+    {
+      "name": "concept-skills-auto-update-083",
+      "task": "083-stop-repeating-the-rename-question-in-worker-stops-and-give-a-sandboxed-session-a-way-to-install-a-staged-draft.md",
+      "pane": "w2:p0",
+      "added_at": "2026-11-30T16:49:16.271Z",
+      "runtime": "host",
+      "manager_approval": false,
+      "approvals_in_manager": false
     }
   ],
   "log": [
@@ -213,6 +222,15 @@
       "file": "inbox/r005-084-make-the-code-graph-test-suite-run-at-least-twice-as-fast-and-give-workers-a-quick-test-command.md",
       "at": "2026-11-30T16:37:29.872Z",
       "by": "concept-skills-auto-update-manager"
+    },
+    {
+      "kind": "review",
+      "id": "m007",
+      "task": "083-stop-repeating-the-rename-question-in-worker-stops-and-give-a-sandboxed-session-a-way-to-install-a-staged-draft.md",
+      "round": 1,
+      "file": ".claude/maestro-tasks/083-stop-repeating-the-rename-question-in-worker-stops-and-give-a-sandboxed-session-a-way-to-install-a-staged-draft.review.md",
+      "at": "2026-11-30T17:04:05.553Z",
+      "from": "concept-skills-auto-update-083"
     }
   ]
 }
