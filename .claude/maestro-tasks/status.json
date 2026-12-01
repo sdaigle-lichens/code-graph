@@ -555,5 +555,10 @@
       "sha": "9680d923653ee989cabaaf8cdd5cfbb4fe8e3595",
       "at": "2026-11-30T23:44:15.197Z"
     }
+  },
+  "088-make-code-graph-work-on-the-worktree-it-runs-in-skip-the-unattended-update-there-and-refuse-to-overwrite-a-graph-written-by-a-newer-build.md": {
+    "status": "ready",
+    "blockedBy": [],
+    "epic": "concept-skills-auto-update"
   }
 }

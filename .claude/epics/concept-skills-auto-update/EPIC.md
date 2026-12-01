@@ -19,6 +19,7 @@ In:
 - 085: the headless session runs code-graph as `node <script>` when PATH's node is the same binary, because maestro's guardrails hook denied the absolute-path form 081 introduced (run of 2026-11-30: five concepts failed); `--install-staged` refuses a SKILL.md changed since staging. Done (573d015).
 - 086: the runner's own install respects the stale-draft record; the pending-rename lines name the run's command form (085's follow-ups). Done (1698024).
 - 087: a hook-started run holds back a concept whose SKILL.md or globs a branch checked out in another worktree changes, so an unattended stamp on main no longer collides with a task branch's stamp (085's merge conflict); `--install-staged` refusing a changed SKILL.md names the commands to run after a hand merge (086's follow-up). Done (9680d92).
+- 088 (reopened 2026-11-30, from the maestro containerized-workers trial): code-graph run in a linked worktree works on that worktree, not the main checkout `$CLAUDE_PROJECT_DIR` names; the hook-started update skips a linked worktree; `extract` refuses to overwrite an `.ast.json` written by a newer code-graph.
 
 Out:
 
@@ -36,6 +37,7 @@ Out:
 - A complete hook-started run whose files were clean before commits them itself (082): the runner, one pathspec commit on the current branch, hooks never bypassed. A dirty `<concept>.ast.json` is generated output: it does not block and goes into the commit. What the user staged is never undone: a staged removal of an `.ast.json`, or any staged change to a state `.gitignore`, stays staged and outside the commit. Otherwise (incomplete, another of its files already dirty, rebase/merge/squash merge/cherry-pick/revert, detached HEAD or a changed branch, a refused commit, `CODE_GRAPH_AUTO_COMMIT=0`) the results are left uncommitted and the report says why. A session's own run never commits. The runner's own commits never put a concept behind. The runner's state files are never run files, and are ignored by a `.gitignore` code-graph appends to in their directory; when git already tracks one, the report and the hook (once per HEAD, not at a SubagentStop) name the `git rm --cached` command, which only the user runs. In the project root only the runner's own file names count as state files.
 - `CODE_GRAPH_AUTO_UPDATE=0` turns the trigger off, and the default interval between runs is 60 minutes.
 - Sessions that change the runner (079) start with `CODE_GRAPH_AUTO_UPDATE=0`.
+- No unattended update run in a linked worktree (088, user's choice): the worker's own scribe step owns its branch's concept skills, and main catches up after the merge.
 
 ## Merge plan
 
@@ -52,5 +54,6 @@ Out:
 | 8     | 085                                | main after 083 | 085 (0.3.53) | bundle, version files, update-run/update-staging, update-concept-skills skill, docs/usage.md: merged                 |
 | 9     | 086                                | main after 085 | 086 (0.3.54) | bundle, version files, update-staging/pending-renames/update-run, update-concept-skills skill, docs/usage.md: merged |
 | 10    | 087                                | main after 086 | 087 (0.3.55) | bundle, version files, update-run, update-concept-skills skill, docs/usage.md: merged                                |
+| 11    | 088                                | main after 087 | 088 (0.3.56) | bundle, version files, chooseStartDir, skill-refresh/update-run, ast-output, cli.ts, docs/usage.md                   |
 
 Work lands directly on main and nothing is pushed until the user says so. 081-083 all change the runner, so they run one at a time, as the user asked. The user moved 084 ahead of 083 so 083's test runs are shorter; 083 starts only at the user's call.
