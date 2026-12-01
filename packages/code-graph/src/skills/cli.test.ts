@@ -75,7 +75,8 @@ before(() => {
 after(() => fs.rmSync(probeDir, { recursive: true, force: true }));
 
 beforeEach(() => {
-  tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cg-skills-cli-"));
+  // The realpath: macOS reports /tmp as /private/tmp, and the CLI prints the paths it resolved.
+  tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cg-skills-cli-")));
 });
 
 afterEach(() => {

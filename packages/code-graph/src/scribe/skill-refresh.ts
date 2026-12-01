@@ -92,10 +92,13 @@ function lockAge(path: string): number {
 
 /**
  * Takes the per-store lock. Returns an ownership token (also the lock file's content) or null when
- * a live run holds it. A stale lock (older than the hook timeout) is taken over by renaming it to a
- * name unique to this run: rename is atomic, so of several racing takers exactly one moves it, the rest
- * get ENOENT. If the file moved turns out to be fresh (another run replaced the stale lock between our
- * stat and our rename) it is hard-linked back and we report the lock as held.
+ * a live run holds it.
+ *
+ * A stale lock (older than the hook timeout) is replaced in place, never moved away: moving it first left
+ * `lockPath` empty for a moment, and a third racer's first create() could take that slot, so two racers
+ * both returned a token. Takeovers are instead serialised through a gate file (`<lock>.takeover`, created
+ * with wx): only the gate holder re-checks the age and replaces the stale file, with a rename over it (atomic),
+ * so the slot is never empty while a takeover runs. Takers that lose the gate return null.
  */
 export function takeLock(lockPath: string): string | null {
   const token = `${process.pid}-${randomBytes(6).toString("hex")}`;
@@ -109,21 +112,59 @@ export function takeLock(lockPath: string): string | null {
   };
   if (create()) return token;
   try {
-    if (lockAge(lockPath) < HOOK_TIMEOUT_SECONDS * 1000) return null;
-    const moved = `${lockPath}.stale.${token}`;
-    renameSync(lockPath, moved); // atomic: only one racing taker succeeds
-    const wasStale = lockAge(moved) >= HOOK_TIMEOUT_SECONDS * 1000;
-    if (!wasStale) {
-      try {
-        linkSync(moved, lockPath); // put the live lock back (EEXIST if someone already took the slot)
-      } catch {
-        // another run created a lock in the meantime: that one is live, ours is gone
-      }
+    const age = lockAgeOrNull(lockPath);
+    if (age === null) return create() ? token : null; // released between our create and our stat
+    if (age < HOOK_TIMEOUT_SECONDS * 1000) return null;
+    const gate = `${lockPath}.takeover`;
+    if (!takeGate(gate, token)) return null; // another run is taking this stale lock over right now
+    try {
+      const again = lockAgeOrNull(lockPath); // re-checked under the gate: an earlier takeover may have replaced it
+      if (again === null) return create() ? token : null;
+      if (again < HOOK_TIMEOUT_SECONDS * 1000) return null;
+      replaceLock(lockPath, token);
+      return token;
+    } finally {
+      rmSync(gate, { force: true });
     }
-    rmSync(moved, { force: true });
-    return wasStale && create() ? token : null;
   } catch {
     return null;
+  }
+}
+
+/** The lock's age in ms, or null when the file is gone. */
+function lockAgeOrNull(path: string): number | null {
+  try {
+    return lockAge(path);
+  } catch {
+    return null;
+  }
+}
+
+/** Creates the takeover gate with wx. A gate a crashed taker left behind is removed once it is a full timeout old. */
+function takeGate(gate: string, token: string): boolean {
+  const attempt = (): boolean => {
+    try {
+      writeFileSync(gate, token, { flag: "wx" });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (attempt()) return true;
+  if ((lockAgeOrNull(gate) ?? 0) < HOOK_TIMEOUT_SECONDS * 1000) return false;
+  rmSync(gate, { force: true });
+  return attempt();
+}
+
+/** Replaces the stale lock's content with `token` in one rename, so the lock path never holds a half-written file. */
+function replaceLock(lockPath: string, token: string): void {
+  const staging = `${lockPath}.new.${token}`;
+  writeFileSync(staging, token);
+  try {
+    renameSync(staging, lockPath);
+  } catch (err) {
+    rmSync(staging, { force: true });
+    throw err;
   }
 }
 

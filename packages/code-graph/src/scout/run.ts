@@ -7,11 +7,12 @@
 // as they did in the bench. That is why a missing tsconfig stops the run as a missing store does: the bench
 // never measured a scout without its primer.
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { CatalogResult } from "../catalog/catalog.js";
 import type { ScribeConfig } from "../config.js";
+import { removeTree } from "../remove-tree.js";
 import { formatCross } from "../query/format.js";
 import { loadConfigOrExit, preflight, storeExists } from "../query/preflight.js";
 import { queryCross } from "../query/queries.js";
@@ -234,7 +235,7 @@ const ANSWERS_FILE = "answers.md";
 /** Inside the project so a session reads it without a permission prompt; ignored even where `scribe-output/` is committed. */
 function freshPromptDir(root: string): string {
   const dir = join(root, "scribe-output", "scout");
-  rmSync(dir, { recursive: true, force: true });
+  removeTree(dir);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, ".gitignore"), "*\n");
   return dir;
