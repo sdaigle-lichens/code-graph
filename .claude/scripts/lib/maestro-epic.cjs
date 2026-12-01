@@ -90,6 +90,7 @@ __export(maestro_epic_exports, {
   isValidEpicSlug: () => isValidEpicSlug,
   isValidPaneId: () => isValidPaneId,
   keysDir: () => keysDir,
+  landingStops: () => landingStops,
   launchCommandFor: () => launchCommandFor,
   linkTasks: () => linkTasks,
   listEpicSummaries: () => listEpicSummaries,
@@ -725,6 +726,11 @@ function resolveWorkerRuntime(cfg) {
   if (!cfg || cfg.version !== 3) return "host";
   const v = cfg.worker_runtime;
   return typeof v === "string" && v.trim().toLowerCase() === "docker" ? "docker" : "host";
+}
+function resolveWorkerCodeMode(cfg) {
+  if (!cfg || cfg.version !== 3) return false;
+  const v = cfg.worker_code_mode;
+  return v === true && resolveWorkerRuntime(cfg) === "docker";
 }
 function dockerLaunchCommandFor(name, filename, model, resume = false) {
   const rel = import_node_path4.default.posix.join(".claude", "maestro-tasks", import_node_path4.default.basename(filename));
@@ -1366,7 +1372,8 @@ function currentLaunchSettings(projectRoot) {
   return {
     runtime: resolveWorkerRuntime(config),
     manager_approval: resolveManagerApproval(config),
-    approvals_in_manager: resolveApprovalsInManager(config)
+    approvals_in_manager: resolveApprovalsInManager(config),
+    code_mode: resolveWorkerCodeMode(config)
   };
 }
 function addWorker(projectRoot, slug, name, task, pane, settings) {
@@ -1381,6 +1388,7 @@ function addWorker(projectRoot, slug, name, task, pane, settings) {
       existing.runtime ??= launch.runtime;
       existing.manager_approval ??= launch.manager_approval;
       existing.approvals_in_manager ??= launch.approvals_in_manager;
+      existing.code_mode ??= launch.code_mode;
     } else {
       s.workers.push({
         name,
@@ -1389,7 +1397,8 @@ function addWorker(projectRoot, slug, name, task, pane, settings) {
         added_at: now(),
         runtime: launch.runtime,
         manager_approval: launch.manager_approval,
-        ...typeof launch.approvals_in_manager === "boolean" ? { approvals_in_manager: launch.approvals_in_manager } : {}
+        ...typeof launch.approvals_in_manager === "boolean" ? { approvals_in_manager: launch.approvals_in_manager } : {},
+        ...typeof launch.code_mode === "boolean" ? { code_mode: launch.code_mode } : {}
       });
     }
   });
@@ -2402,6 +2411,68 @@ function checkReportCommit(git2, root, input) {
 var import_node_fs18 = __toESM(require("node:fs"), 1);
 var import_node_path16 = __toESM(require("node:path"), 1);
 
+// src/core/repl-code.ts
+var REPL_WRITE_WORDS = /\b(?:write|append|unlink|rename|copy|mkdir|rmdir|rm|truncate|chmod|symlink|link|exec|spawn|fork|cp|mv|tee|sed)\w*|\w*Write\w*|\bopen(?:Sync)?\s*\([^)]*['"`](?:[wa]|r\+)[^'"`]*['"`]|O_(?:WRONLY|RDWR|CREAT|APPEND|TRUNC)/i;
+var REPL_WRITES = new RegExp(`${REPL_WRITE_WORDS.source}|>`, "i");
+var FS_OR_PROCESS = /\b(?:fs|fsp|child_process|execSync|execFileSync|execFile|spawn|spawnSync|fork|createReadStream|createWriteStream|readFile\w*|writeFile\w*|readdir\w*|openSync|unlink\w*|rename\w*|rmSync|mkdir\w*|copyFile\w*|appendFile\w*)\b|\bexec\s*\(|Bun\s*\.\s*(?:file|write|spawn)|\bDeno\s*\./;
+var HOME_DERIVED = /\bos\s*\.\s*homedir\b|\bhomedir\s*\(|process\s*\.\s*env\s*(?:\.\s*(?:HOME|USERPROFILE)\b|\[\s*['"`](?:HOME|USERPROFILE))|\$\{?HOME\b|\bUSERPROFILE\b/;
+var OPAQUE = /\beval\s*\(|\bnew\s+Function\b|\bFunction\s*\(|\.constructor\s*\(|\bvm\s*\.|\brequire\s*\(\s*[^'"`\s)]|\bimport\s*\(\s*[^'"`\s)]|\batob\s*\(|\bBuffer\s*\.\s*from\b|fromCharCode|fromCodePoint|\bunescape\s*\(|\.toString\s*\(\s*['"`](?:base64|hex)|\bString\s*\.\s*raw\b/;
+var CODE_EXEC = /\beval\s*\(|\bnew\s+Function\b|\bFunction\s*\(|\bvm\s*\.\s*(?:run|Script|compile)/;
+var PROCESS_START = /\bchild_process\b|\bexec(?:Sync|File|FileSync)?\s*\(|\bspawn(?:Sync)?\s*\(|\bfork\s*\(/;
+var EMPTY_JOIN = /\.join\s*\(\s*(['"`])\1\s*\)/;
+var BUILT = /\$\{|['"`]\s*\+|\+\s*['"`]|\b(?:path\s*\.\s*)?(?:join|resolve)\s*\(|\.join\s*\(\s*['"`]{2}\s*\)/;
+var SENSITIVE_HINT = /\.config|[\\/](?:keys|approvals)\b|\b(?:keys|approvals)[\\/]|approv|signing|maestro-(?:e|h)|APPROVALS_DIR/i;
+var SAFE_GIT = /^\s+(?:-\S+\s+)*(?:status|log|diff|show|rev-parse|rev-list|branch|ls-files|ls-tree|cat-file|describe|blame|grep|remote|config\s+--get|worktree\s+list|stash\s+list|merge-base|fetch|add)(?![\w-])/;
+function joinLiterals(code) {
+  return code.replace(/['"`]\s*\+\s*['"`]/g, "").replace(/['"`]/g, "");
+}
+function replStartsProcess(code) {
+  return PROCESS_START.test(code);
+}
+function decodeLiterals(code) {
+  const out = [];
+  for (const m of code.matchAll(
+    /(?:\batob\s*\(|\bBuffer\s*\.\s*from\s*\()\s*['"`]([A-Za-z0-9+/=_-]{4,})['"`]\s*(?:,\s*['"`](base64|hex)['"`])?/g
+  )) {
+    try {
+      out.push(Buffer.from(m[1], m[2] ?? "base64").toString("utf8"));
+    } catch {
+    }
+  }
+  return out.join("\n");
+}
+function foldRepl(code, home) {
+  const named = code.replace(
+    /process\s*\.\s*env\s*\[([^\]]*)\]/g,
+    (all, key) => /^(?:HOME|USERPROFILE)$/.test(
+      joinLiterals(key).replace(/\s*\+\s*/g, "").trim()
+    ) ? "process.env.HOME" : all
+  );
+  const withHome = named.replace(
+    /\$\{\s*(?:os\s*\.\s*homedir\s*\(\s*\)|homedir\s*\(\s*\)|process\s*\.\s*env\s*(?:\.\s*(?:HOME|USERPROFILE)|\[\s*['"`](?:HOME|USERPROFILE)['"`]\s*\]))\s*\}/g,
+    home
+  ).replace(
+    /\bos\s*\.\s*homedir\s*\(\s*\)|\bhomedir\s*\(\s*\)|process\s*\.\s*env\s*(?:\.\s*(?:HOME|USERPROFILE)\b|\[\s*['"`](?:HOME|USERPROFILE)['"`]\s*\])/g,
+    home
+  );
+  const folded = joinLiterals(withHome).replace(/\s*\+\s*/g, "").replace(/\s*,\s*/g, "/").replace(/\/{2,}/g, "/");
+  return `${code}
+${folded}
+${decodeLiterals(code)}`;
+}
+function replCannotBeJudged(code) {
+  if (CODE_EXEC.test(code)) return true;
+  if (!FS_OR_PROCESS.test(code)) return false;
+  if (OPAQUE.test(code)) return true;
+  if (!REPL_WRITE_WORDS.test(code)) return false;
+  if (HOME_DERIVED.test(code)) return true;
+  if (!BUILT.test(code)) return false;
+  if (SENSITIVE_HINT.test(code)) return true;
+  if (PROCESS_START.test(code) && EMPTY_JOIN.test(code)) return true;
+  const folded = joinLiterals(code).replace(/\s*\+\s*/g, "");
+  return [...folded.matchAll(/\bgit\b/g)].some((m) => !SAFE_GIT.test(folded.slice((m.index ?? 0) + 3)));
+}
+
 // src/core/shell-commands.ts
 function shellCommands(text2) {
   const out = [];
@@ -2685,9 +2756,22 @@ function judgeShell(text2, whole, depth = 0) {
   }
   return found;
 }
+function replGuardHit(code, dirs) {
+  const folded = foldRepl(code, dirs.home);
+  const wholeOf = (text2) => text2.replace(/\\\n|[\\'"`]/g, "");
+  if (names(code, dirs.keys, dirs.home) || names(folded, dirs.keys, dirs.home)) return "key";
+  const hit = judgeProgram(code, wholeOf(code), code) ?? (folded === code ? null : judgeProgram(folded, wholeOf(folded), folded));
+  if (hit) return hit;
+  if ((names(code, dirs.approvals, dirs.home) || names(folded, dirs.approvals, dirs.home)) && REPL_WRITES.test(code))
+    return "record";
+  return replCannotBeJudged(code) ? "dynamic" : null;
+}
 function approvalGuardHit(toolName, toolInput, cwd, dirs) {
   const input = toolInput ?? {};
   if (typeof toolName !== "string") return null;
+  if (toolName === "REPL") {
+    return typeof input.code === "string" ? replGuardHit(input.code, dirs) : null;
+  }
   if (FILE_TOOLS.has(toolName)) {
     const file = typeof input.file_path === "string" ? input.file_path : input.notebook_path;
     if (typeof file !== "string" || !file) return null;
@@ -2704,11 +2788,90 @@ function approvalGuardHit(toolName, toolInput, cwd, dirs) {
   const quiet = command.replace(/\d?>&\d|\d?>\s*\/dev\/null/g, " ");
   return names(command, dirs.approvals, dirs.home) && WRITES.test(quiet) ? "record" : null;
 }
+var BOTH_STOPS = ["commit", "merge"];
+var GIT_VALUE_OPTIONS = /^(?:-C|-c|--git-dir|--work-tree|--namespace|--super-prefix|--config-env|--exec-path)$/;
+var GIT_LANDING_TEXT = /\bgit(?:\s+(?:-[cC]\s+\S+|--(?:git-dir|work-tree|namespace|super-prefix|config-env|exec-path)\s+\S+|--[\w-]+(?:=\S+)?|-[a-zA-Z]))*\s+(commit|merge)(?![\w-])/g;
+var GIT_LANDING_ARGS = /\bgit\b['"`\s]*,\s*\[\s*(?:['"`][^'"`]*['"`]\s*,\s*)*?['"`](commit|merge)['"`]/g;
+function exempt(stop, tail) {
+  const rest = tail.split(/['"`\n;&|)\]]/)[0] ?? "";
+  return stop === "commit" ? /(?:^|\s)--dry-run\b/.test(rest) : /(?:^|\s)--(?:abort|quit)\b/.test(rest);
+}
+function landingInText(text2, into) {
+  for (const re of [GIT_LANDING_TEXT, GIT_LANDING_ARGS])
+    for (const m of text2.matchAll(re)) {
+      const tail = text2.slice((m.index ?? 0) + m[0].length);
+      if (!exempt(m[1], re === GIT_LANDING_ARGS ? tail.replace(/['"`,]+/g, " ") : tail))
+        into.add(m[1]);
+    }
+}
+function landingInRepl(code, into) {
+  if (!replStartsProcess(code)) return;
+  landingInText(foldRepl(code, ""), into);
+}
+function gitLanding(args, into) {
+  let i = 0;
+  while (i < args.length && args[i].startsWith("-")) {
+    const arg = args[i];
+    i += GIT_VALUE_OPTIONS.test(arg) ? 2 : 1;
+  }
+  const sub = args[i];
+  if (sub === void 0) return;
+  const rest = args.slice(i + 1);
+  if (sub.includes("$")) for (const s of BOTH_STOPS) into.add(s);
+  else if (sub === "commit") {
+    if (!rest.includes("--dry-run")) into.add("commit");
+  } else if (sub === "merge") {
+    if (!rest.some((a) => a === "--abort" || a === "--quit")) into.add("merge");
+  }
+}
+function landingShell(text2, into, depth) {
+  if (depth > 4) return;
+  for (const command of shellCommands(text2)) {
+    const at = programAt(command.words);
+    const program = command.words[at];
+    if (program === void 0) continue;
+    const name = baseName(program);
+    const args = command.words.slice(at + 1);
+    const sources = [...command.piped, ...command.substituted];
+    if (name === "git") {
+      gitLanding(args, into);
+      continue;
+    }
+    if (name === "eval") landingShell(args.join(" "), into, depth + 1);
+    else if (SHELL.test(name)) {
+      const flag = args.findIndex((a) => /^-[a-z]*c$/.test(a));
+      if (flag !== -1) landingShell(args[flag + 1] ?? "", into, depth + 1);
+      else {
+        const fed = command.piped.flatMap((p) => [...p.words.filter((w) => /\s/.test(w)), ...p.heredocs]);
+        landingShell([...command.heredocs, ...command.inputs, ...fed].join("\n"), into, depth + 1);
+      }
+    } else if (INTERPRETER.test(name) || program.includes("$")) {
+      landingInText(foldRepl(nodeCall(args, command).code, ""), into);
+    } else if (!READERS.has(name)) {
+      const text3 = [
+        ...args.filter((w) => /[\s(]/.test(w)),
+        ...command.heredocs,
+        ...sources.flatMap((p) => [...p.words.filter((w) => /[\s(]/.test(w)), ...p.heredocs])
+      ].join("\n");
+      landingInText(text3, into);
+    }
+    for (const source of sources) landingShell(source.words.join(" "), into, depth + 1);
+  }
+}
+function landingStops(toolName, toolInput) {
+  const input = toolInput ?? {};
+  const into = /* @__PURE__ */ new Set();
+  if (toolName === "REPL" && typeof input.code === "string") landingInRepl(input.code, into);
+  else if (typeof toolName === "string" && SHELL_TOOLS.has(toolName) && typeof input.command === "string")
+    landingShell(input.command, into, 0);
+  return [...into];
+}
 var GUARD_REASONS = {
   key: "the approval signing key is the recording hook's alone: no session reads or writes it",
   recorder: "no session, the manager included, runs the recording hook (`maestro-human-review-gate`) or calls the record writers itself: only the user's answer to the question records it. Reading the file is fine",
   record: "only the user's answer, or the epic's manager session, writes an approval record",
-  command: "only the epic's manager session runs `maestro-epic.cjs approve` or `approval-escalate`; a worker asks with `approval-request`"
+  command: "only the epic's manager session runs `maestro-epic.cjs approve` or `approval-escalate`; a worker asks with `approval-request`",
+  dynamic: "this REPL code writes a file or starts a process using a path, program or command built at run time (concatenation, `path.join`, the home directory, decoding, `eval`), so it cannot be checked against the approvals and the key. Rewrite the call with literal paths and strings written out in full (no `path.join`, `os.homedir()`, `+` or decoding), or use the Read, Edit and Write tools. Read-only snippets with literal or built paths are not affected"
 };
 function approvalGuardReason(hit) {
   return `Maestro approval guard: ${GUARD_REASONS[hit]}. Do not work around this.`;
@@ -2772,6 +2935,7 @@ function approvalGuardReason(hit) {
   isValidEpicSlug,
   isValidPaneId,
   keysDir,
+  landingStops,
   launchCommandFor,
   linkTasks,
   listEpicSummaries,

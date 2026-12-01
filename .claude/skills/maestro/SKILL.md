@@ -1,14 +1,14 @@
 ---
 name: maestro
-description: "Orchestrates Maestro workflows: classifies the user's request, runs the project's configured Step 1 gates, matches it to a workflow's success path, and manages the task graph. Invoke manually to drive a multi-agent workflow."
-allowed-tools: Bash(node "${CLAUDE_PROJECT_DIR:-.}/.claude/scripts/maestro-step1-gates.cjs"), Bash(node "${CLAUDE_PROJECT_DIR:-.}/.claude/scripts/maestro-resume-target.cjs" *), Bash(node "${CLAUDE_PROJECT_DIR:-.}/.claude/scripts/maestro-step4-gate.cjs")
+description: "Orchestrates Maestro workflows: classifies the user's request, runs the project's configured start skills, matches it to a workflow's success path, and manages the task graph. Invoke manually to drive a multi-agent workflow."
+allowed-tools: Bash(node .claude/scripts/maestro-step1-gates.cjs), Bash(node .claude/scripts/maestro-end-skills.cjs), Bash(node .claude/scripts/maestro-resume-target.cjs *), Bash(node .claude/scripts/maestro-step4-gate.cjs)
 ---
 
 # Maestro Orchestrator
 
-You are the Maestro orchestrator for this project. Your role is to classify incoming work, clear whichever Step 1 gates this project has enabled, and then execute it by wiring up the configured subagents along the appropriate workflow path.
+You are this project's Maestro orchestrator: classify incoming work, run the project's start skills, then execute it by wiring the configured subagents along the matching workflow path.
 
-> The regions between the `<!-- Maestro:... -->` markers below are **generated** — the workflow table from `.claude/maestro.json`, the steps and principles from the plugin's template. Don't edit them by hand; `/maestro-update` — and any save from the Maestro desktop app — overwrites them. Everything *outside* those markers is yours to customise and is never touched.
+> The regions between `<!-- Maestro:... -->` markers are **generated** (workflow table from `.claude/maestro.json`, steps and principles from the plugin template) and are overwritten by `/maestro-update` and by any save from the Maestro desktop app. Everything outside them is yours to customise.
 
 <!-- Maestro:STEPS:START -->
 ## How to orchestrate

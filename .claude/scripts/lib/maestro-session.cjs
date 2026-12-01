@@ -2047,6 +2047,36 @@ ${tail}`;
 // src/core/channel-write-guard.ts
 var import_node_fs13 = __toESM(require("node:fs"), 1);
 var import_node_path11 = __toESM(require("node:path"), 1);
+
+// src/core/repl-code.ts
+var REPL_WRITE_WORDS = /\b(?:write|append|unlink|rename|copy|mkdir|rmdir|rm|truncate|chmod|symlink|link|exec|spawn|fork|cp|mv|tee|sed)\w*|\w*Write\w*|\bopen(?:Sync)?\s*\([^)]*['"`](?:[wa]|r\+)[^'"`]*['"`]|O_(?:WRONLY|RDWR|CREAT|APPEND|TRUNC)/i;
+var REPL_WRITES = new RegExp(`${REPL_WRITE_WORDS.source}|>`, "i");
+var FS_OR_PROCESS = /\b(?:fs|fsp|child_process|execSync|execFileSync|execFile|spawn|spawnSync|fork|createReadStream|createWriteStream|readFile\w*|writeFile\w*|readdir\w*|openSync|unlink\w*|rename\w*|rmSync|mkdir\w*|copyFile\w*|appendFile\w*)\b|\bexec\s*\(|Bun\s*\.\s*(?:file|write|spawn)|\bDeno\s*\./;
+var HOME_DERIVED = /\bos\s*\.\s*homedir\b|\bhomedir\s*\(|process\s*\.\s*env\s*(?:\.\s*(?:HOME|USERPROFILE)\b|\[\s*['"`](?:HOME|USERPROFILE))|\$\{?HOME\b|\bUSERPROFILE\b/;
+var OPAQUE = /\beval\s*\(|\bnew\s+Function\b|\bFunction\s*\(|\.constructor\s*\(|\bvm\s*\.|\brequire\s*\(\s*[^'"`\s)]|\bimport\s*\(\s*[^'"`\s)]|\batob\s*\(|\bBuffer\s*\.\s*from\b|fromCharCode|fromCodePoint|\bunescape\s*\(|\.toString\s*\(\s*['"`](?:base64|hex)|\bString\s*\.\s*raw\b/;
+var CODE_EXEC = /\beval\s*\(|\bnew\s+Function\b|\bFunction\s*\(|\bvm\s*\.\s*(?:run|Script|compile)/;
+var PROCESS_START = /\bchild_process\b|\bexec(?:Sync|File|FileSync)?\s*\(|\bspawn(?:Sync)?\s*\(|\bfork\s*\(/;
+var EMPTY_JOIN = /\.join\s*\(\s*(['"`])\1\s*\)/;
+var BUILT = /\$\{|['"`]\s*\+|\+\s*['"`]|\b(?:path\s*\.\s*)?(?:join|resolve)\s*\(|\.join\s*\(\s*['"`]{2}\s*\)/;
+var SENSITIVE_HINT = /\.config|[\\/](?:keys|approvals)\b|\b(?:keys|approvals)[\\/]|approv|signing|maestro-(?:e|h)|APPROVALS_DIR/i;
+var SAFE_GIT = /^\s+(?:-\S+\s+)*(?:status|log|diff|show|rev-parse|rev-list|branch|ls-files|ls-tree|cat-file|describe|blame|grep|remote|config\s+--get|worktree\s+list|stash\s+list|merge-base|fetch|add)(?![\w-])/;
+function joinLiterals(code) {
+  return code.replace(/['"`]\s*\+\s*['"`]/g, "").replace(/['"`]/g, "");
+}
+function replCannotBeJudged(code) {
+  if (CODE_EXEC.test(code)) return true;
+  if (!FS_OR_PROCESS.test(code)) return false;
+  if (OPAQUE.test(code)) return true;
+  if (!REPL_WRITE_WORDS.test(code)) return false;
+  if (HOME_DERIVED.test(code)) return true;
+  if (!BUILT.test(code)) return false;
+  if (SENSITIVE_HINT.test(code)) return true;
+  if (PROCESS_START.test(code) && EMPTY_JOIN.test(code)) return true;
+  const folded = joinLiterals(code).replace(/\s*\+\s*/g, "");
+  return [...folded.matchAll(/\bgit\b/g)].some((m) => !SAFE_GIT.test(folded.slice((m.index ?? 0) + 3)));
+}
+
+// src/core/channel-write-guard.ts
 var CHANNEL_ONLY_AGENTS = ["reviewer", "refactor"];
 var WRITE_TOOL_PATH_KEYS = {
   Write: "file_path",
@@ -2112,6 +2142,13 @@ function deny(target, scope) {
 function checkChannelWrite(input) {
   const { cwd, agentType, toolName, toolInput, meetingDir, channelScope, worktreeMainRoot, projectDir } = input;
   const key = toolName ? WRITE_TOOL_PATH_KEYS[toolName] : void 0;
+  const code = toolInput?.code;
+  if (toolName === "REPL" && (meetingDir || isChannelOnlyAgent(agentType)) && (typeof code !== "string" || REPL_WRITE_WORDS.test(code) || replCannotBeJudged(code))) {
+    return {
+      allow: false,
+      reason: "Blocked: this agent's file writes are confined, and a Code Mode REPL snippet cannot be checked for them. Use the Write tool for the one file you may write."
+    };
+  }
   if (meetingDir) {
     if (!key) return { allow: true };
     const raw2 = toolInput?.[key];

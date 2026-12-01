@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// PreToolUse hook (matcher: Write|Edit|MultiEdit|NotebookEdit|Bash|Monitor). `194`: the approval
+// PreToolUse hook (matcher: Write|Edit|MultiEdit|NotebookEdit|Bash|Monitor|REPL). `194`: the approval
 // records (~/.config/maestro/approvals) and the key that signs the user's answers
 // (~/.config/maestro/keys) sit outside the repository. This refuses a call that would write a record,
 // read or write the key, run the recording hook or a record writer by hand, or run
@@ -15,9 +15,10 @@
 
 const os = require("os");
 const path = require("path");
+const { execFileSync } = require("child_process");
 
 const FILE_TOOLS = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
-const SHELL_TOOLS = ["Bash", "Monitor"];
+const SHELL_TOOLS = ["Bash", "Monitor", "REPL"];
 
 function readStdin() {
   return new Promise((resolve) => {
@@ -28,14 +29,68 @@ function readStdin() {
   });
 }
 
-// Cheap pre-filter. A file path is always judged (a symlink can lead anywhere); a command only when,
-// with its quoting removed, it mentions Maestro or the overridden approvals directory.
+// Cheap pre-filter. A file path is always judged (a symlink can lead anywhere); a Code Mode snippet is
+// always judged (it can build any path); a command only when, with its quoting removed, it mentions
+// Maestro or the overridden approvals directory, or may run `git commit` / `git merge` (`187`).
 function mayConcern(p) {
   if (FILE_TOOLS.includes(p.tool_name)) return true;
   if (!SHELL_TOOLS.includes(p.tool_name)) return false;
-  const command = String(p.tool_input?.command ?? "");
+  // Code Mode's REPL carries a JavaScript snippet as `code`, judged like a command's text.
+  if (p.tool_name === "REPL") return typeof p.tool_input?.code === "string";
+  const command = String(p.tool_input?.command ?? "").replace(/\\\n|[\\'"`]/g, "");
   const override = (process.env.MAESTRO_APPROVALS_DIR || "").trim();
-  return command.replace(/\\\n|[\\'"]/g, "").includes("maestro") || (!!override && command.includes(override));
+  return (
+    command.includes("maestro") ||
+    (!!override && command.includes(override)) ||
+    (command.includes("git") && /commit|merge|\$/.test(command))
+  );
+}
+
+function gitRead(cwd, args) {
+  try {
+    return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return null;
+  }
+}
+
+// `187`: `git commit` and `git merge` are the landing stops. For a worker whose approval is settled by a
+// record (the manager judges, or the user answers in the manager session) the call is refused until the
+// record for that stop and commit exists: the same lookup `maestro-epic.cjs approval-check` makes. Where
+// the user approves in this conversation (`ask-here`, or no epic) no record exists to check, so the
+// call is left to the skill's own order. Returns { deny: text } | { ask: text } | null.
+function landingVerdict(p, epics) {
+  const stops = epics.landingStops(p.tool_name, p.tool_input);
+  if (!stops.length) return null;
+  const lib = require("./lib/maestro-session.cjs");
+  const id = lib.resolveSessionId(p);
+  if (!id) return null;
+  const candidates = lib.projectRootCandidates([p.cwd, process.env.CLAUDE_PROJECT_DIR]);
+  const { sessions } = lib.locateSessions(candidates, id);
+  const messages = [];
+  for (const s of sessions) {
+    if (!lib.isInMaestroRun(s.state) || typeof s.state.active_task !== "string" || !s.state.active_task) continue;
+    const task = s.state.active_task;
+    const root = s.root;
+    const container = epics.isContainerWorker();
+    const cfg = lib.readJson(path.join(root, ".claude", "maestro.json"));
+    const { route, epic } = epics.approvalRouteForTask(root, task, cfg, container);
+    if (!epic || route === "ask-here") continue;
+    for (const stop of stops) {
+      const commit = epics.stopCommitFor(root, task, container, gitRead, stop);
+      const check = epics.findApproval(
+        epics.approvalsDir(os.homedir()),
+        { project: epics.projectKeyFor(root), epic, task, stop },
+        commit,
+        {
+          userOnly: route !== "manager-judges",
+          noCommitBecause: commit ? undefined : epics.noStopCommitReason(root, task, container),
+        }
+      );
+      if (!check.ok) messages.push(epics.approvalGuidance(check, task, stop, route));
+    }
+  }
+  return messages.length ? { deny: `Maestro landing gate: ${messages.join(" ")}` } : null;
 }
 
 // A session whose stored name is the recorded manager of one of the project's epics.
@@ -61,15 +116,17 @@ function isManagerSession(p, epics) {
   if (!mayConcern(p)) process.exit(0);
 
   let reason = null;
+  let askReason = null;
+  let epics = null;
   try {
-    const epics = require("./lib/maestro-epic.cjs");
+    epics = require("./lib/maestro-epic.cjs");
     const home = os.homedir();
     const hit = epics.approvalGuardHit(p.tool_name, p.tool_input, p.cwd || process.cwd(), {
       home,
       approvals: epics.approvalsDir(home),
       keys: epics.keysDir(home),
     });
-    if (hit && (hit === "key" || hit === "recorder" || !isManagerSession(p, epics)))
+    if (hit && (hit === "key" || hit === "recorder" || hit === "dynamic" || !isManagerSession(p, epics)))
       reason = epics.approvalGuardReason(hit);
   } catch (err) {
     // Fail closed only for a call that visibly names the records or the key.
@@ -77,13 +134,24 @@ function isManagerSession(p, epics) {
       reason = `Maestro approval guard: the check failed (${err && err.message}). /maestro-update refreshes the scripts.`;
   }
 
-  if (reason) {
+  if (!reason && epics) {
+    try {
+      const landing = landingVerdict(p, epics);
+      if (landing) reason = landing.deny;
+    } catch (err) {
+      // It could not be told whether this is an unapproved landing: ask rather than guess.
+      if (/\bgit\b/.test(JSON.stringify(p.tool_input ?? {})))
+        askReason = `Maestro landing gate: could not check the approval record (${err && err.message}). Confirm only if the user approved this stop.`;
+    }
+  }
+
+  if (reason || askReason) {
     process.stdout.write(
       JSON.stringify({
         hookSpecificOutput: {
           hookEventName: "PreToolUse",
-          permissionDecision: "deny",
-          permissionDecisionReason: reason,
+          permissionDecision: reason ? "deny" : "ask",
+          permissionDecisionReason: reason || askReason,
         },
       })
     );

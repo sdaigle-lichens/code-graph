@@ -108,6 +108,8 @@ function installRefGuardForLaunch(root) {
   const r = rt.installRefGuard(dir);
   if (!r.ok) process.stderr.write(`maestro worker: ${r.message}\n`);
   else if (r.changed) process.stdout.write(`maestro worker: installed the branch guard ${r.path}\n`);
+  // `199`: tell the user once that the packed-refs.lock error git prints in the container is harmless.
+  process.stdout.write(`${rt.REF_GUARD_LOCK_NOTE}\n`);
 }
 
 // The git-tracked files of a directory that is itself a repo root, else null (the caller then
@@ -464,6 +466,32 @@ try {
       }
       const taskRel = path.posix.join(".claude", "maestro-tasks", path.basename(taskArg));
       if (!fs.existsSync(path.join(root, taskRel))) fail(`no such task file: ${taskRel}`);
+      // `187`: Code Mode, from the project's `worker_code_mode`. A resumed worker keeps the value it was
+      // launched with (a Code Mode session cannot be resumed with it off). Code Mode needs a full model
+      // id, so an alias is resolved or the launch is refused here, before docker is touched.
+      let codeMode = false;
+      try {
+        codeMode = rt.resolveWorkerCodeMode(
+          JSON.parse(fs.readFileSync(path.join(root, ".claude", "maestro.json"), "utf8"))
+        );
+      } catch {
+        codeMode = false;
+      }
+      if (flags.resume) {
+        try {
+          const recorded = require("./lib/maestro-epic.cjs").recordedWorker(root, taskRel);
+          if (recorded && recorded.name === name && typeof recorded.code_mode === "boolean")
+            codeMode = recorded.code_mode;
+        } catch {
+          // no record: the project's current setting stands
+        }
+      }
+      let model = flags.model;
+      if (codeMode) {
+        const resolved = rt.resolveCodeModeModel(typeof flags.model === "string" ? flags.model : undefined);
+        if (!resolved.ok) fail(resolved.message);
+        model = resolved.model;
+      }
       requireDocker();
       const spec = specFor(root, []);
       const tag = rt.imageTag(spec);
@@ -549,7 +577,8 @@ try {
           tag,
           name,
           taskRel,
-          model: flags.model,
+          model,
+          codeMode,
           repoRoot: root,
           mounts,
           resumeSessionId,
@@ -570,6 +599,7 @@ try {
               runtime: "docker",
               manager_approval: managerApproval,
               approvals_in_manager: approvalsInManager,
+              code_mode: codeMode,
             });
         } catch {
           // best effort: add-worker records the same settings afterwards

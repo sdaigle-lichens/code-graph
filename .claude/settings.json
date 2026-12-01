@@ -79,7 +79,7 @@
         ]
       },
       {
-        "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|REPL",
         "hooks": [
           {
             "type": "command",
@@ -97,7 +97,7 @@
         ]
       },
       {
-        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|Monitor",
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|Monitor|REPL",
         "hooks": [
           {
             "type": "command",
