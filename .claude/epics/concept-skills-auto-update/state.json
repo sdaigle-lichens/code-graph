@@ -102,6 +102,16 @@
       "manager_approval": false,
       "approvals_in_manager": false,
       "code_mode": false
+    },
+    {
+      "name": "concept-skills-auto-update-090",
+      "task": "090-skip-the-unattended-update-when-claude-is-not-logged-in.md",
+      "pane": "wS:p6",
+      "added_at": "2026-12-01T13:23:04.183Z",
+      "runtime": "host",
+      "manager_approval": false,
+      "approvals_in_manager": false,
+      "code_mode": false
     }
   ],
   "log": [
@@ -478,6 +488,39 @@
       "id": "r013",
       "file": "inbox/r013-089-make-the-full-test-suite-green-on-macos-inside-the-claude-code-sandbox.md",
       "at": "2026-12-01T03:27:56.591Z",
+      "by": "maestro-mgr-d285e050"
+    },
+    {
+      "kind": "review",
+      "id": "m012",
+      "task": "090-skip-the-unattended-update-when-claude-is-not-logged-in.md",
+      "round": 1,
+      "file": ".claude/maestro-tasks/090-skip-the-unattended-update-when-claude-is-not-logged-in.review.md",
+      "at": "2026-12-01T13:28:43.010Z",
+      "from": "concept-skills-auto-update-090"
+    },
+    {
+      "kind": "verdict",
+      "id": "m012",
+      "task": "090-skip-the-unattended-update-when-claude-is-not-logged-in.md",
+      "verdict": "on-track",
+      "effective": "on-track",
+      "at": "2026-12-01T13:28:55.255Z",
+      "by": "maestro-mgr-d285e050"
+    },
+    {
+      "kind": "report",
+      "id": "r014",
+      "task": "090-skip-the-unattended-update-when-claude-is-not-logged-in.md",
+      "file": "inbox/r014-090-skip-the-unattended-update-when-claude-is-not-logged-in.md",
+      "at": "2026-12-01T13:50:57.939Z",
+      "from": "concept-skills-auto-update-090"
+    },
+    {
+      "kind": "ack",
+      "id": "r014",
+      "file": "inbox/r014-090-skip-the-unattended-update-when-claude-is-not-logged-in.md",
+      "at": "2026-12-01T13:51:04.101Z",
       "by": "maestro-mgr-d285e050"
     }
   ]

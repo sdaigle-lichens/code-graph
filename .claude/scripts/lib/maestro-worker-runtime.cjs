@@ -289,6 +289,7 @@ function resolveWorkerRuntime(cfg) {
   return typeof v === "string" && v.trim().toLowerCase() === "docker" ? "docker" : "host";
 }
 var CODE_MODE_ENV = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE";
+var CODE_GRAPH_AUTO_UPDATE_ENV = "CODE_GRAPH_AUTO_UPDATE";
 function resolveWorkerCodeMode(cfg) {
   if (!cfg || cfg.version !== 3) return false;
   const v = cfg.worker_code_mode;
@@ -429,6 +430,7 @@ function workerRunArgs(o) {
   const args = ["run", "-it", "--rm", "--init", "--name", containerNameFor(o.name)];
   args.push("-e", "CLAUDE_CODE_OAUTH_TOKEN", "-e", `${WORKER_RUNTIME_ENV}=docker`);
   if (o.codeMode) args.push("-e", `${CODE_MODE_ENV}=1`);
+  args.push("-e", `${CODE_GRAPH_AUTO_UPDATE_ENV}=0`);
   if (o.mounts.some((m) => m.target === CONTAINER_APPROVALS_DIR))
     args.push("-e", `${APPROVALS_DIR_ENV}=${CONTAINER_APPROVALS_DIR}`);
   if (o.baseCommit) args.push("-e", `${WORKER_BASE_ENV}=${o.baseCommit}`);

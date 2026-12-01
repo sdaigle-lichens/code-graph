@@ -342,9 +342,13 @@ try {
       const own = ownName();
       const manager = epics.readEpicState(projectDir, slug)?.manager?.name ?? null;
       const typed = typeof positional[1] === "string" && positional[1].trim() ? positional[1].trim() : null;
+      // `201`: a generated name (`maestro-<id8>`) is no better than the one typed, so it never
+      // replaces it: the typed name is kept, and `show` flags a claim that carries another name.
+      const generated = (n) => typeof n === "string" && /^maestro-(mgr-)?[0-9a-f]{8}$/.test(n);
+      const pick = (n) => (n && !(typed && generated(n)) ? n : null);
       const name = need(
-        (own && own.role === "worker" && own.name !== manager ? own.name : null) ||
-          (flags.task ? epics.taskClaimName(projectDir, flags.task) : null) ||
+        pick(own && own.role === "worker" && own.name !== manager ? own.name : null) ||
+          pick(flags.task ? epics.taskClaimName(projectDir, flags.task) : null) ||
           typed,
         "add-worker <slug> <name> [--task <task.md>]"
       );
@@ -613,7 +617,14 @@ try {
           commit,
           userAnswers: route === "ask-manager",
         });
-        const report = epics.writeReport(projectDir, task, body, flags.from || ownName());
+        // `201`: `ownName()` is a {name, role} record, not a string; the sender is a name. Without
+        // --from, the session's own name, else the claim's; with neither, refuse naming --from.
+        const sender = preferOwn(flags.from) || epics.taskClaimName(projectDir, task) || undefined;
+        if (!sender)
+          fail(
+            `no session name is recorded for this session or on the claim of "${base}": pass --from "<session name>"`
+          );
+        const report = epics.writeReport(projectDir, task, body, sender);
         process.stdout.write(
           `Maestro epic: approval request ${report.id} saved (${report.file}).\n` +
             epics.approvalRequestWords(report, base, container)

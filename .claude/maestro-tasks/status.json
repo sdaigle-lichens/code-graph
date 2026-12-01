@@ -579,10 +579,16 @@
     }
   },
   "090-skip-the-unattended-update-when-claude-is-not-logged-in.md": {
-    "status": "ready",
+    "status": "done",
     "blockedBy": [
       "089-make-the-full-test-suite-green-on-macos-inside-the-claude-code-sandbox.md"
     ],
-    "epic": "concept-skills-auto-update"
+    "epic": "concept-skills-auto-update",
+    "unmerged": true,
+    "landing": {
+      "result": "refused",
+      "reason": "the main checkout (/Users/samueldaigle/Documents/gits/code-graph) has uncommitted changes to 5 tracked path(s) (e.g. .claude/maestro.json) — commit, stash or discard them first (Maestro's .claude/maestro-tasks/ and .claude/epics/ files do not count)",
+      "at": "2026-12-01T14:23:22.476Z"
+    }
   }
 }

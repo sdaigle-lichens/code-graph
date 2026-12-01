@@ -3208,7 +3208,13 @@ function compareWithBranch(git, top, branch, rels) {
   return rels.map((rel) => {
     const mine = workingBlob(git, top, rel);
     const theirs = branchBlob(git, top, branch, rel);
-    return { rel, matchesBranch: mine === theirs };
+    const inHead = git(top, ["rev-parse", "--verify", "--quiet", `HEAD:${rel}`]);
+    return {
+      rel,
+      matchesBranch: theirs !== null && mine === theirs,
+      onBranch: theirs !== null,
+      inHead: inHead.ok && inHead.out.trim() !== ""
+    };
   });
 }
 function overwrittenByMerge(git, top, branch, except = []) {
@@ -3225,20 +3231,30 @@ function parseOverwriteError(text2) {
   return m[1].split("\n").map((l) => l.trim()).filter(Boolean);
 }
 function formatOverwriteRefusal(top, branch, files) {
-  const lines = files.map(
-    (f) => `  ${f.rel} \u2014 ${f.matchesBranch ? `identical to ${branch}'s copy (restoring it loses nothing)` : `DIFFERENT from ${branch}'s copy (a change of its own)`}`
-  );
-  const matching = files.filter((f) => f.matchesBranch).map((f) => shellQuote(f.rel));
-  const differ = files.filter((f) => !f.matchesBranch).map((f) => shellQuote(f.rel));
+  const isNew = (f) => f.inHead === false;
+  const same = (f) => !isNew(f) && f.matchesBranch && f.onBranch !== false;
+  const describe = (f) => {
+    if (isNew(f)) return "new in this checkout (not in HEAD): commit it, restoring it would delete it";
+    if (f.onBranch === false) return `${branch} has no copy of it (a change of its own)`;
+    return f.matchesBranch ? `identical to ${branch}'s copy (restoring it loses nothing)` : `DIFFERENT from ${branch}'s copy (a change of its own)`;
+  };
+  const lines = files.map((f) => `  ${f.rel} \u2014 ${describe(f)}`);
+  const fresh2 = files.filter(isNew).map((f) => shellQuote(f.rel));
+  const matching = files.filter(same).map((f) => shellQuote(f.rel));
+  const differ = files.filter((f) => !isNew(f) && !same(f)).map((f) => shellQuote(f.rel));
   const at = `git -C ${shellQuote(top)}`;
   const steps = [];
   if (matching.length) steps.push(`  ${at} restore --source=HEAD --staged --worktree -- ${matching.join(" ")}`);
   if (differ.length)
     steps.push(`  ${at} stash push -m ${shellQuote(`before merging ${branch}`)} -- ${differ.join(" ")}`);
+  if (fresh2.length)
+    steps.push(
+      `  ${at} add -- ${fresh2.join(" ")} && ${at} commit -m ${shellQuote(`add files before merging ${branch}`)} -- ${fresh2.join(" ")}`
+    );
   const after = differ.length ? `
 Then ask for the merge again, and after it lands re-apply the stashed change with \`${at} stash pop\` (it may need resolving against the merged copy).` : "\nThen ask for the merge again.";
   return `${lines.join("\n")}
-To resolve (the user approves; nothing was discarded or stashed by this command):
+To resolve (the user approves; nothing was discarded, stashed or committed by this command):
 ${steps.join("\n")}` + after;
 }
 function parseTracker(text2) {
