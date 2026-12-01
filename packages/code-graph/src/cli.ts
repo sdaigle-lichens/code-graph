@@ -10,8 +10,15 @@ process.on("warning", (w) => {
 import { existsSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Command } from "commander";
-import { batchFailureSummary, ReportedError, resolveConceptArgs, runConceptBatch } from "./concept-batch.js";
+import {
+  batchFailureSummary,
+  ExtractorDowngradeError,
+  ReportedError,
+  resolveConceptArgs,
+  runConceptBatch,
+} from "./concept-batch.js";
 import { dbPathFor, resolveStartDir, tryLoadConfig } from "./config.js";
+import { EXIT_AST_WRITTEN_BY_NEWER } from "./scribe/exit-codes.js";
 import { refuseUnattended, unattendedRefusal } from "./scribe/unattended-guard.js";
 import { EXIT_STAMP_NOT_WRITTEN, registerSkillsCommands } from "./skills/commands.js";
 import { ensureSqlite, STORE_COMMANDS } from "./sqlite-guard.js";
@@ -221,19 +228,25 @@ async function runForConcepts(
       return;
     }
     const reports: unknown[] = [];
+    let downgraded = false;
     const failed = await runConceptBatch(command, concepts, async (concept) => {
-      const report = await one(concept, { collect: opts.json === true });
-      if (report !== undefined) reports.push(report);
+      try {
+        const report = await one(concept, { collect: opts.json === true });
+        if (report !== undefined) reports.push(report);
+      } catch (err) {
+        if (err instanceof ExtractorDowngradeError) downgraded = true;
+        throw err;
+      }
     });
     if (opts.json) console.log(JSON.stringify({ concepts: reports, failed }));
     if (failed.length > 0) {
       console.error(batchFailureSummary(command, failed, concepts.length));
-      process.exit(1);
+      process.exit(downgraded ? EXIT_AST_WRITTEN_BY_NEWER : 1);
     }
   } catch (err) {
     // Already printed (missing ast.json, unknown concept, ...): exit 1 without repeating it.
     if (!(err instanceof ReportedError)) console.error(`${command} failed:`, (err as Error).message);
-    process.exit(1);
+    process.exit(err instanceof ExtractorDowngradeError ? EXIT_AST_WRITTEN_BY_NEWER : 1);
   }
 }
 
@@ -358,8 +371,15 @@ program
       concepts?: string;
       updateInterval?: number;
     }) => {
-      const { refreshSkills, hookMessage, gateRenameNotice, hookCwd, readHookStdin, EXIT_RENAMES_DEFERRED } =
-        await import("./scribe/skill-refresh.js");
+      const {
+        refreshSkills,
+        hookMessage,
+        gateRenameNotice,
+        hookCwd,
+        inLinkedWorktree,
+        readHookStdin,
+        EXIT_RENAMES_DEFERRED,
+      } = await import("./scribe/skill-refresh.js");
       const concepts = (opts.concepts ?? "")
         .split(",")
         .map((c) => c.trim())
@@ -448,6 +468,9 @@ program
         // A hook never fails the stop: every outcome, errors included, is a message or silence.
         const stdin = readHookStdin();
         const cwd = hookCwd(stdin);
+        // A session in a linked worktree: its own scribe step owns that branch's concept skills and main
+        // catches up after the merge. No refresh, no update run, no output, nothing written anywhere.
+        if (inLinkedWorktree(cwd)) return;
         const { noticesAllowed } = await import("./scribe/hook-notice.js");
         const allowed = noticesAllowed(stdin);
         const lines: string[] = [];

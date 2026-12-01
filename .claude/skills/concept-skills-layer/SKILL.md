@@ -3,8 +3,8 @@ name: concept-skills-layer
 description: How the code-graph skills command group (layer 1) stamps versioned concept-skill markers, tracks git freshness, and resolves a concept's SKILL.md. Read before changing packages/code-graph/src/skills.
 metadata:
   type: concept-skill
-  version: "1.3"
-  last-update: 9680d923653ee989cabaaf8cdd5cfbb4fe8e3595
+  version: "1.4"
+  last-update: 4e8cebcf8c88495b208e6ae8491bf00b6f67cc8b
 ---
 
 # Concept skills layer
@@ -74,7 +74,10 @@ marked skill whose id or directory name equals the concept key, else `skillsDir/
 
 Every command acts on one project, chosen once by `chooseStartDir` (`skills/state.ts`): global
 `--root <dir>` (empty or not a directory exits 1), then `$CLAUDE_PROJECT_DIR` (a stale or missing value
-is ignored), then the cwd. `resolveProjectRoot(root, env, mode)` walks up from there to the nearest
+is ignored), then the cwd. Exception (task 088, 0.3.56): a cwd inside a linked git worktree that is a different checkout of the
+same repository as the env dir wins over the env dir (`inOtherLinkedWorktree`: same `git-common-dir`, different top; a worker's env
+is the main checkout). `--root` still comes first. Graph and skills commands share this through `chooseStartDir`.
+`resolveProjectRoot(root, env, mode)` walks up from there to the nearest
 `scribe.config.json`. Mode `read` (default) uses the env dir only when a config sits at or above it;
 mode `create` (`skills stamp`, `agents-set`, which may write the first config) uses it even with none,
 so a first write lands at the project root. The graph commands share the rule through `resolveStartDir`

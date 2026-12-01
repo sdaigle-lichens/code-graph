@@ -13,3 +13,9 @@ export const EXIT_RENAMES_DEFERRED = 10;
  * held, another update run has not finished, or one started within the minimum interval.
  */
 export const EXIT_UPDATE_NOT_CLAIMED = 14;
+
+/**
+ * `extract` refused to rewrite a `<concept>.ast.json` whose `meta.extractor_version` is newer than the
+ * running code-graph: an older build (a stale plugin copy) must not replace a newer build's graph.
+ */
+export const EXIT_AST_WRITTEN_BY_NEWER = 15;

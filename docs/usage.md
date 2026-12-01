@@ -160,7 +160,8 @@ instead of every vertex listed as new: text
 `scribe.config.json`, in config order). One name runs exactly as before (the first error exits 1).
 Names together with `--all`, or neither, exits 1. A batch runs each concept in turn and goes on past a
 failing one (`<command> <concept> failed: <message>` on stderr, unless the error was already printed),
-then prints `<command>: N of M concept(s) failed: a, b` and exits 1. Batch `extract` prefixes each
+then prints `<command>: N of M concept(s) failed: a, b` and exits 1 (`extract` exits 15 instead when a
+concept's `.ast.json` was written by a newer code-graph, see exit 15 below). Batch `extract` prefixes each
 concept's stderr summary with `<concept>: `; batch `apply`/`drift` text separates concepts with a blank
 line. Batch `drift --json` (and `apply --dry-run --json`) prints one object
 `{ concepts: [<per-concept report>], failed: [{ concept, error }] }`, also when some failed.
@@ -180,7 +181,11 @@ The plugin runs `refresh-skills --hook` on **Stop** and **SubagentStop** (`plugi
 timeout 120 s), so the "extract + apply after a SKILL.md" rule no longer depends on an agent
 remembering it. The hook reports through a `systemMessage` (refreshed, deferred or failed concepts, or a newer store) and
 always exits 0. It is silent when there is no `scribe.config.json`, no concepts, no tsconfig, no store,
-no `node:sqlite`, or no changed SKILL.md. A deferred concept is named with the command to run
+no `node:sqlite`, or no changed SKILL.md. It is also silent, and starts no refresh and no unattended
+update run, when the session works in a **linked git worktree** (the working directory of the stdin
+payload `cwd` is inside one): the worker's own scribe step owns that branch's concept skills and the
+main checkout catches up after the merge. Nothing is printed or written, in the worktree or in the
+main checkout; on the main checkout the hook behaves as described here. A deferred concept is named with the command to run
 (`code-graph apply <concept>` in a terminal, never `--approve-drift`). The concept stays unapplied until
 someone applies it, but the hook asks only once per HEAD, and only a stop somebody can answer (see
 **Notices for a person**); `refresh-skills` run by hand names it every time. Measured on a copy of a 16-concept repo (0.3.30): 0.07 s with no change,
@@ -597,6 +602,13 @@ starting directory is chosen in this order, then the usual walk up to the neares
    - **Create commands** (`skills stamp`, `skills agents-set`, which may write the first config) use
      it even with no config yet, so the first write lands at the project root rather than in
      whatever subdirectory the cwd happens to be.
+   - **Exception, a linked worktree** (0.3.56): when the current directory is inside a linked git
+     worktree (`git worktree add`) that is a different checkout of the same repository as
+     `$CLAUDE_PROJECT_DIR`, the current directory wins. A worker's `$CLAUDE_PROJECT_DIR` is the main
+     checkout, so its graph and skills commands act on the worktree it runs in and leave the main
+     checkout untouched. `$CLAUDE_PROJECT_DIR` is still used from the same checkout (or a subdirectory
+     of it), from a worktree of another repository, and outside any git repository. The graph commands
+     and `skills` share this one rule.
 3. the current directory
 
 This lets a session whose cwd is the main checkout (and never `cd`s) work in a git worktree:
@@ -607,7 +619,8 @@ The chosen directory becomes the process's working directory before the command 
 config, store, git and tsconfig lookups all key off it). So **relative path arguments** (`eval --tasks`,
 `enrich merge <concept> <file>`, `query file <path>`, `catalog --tsconfig`) resolve against the chosen
 root, not the directory you invoked from, whether it came from `--root` or from
-`$CLAUDE_PROJECT_DIR`. When both the cwd and `$CLAUDE_PROJECT_DIR` hold a config, the env var wins.
+`$CLAUDE_PROJECT_DIR`. When both the cwd and `$CLAUDE_PROJECT_DIR` hold a config, the env var wins,
+except for a cwd in a linked worktree of the same repository (above).
 Pass absolute paths if the file lives outside the root. Only `--root` itself is resolved against the
 invoking cwd.
 
@@ -838,6 +851,7 @@ the repo's history.
 | 12        | `scout`: no primer      | No `tsconfig` key in `scribe.config.json`, a declared tsconfig missing on disk, no index (no store, or one with no live vertex), or the catalog failed (`ts-morph` missing, broken tsconfig). One stderr line starting `refactor-scout not run: `, no proposals. The key comes first and nothing auto-detects a tsconfig for it: without the key `extract` makes every concept docs-only, so add it, then run `extract` + `apply`. For no index, run `extract` + `apply`; otherwise fix the tsconfig. The scout does not run without its primer, because the bench never measured that form |
 | 13        | `scout --proposals`: no section | Stdin held no `PROPOSALS:` line, so no session answered. One stderr line, nothing on stdout. Pass the sessions' returned sections; when every session failed the skill prints its `nothing scanned:` line instead |
 | 14        | Update run not claimed  | `refresh-skills --claim-update`: the refresh-skills lock is held, another update run has not finished, or one started within the minimum interval. One line `update run not claimed: <reason>` (`{ claimed: false, reason }` with `--json`). Skip the update; the next stop or task retries |
+| 15        | `.ast.json` written by a newer code-graph | `extract` found `scribe-output/<concept>.ast.json` with a `meta.extractor_version` newer than the running code-graph and left it untouched (an older build, such as a stale plugin copy in a worker image, must not replace a newer build's graph). stderr names both versions: update the code-graph plugin (or the plugin copy a worker image carries), then run `extract` again. A same or older recorded version extracts as before. A batch extracts the other concepts and exits 15 when any concept was refused (even if another failed for a different reason) |
 
 ## Zed editor LSP
 
