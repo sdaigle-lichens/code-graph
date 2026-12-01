@@ -86,8 +86,18 @@
     {
       "name": "concept-skills-auto-update-088",
       "task": "088-make-code-graph-work-on-the-worktree-it-runs-in-skip-the-unattended-update-there-and-refuse-to-overwrite-a-graph-written-by-a-newer-build.md",
-      "pane": "wS:p3",
       "added_at": "2026-12-01T01:13:06.723Z",
+      "runtime": "host",
+      "manager_approval": false,
+      "approvals_in_manager": false,
+      "code_mode": false,
+      "finished_at": "2026-12-01T02:48:39.954Z"
+    },
+    {
+      "name": "concept-skills-auto-update-089",
+      "task": "089-make-the-full-test-suite-green-on-macos-inside-the-claude-code-sandbox.md",
+      "pane": "wS:p5",
+      "added_at": "2026-12-01T02:49:44.231Z",
       "runtime": "host",
       "manager_approval": false,
       "approvals_in_manager": false,
@@ -405,6 +415,54 @@
       "verdict": "on-track",
       "effective": "on-track",
       "at": "2026-12-01T01:04:16.770Z",
+      "by": "maestro-mgr-d285e050"
+    },
+    {
+      "kind": "review",
+      "id": "m011",
+      "task": "088-make-code-graph-work-on-the-worktree-it-runs-in-skip-the-unattended-update-there-and-refuse-to-overwrite-a-graph-written-by-a-newer-build.md",
+      "round": 1,
+      "file": ".claude/maestro-tasks/088-make-code-graph-work-on-the-worktree-it-runs-in-skip-the-unattended-update-there-and-refuse-to-overwrite-a-graph-written-by-a-newer-build.review.md",
+      "at": "2026-12-01T01:33:08.724Z",
+      "from": "concept-skills-auto-update-088"
+    },
+    {
+      "kind": "verdict",
+      "id": "m011",
+      "task": "088-make-code-graph-work-on-the-worktree-it-runs-in-skip-the-unattended-update-there-and-refuse-to-overwrite-a-graph-written-by-a-newer-build.md",
+      "verdict": "on-track",
+      "effective": "on-track",
+      "at": "2026-12-01T01:34:58.280Z",
+      "by": "maestro-mgr-d285e050"
+    },
+    {
+      "kind": "report",
+      "id": "r011",
+      "task": "088-make-code-graph-work-on-the-worktree-it-runs-in-skip-the-unattended-update-there-and-refuse-to-overwrite-a-graph-written-by-a-newer-build.md",
+      "file": "inbox/r011-088-make-code-graph-work-on-the-worktree-it-runs-in-skip-the-unattended-update-there-and-refuse-to-overwrite-a-graph-written-by-a-newer-build.md",
+      "at": "2026-12-01T01:51:05.647Z",
+      "from": "concept-skills-auto-update-088"
+    },
+    {
+      "kind": "report",
+      "id": "r012",
+      "task": "088-make-code-graph-work-on-the-worktree-it-runs-in-skip-the-unattended-update-there-and-refuse-to-overwrite-a-graph-written-by-a-newer-build.md",
+      "file": "inbox/r012-088-make-code-graph-work-on-the-worktree-it-runs-in-skip-the-unattended-update-there-and-refuse-to-overwrite-a-graph-written-by-a-newer-build.md",
+      "at": "2026-12-01T01:54:22.756Z",
+      "from": "concept-skills-auto-update-088"
+    },
+    {
+      "kind": "ack",
+      "id": "r011",
+      "file": "inbox/r011-088-make-code-graph-work-on-the-worktree-it-runs-in-skip-the-unattended-update-there-and-refuse-to-overwrite-a-graph-written-by-a-newer-build.md",
+      "at": "2026-12-01T02:01:29.187Z",
+      "by": "maestro-mgr-d285e050"
+    },
+    {
+      "kind": "ack",
+      "id": "r012",
+      "file": "inbox/r012-088-make-code-graph-work-on-the-worktree-it-runs-in-skip-the-unattended-update-there-and-refuse-to-overwrite-a-graph-written-by-a-newer-build.md",
+      "at": "2026-12-01T02:01:29.239Z",
       "by": "maestro-mgr-d285e050"
     }
   ]
