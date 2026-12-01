@@ -567,9 +567,21 @@
     }
   },
   "089-make-the-full-test-suite-green-on-macos-inside-the-claude-code-sandbox.md": {
-    "status": "ready",
+    "status": "done",
     "blockedBy": [
       "088-make-code-graph-work-on-the-worktree-it-runs-in-skip-the-unattended-update-there-and-refuse-to-overwrite-a-graph-written-by-a-newer-build.md"
+    ],
+    "epic": "concept-skills-auto-update",
+    "landing": {
+      "result": "merged",
+      "sha": "e99444e5b3faae5aaac152556a63fd9ba365b8de",
+      "at": "2026-12-01T03:28:16.576Z"
+    }
+  },
+  "090-skip-the-unattended-update-when-claude-is-not-logged-in.md": {
+    "status": "ready",
+    "blockedBy": [
+      "089-make-the-full-test-suite-green-on-macos-inside-the-claude-code-sandbox.md"
     ],
     "epic": "concept-skills-auto-update"
   }

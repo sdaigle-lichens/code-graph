@@ -464,6 +464,21 @@
       "file": "inbox/r012-088-make-code-graph-work-on-the-worktree-it-runs-in-skip-the-unattended-update-there-and-refuse-to-overwrite-a-graph-written-by-a-newer-build.md",
       "at": "2026-12-01T02:01:29.239Z",
       "by": "maestro-mgr-d285e050"
+    },
+    {
+      "kind": "report",
+      "id": "r013",
+      "task": "089-make-the-full-test-suite-green-on-macos-inside-the-claude-code-sandbox.md",
+      "file": "inbox/r013-089-make-the-full-test-suite-green-on-macos-inside-the-claude-code-sandbox.md",
+      "at": "2026-12-01T03:27:45.052Z",
+      "from": "concept-skills-auto-update-089"
+    },
+    {
+      "kind": "ack",
+      "id": "r013",
+      "file": "inbox/r013-089-make-the-full-test-suite-green-on-macos-inside-the-claude-code-sandbox.md",
+      "at": "2026-12-01T03:27:56.591Z",
+      "by": "maestro-mgr-d285e050"
     }
   ]
 }
