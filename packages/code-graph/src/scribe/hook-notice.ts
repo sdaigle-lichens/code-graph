@@ -12,6 +12,7 @@ import {
   ensureStateIgnore,
   gitText,
   HELD_NOTICE_FILE,
+  LOGIN_NOTICE_FILE,
   RENAME_NOTICE_FILE,
   trackedStateFiles,
   UNTRACK_NOTICE_FILE,
@@ -71,6 +72,11 @@ export function takeRenameNotice(allowed: boolean, root: string, stateDir: strin
 /** Whether this stop may say that every concept behind HEAD is held back (recorded as for the rename question). */
 export function takeHeldBackNotice(allowed: boolean, root: string, stateDir: string, dbName?: string): boolean {
   return allowed && takeOncePerHead(root, stateDir, HELD_NOTICE_FILE, dbName);
+}
+
+/** Whether this stop may say that the unattended update was skipped for a claude that is not logged in. */
+export function takeLoginNotice(allowed: boolean, root: string, stateDir: string, dbName?: string): boolean {
+  return allowed && takeOncePerHead(root, stateDir, LOGIN_NOTICE_FILE, dbName);
 }
 
 /**

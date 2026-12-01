@@ -20,6 +20,8 @@ export const UNTRACK_NOTICE_FILE = ".update-skills.tracked";
 export const RENAME_NOTICE_FILE = ".refresh-skills.renames";
 /** The HEAD at which the hook last said that every concept behind HEAD is held back for another worktree. */
 export const HELD_NOTICE_FILE = ".update-skills.held";
+/** The HEAD at which the hook last said that the unattended update was skipped because claude is not logged in. */
+export const LOGIN_NOTICE_FILE = ".update-skills.login";
 
 /** The SKILL.md files the staged drafts of an update run were written against (`update-staging.ts`). */
 export const BASELINE_FILE = ".update-skills.baseline.json";
@@ -40,6 +42,7 @@ export function stateIgnorePatterns(dbName: string = "graph.db"): string[] {
     `/${UNTRACK_NOTICE_FILE}`,
     `/${RENAME_NOTICE_FILE}`,
     `/${HELD_NOTICE_FILE}`,
+    `/${LOGIN_NOTICE_FILE}`,
     "/.refresh-skills.lock*",
     "/update-staging/",
     "/update-skills-report.md",
@@ -57,6 +60,7 @@ const ROOT_STATE_PATTERNS = [
   `/${UNTRACK_NOTICE_FILE}`,
   `/${RENAME_NOTICE_FILE}`,
   `/${HELD_NOTICE_FILE}`,
+  `/${LOGIN_NOTICE_FILE}`,
   "/.refresh-skills.lock",
   "/ambiguous-renames.json",
   "/update-skills-report.md",

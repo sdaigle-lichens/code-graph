@@ -43,7 +43,7 @@ export function resetStaging(dir: string): void {
 }
 
 /** Removes the staging directory and the record of the SKILL.md files its drafts were written against. */
-function removeStaging(dir: string): void {
+export function removeStaging(dir: string): void {
   rmSync(baselinePathFor(dir), { force: true });
   removeTree(dir);
 }
