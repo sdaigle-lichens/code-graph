@@ -40,6 +40,7 @@ import {
   type RefusedWrite,
   installStaged,
   nodeCli,
+  removeStaging,
   resetStaging,
   SANDBOXED_RUNNER,
   snapshotBaselines,
@@ -58,7 +59,7 @@ import {
   type RunSnapshot,
 } from "./update-commit.js";
 import { ensureStateIgnore, STATE_IGNORE_FILE, trackedStateFiles, untrackCommand } from "./state-ignore.js";
-import { takeHeldBackNotice, takeUntrackNotice } from "./hook-notice.js";
+import { takeHeldBackNotice, takeLoginNotice, takeUntrackNotice } from "./hook-notice.js";
 import { UNATTENDED_ROOT_ENV } from "./unattended-guard.js";
 import { HOOK_TIMEOUT_SECONDS, LOCK_FILE, releaseLock, takeLock } from "./skill-refresh.js";
 
@@ -271,9 +272,27 @@ export type UpdateState = {
   heldBack?: string[];
   /** Hook runs: the ids of those concepts; the runner installs and stamps nothing staged for them. */
   heldBackConcepts?: string[];
+  /** Hook runs: the run was skipped, not incomplete: `claude -p` reported that it is not logged in. */
+  skipped?: "not-logged-in";
   /** Hook runs: the line saying git failed during that check. */
   heldBackNote?: string;
 };
+
+/** The hook's one line for a skipped run: the cause and the three fixes. */
+export const NOT_LOGGED_IN_LINE =
+  `code-graph: the unattended update-concept-skills run was skipped because claude is not logged in ` +
+  `(nothing was changed). Log in, run \`claude setup-token\` for a container, or set ${AUTO_UPDATE_ENV}=0.`;
+
+/**
+ * Whether a finished `claude -p` is the not-logged-in refusal: a failed exit whose short output says so.
+ * The output is only matched, never stored or printed, so a token can not leak through this check. A
+ * long output is a session that did work, not the refusal.
+ */
+export function claudeNotLoggedIn(r: { code: number | null; stdout: string; stderr: string }): boolean {
+  if (r.code === null || r.code === 0) return false;
+  const text = `${r.stdout}\n${r.stderr}`;
+  return text.length <= 500 && /not logged in/i.test(text);
+}
 
 export type ClaimResult = { claimed: true; token: string; state: UpdateState } | { claimed: false; reason: string };
 
@@ -295,6 +314,8 @@ export type UpdateTrigger = {
   reportPath?: string;
   /** A hook-started run that finished since the last stop, announced once. */
   finished?: { exitCode: number | null; reportPath: string; complete?: boolean; commit?: string; uncommitted?: string };
+  /** A hook-started run that was skipped (claude not logged in), told once per HEAD. */
+  skipped?: "not-logged-in";
   /** Git tracks state files: the command (and where to run it) that untracks them. Told once per HEAD. */
   untrack?: { command: string; root: string };
   /** One line per behind concept held back for another worktree's branch (`holdBackConcepts`). */
@@ -429,7 +450,8 @@ export function finishUpdateRun(
   now: number = Date.now(),
   complete?: boolean,
   refused?: string,
-  commit?: CommitOutcome
+  commit?: CommitOutcome,
+  skipped?: UpdateState["skipped"]
 ): boolean {
   const state = readUpdateState(stateDir);
   if (!state || state.finishedAt !== undefined) return false;
@@ -437,6 +459,7 @@ export function finishUpdateRun(
     ...state,
     finishedAt: now,
     exitCode,
+    ...(skipped ? { skipped } : {}),
     ...(complete !== undefined ? { complete } : {}),
     ...(refused ? { refused } : {}),
     ...(commit ? ("sha" in commit ? { commit: commit.sha } : { uncommitted: commit.reason }) : {}),
@@ -551,22 +574,32 @@ export function spawnDetachedRunner(launch: UpdateLaunch): void {
 }
 
 /** Tells a later stop, once, that a hook-started run finished (taken under the lock; skipped when it is held). */
-function takeFinishedAnnouncement(stateDir: string, root: string): UpdateTrigger["finished"] | undefined {
+function takeFinishedAnnouncement(
+  stateDir: string,
+  root: string,
+  allowed: boolean,
+  dbName: string
+): { finished?: UpdateTrigger["finished"]; skipped?: UpdateTrigger["skipped"] } {
   const state = readUpdateState(stateDir);
-  if (!state || state.by !== "hook" || state.finishedAt === undefined || state.announced) return undefined;
+  if (!state || state.by !== "hook" || state.finishedAt === undefined || state.announced) return {};
+  // A skipped run is told once per HEAD, and only to a stop a person can answer (that stop is not spent otherwise).
+  if (state.skipped && !allowed) return {};
   const lockPath = join(stateDir, LOCK_FILE);
   const token = takeLock(lockPath);
-  if (!token) return undefined;
+  if (!token) return {};
   try {
     const fresh = readUpdateState(stateDir);
-    if (!fresh || fresh.startedAt !== state.startedAt || fresh.announced) return undefined;
+    if (!fresh || fresh.startedAt !== state.startedAt || fresh.announced) return {};
     writeUpdateState(stateDir, { ...fresh, announced: true });
+    if (fresh.skipped) return takeLoginNotice(allowed, root, stateDir, dbName) ? { skipped: fresh.skipped } : {};
     return {
-      exitCode: fresh.exitCode ?? null,
-      reportPath: relative(root, join(stateDir, UPDATE_REPORT_FILE)),
-      ...(fresh.complete !== undefined ? { complete: fresh.complete } : {}),
-      ...(fresh.commit ? { commit: fresh.commit } : {}),
-      ...(fresh.uncommitted ? { uncommitted: fresh.uncommitted } : {}),
+      finished: {
+        exitCode: fresh.exitCode ?? null,
+        reportPath: relative(root, join(stateDir, UPDATE_REPORT_FILE)),
+        ...(fresh.complete !== undefined ? { complete: fresh.complete } : {}),
+        ...(fresh.commit ? { commit: fresh.commit } : {}),
+        ...(fresh.uncommitted ? { uncommitted: fresh.uncommitted } : {}),
+      },
     };
   } finally {
     releaseLock(lockPath, token);
@@ -599,7 +632,9 @@ export async function maybeStartUpdate(cwd: string, deps: TriggerDeps = {}): Pro
   if (Object.keys(config.concepts).length === 0) return none("no concepts configured");
   const root = config.configRoot;
   const stateDir = dirname(dbPathFor(config));
-  const finished = existsSync(stateDir) ? takeFinishedAnnouncement(stateDir, root) : undefined;
+  const { finished, skipped } = existsSync(stateDir)
+    ? takeFinishedAnnouncement(stateDir, root, deps.noticesAllowed ?? true, basename(dbPathFor(config)))
+    : {};
   const command = takeUntrackNotice(
     deps.noticesAllowed ?? true,
     root,
@@ -607,7 +642,11 @@ export async function maybeStartUpdate(cwd: string, deps: TriggerDeps = {}): Pro
     stateDirs(root, stateDir),
     basename(dbPathFor(config))
   );
-  const extra = { ...(finished ? { finished } : {}), ...(command ? { untrack: { command, root } } : {}) };
+  const extra = {
+    ...(finished ? { finished } : {}),
+    ...(skipped ? { skipped } : {}),
+    ...(command ? { untrack: { command, root } } : {}),
+  };
 
   const interval = intervalMs(deps.intervalMinutes, env);
   const busy = updateBusy(readUpdateState(stateDir), now, interval);
@@ -698,6 +737,7 @@ export function updateHookMessage(t: UpdateTrigger, env: NodeJS.ProcessEnv = pro
         `report in ${t.finished.reportPath}. ${result}`
     );
   }
+  if (t.skipped) lines.push(NOT_LOGGED_IN_LINE);
   if (t.started) {
     lines.push(
       `code-graph: ${t.concepts.length} concept skill(s) behind HEAD (${t.concepts.join(", ")}); ` +
@@ -836,6 +876,8 @@ export async function runUpdate(
   let result: { code: number | null; stdout: string; stderr: string } = { code: null, stdout: "", stderr: "" };
   let install: InstallResult = { complete: false, lines: [] };
   let runFailure: string | null = null;
+  /** Set when `claude -p` reported it is not logged in: the run is a skip, neither complete nor incomplete. */
+  let skipped: UpdateState["skipped"];
   /** What the run may write and what was uncommitted before it; taken before anything is written. */
   let snapshot: RunSnapshot = { blocked: "the run ended before it recorded the state of the tree" };
   /** Every concept the run was for or wrote to: their files are the ones it may commit. */
@@ -928,6 +970,16 @@ export async function runUpdate(
           result = { code: null, stdout: "", stderr: (err as Error).message };
         }
       }
+      // claude is not logged in: a skip. Nothing is installed, stamped or committed, and the state ends clean.
+      if (claudeNotLoggedIn(result)) {
+        skipped = "not-logged-in";
+        try {
+          removeStaging(stagingDir);
+        } catch {
+          // an unremovable staging dir is reset by the next run
+        }
+        stagedByThisRun = false;
+      }
       // Before anything is installed, the record is written again from memory, so one deleted or rewritten
       // while the session ran is not trusted. Only a concept the run's config did not declare is added, and
       // only to the file, for a later `--install-staged`: its bytes are read after the session, so the
@@ -941,7 +993,16 @@ export async function runUpdate(
       }
       // Install what the session staged (still holding the lock: the heartbeat runs until the end).
       let installConfig: ReturnType<typeof tryLoadConfig> = null;
-      if (refusedStaging) {
+      if (skipped) {
+        install = {
+          complete: false,
+          lines: [
+            "## Skipped",
+            "",
+            `- claude is not logged in, so nothing was staged, installed, stamped or committed; log in, run \`claude setup-token\` for a container, or set ${AUTO_UPDATE_ENV}=0`,
+          ],
+        };
+      } else if (refusedStaging) {
         install = {
           complete: false,
           refused: [refusedStaging],
@@ -1015,7 +1076,7 @@ export async function runUpdate(
         : []),
       `- trigger: ${AUTO_UPDATE_OFF_HINT}; until then, a stop with a concept behind HEAD may start a token-spending run (at most one per interval)`,
       `- claude exit: ${noSession ? "not started (every concept was stamped without a session)" : (result.code ?? "did not start")}`,
-      `- result: ${isComplete() ? "complete" : 'INCOMPLETE (see "Installed by the runner" and "To finish")'}`,
+      `- result: ${skipped ? "SKIPPED (claude is not logged in; nothing was changed)" : isComplete() ? "complete" : 'INCOMPLETE (see "Installed by the runner" and "To finish")'}`,
       ...(install.refused && install.refused.length > 0
         ? [
             `- sandboxed: the hook runner was sandboxed; writes refused: ${install.refused
@@ -1023,16 +1084,20 @@ export async function runUpdate(
               .join(", ")}`,
           ]
         : []),
-      "sha" in committed
-        ? `- commit: ${committed.sha} ${committed.subject} (${committed.files.length} file(s))`
-        : `- changes are left uncommitted (review with git diff) because ${committed.reason}`,
+      ...(skipped
+        ? []
+        : [
+            "sha" in committed
+              ? `- commit: ${committed.sha} ${committed.subject} (${committed.files.length} file(s))`
+              : `- changes are left uncommitted (review with git diff) because ${committed.reason}`,
+          ]),
       ...untrackReportLines(configRoot, stateDir, config ? basename(dbPathFor(config)) : undefined),
       ``,
       ...install.lines,
       ``,
-      ...(noSession ? [] : [`## Session report`, ``, result.stdout.trim() || "(no output)"]),
+      ...(noSession || skipped ? [] : [`## Session report`, ``, result.stdout.trim() || "(no output)"]),
     ];
-    if (result.code !== 0 && result.stderr.trim()) {
+    if (!skipped && result.code !== 0 && result.stderr.trim()) {
       lines.push("", "## stderr (last lines)", "", ...result.stderr.trim().split("\n").slice(-20));
     }
     const reportPath = join(stateDir, UPDATE_REPORT_FILE);
@@ -1040,7 +1105,7 @@ export async function runUpdate(
       const pending = pendingRenamesLines(stateDir, configRoot, command);
       if (pending.length > 0) lines.push("", ...pending);
       // Last in the report: what a person still has to do.
-      if (!isComplete()) {
+      if (!isComplete() && !skipped) {
         try {
           const current = tryLoadConfig(root);
           const toFinish = await toFinishSection({
@@ -1071,7 +1136,15 @@ export async function runUpdate(
   } finally {
     clearInterval(heartbeat);
     try {
-      finishUpdateRun(stateDir, result.code, Date.now(), isComplete(), runFailure ?? undefined, committed);
+      finishUpdateRun(
+        stateDir,
+        result.code,
+        Date.now(),
+        skipped && !runFailure ? undefined : isComplete(),
+        runFailure ?? undefined,
+        skipped ? undefined : committed,
+        skipped
+      );
     } catch (err) {
       const stateFailure = refusedText(err, join(stateDir, UPDATE_STATE_FILE));
       runFailure = runFailure ? `${runFailure}; ${stateFailure}` : stateFailure;

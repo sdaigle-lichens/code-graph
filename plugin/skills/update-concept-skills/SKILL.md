@@ -115,6 +115,9 @@ concept list (`create-concept-skills`) always ask the user; this mode never crea
   since its last update; those are left out of your concept scope. The runner never installs a draft over a
   SKILL.md edited while you ran: that concept is left to finish (the draft is kept). One it holds no record
   for is installed, and the report says its stale-draft check was skipped.
+  If `claude` is not logged in the runner ends the run as a skip (report `result: SKIPPED`), never an
+  incomplete run: nothing is installed, stamped or committed, and the hook says so once per HEAD. You will
+  never see this case yourself (no session did any work); a skipped run needs no "To finish".
 - **Finishing an earlier incomplete run** (a normal session, never the hook's run). Install a staged
   draft with `cg refresh-skills --install-staged <concept>`, only when the draft is complete, then run the
   stamp, `extract` and `apply` it names. Exit 9 = the write was refused (the sandbox protects

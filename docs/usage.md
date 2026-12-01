@@ -191,9 +191,9 @@ someone applies it, but the hook asks only once per HEAD, and only a stop somebo
 **Notices for a person**); `refresh-skills` run by hand names it every time. Measured on a copy of a 16-concept repo (0.3.30): 0.07 s with no change,
 about 15 s to refresh 11 concepts (about 1.4 s per concept).
 
-**Notices for a person (0.3.52).** Three hook messages are meant for you: the rename question above, the
-command that untracks state files and, since 0.3.55, the concepts held back when they leave no update run to
-start (both below). Each is shown at most **once per HEAD** (a later stop at a new commit may show it again;
+**Notices for a person (0.3.52).** Four hook messages are meant for you: the rename question above, the
+command that untracks state files, since 0.3.55 the concepts held back when they leave no update run to
+start, and the skip of a run whose claude is not logged in (all below). Each is shown at most **once per HEAD** (a later stop at a new commit may show it again;
 the records are `.refresh-skills.renames`, `.update-skills.tracked` and `.update-skills.held` beside the
 lock) and never at a stop nobody can answer: a **SubagentStop**; a hook input with an `agent_id` (a
 subagent) or `permission_mode: "dontAsk"`; an unattended update run; or a non-interactive session
@@ -263,6 +263,18 @@ was left uncommitted (see "The commit" below). No run starts when:
 - `CODE_GRAPH_AUTO_UPDATE=0` (also `false`, `off`, `no`), or the hook runs inside an unattended run
   (`CODE_GRAPH_UNATTENDED=1`);
 - every concept behind HEAD is held back for another worktree (below).
+
+**`claude` is not logged in.** A hook-started run whose `claude -p` exits non-zero with the short output
+`Not logged in` (a Docker worker, a machine never logged in) ends as a **skip**, not an incomplete run: the
+runner removes its staging directory and installs, stamps and commits nothing, the report says
+`result: SKIPPED`, the lock is released and there is no "To finish" section. The detection is made on the
+finished `claude -p` (its output is matched and never stored or printed; no credential file is read, and a
+token in the environment such as `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` counts as logged in because
+`claude` decides). The next stop that can answer says one line: the run was skipped because claude is not
+logged in, with the fixes (log in, `claude setup-token` for a container, or `CODE_GRAPH_AUTO_UPDATE=0`), at
+most once per HEAD (record `.update-skills.login`, never at a SubagentStop). The minimum interval still
+counts from the skipped run's start. A missing `claude` CLI, a linked worktree and a session's own run
+behave as before.
 
 **Held back for another worktree (0.3.55).** Before a hook-started run claims its concepts, the hook lists
 the repository's worktrees (`git worktree list --porcelain`, read-only). For every other worktree with a
