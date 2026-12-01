@@ -37,6 +37,10 @@ function projectCopy(): string {
   return d;
 }
 
+// heldOpen reads /proc/self/fd, which Linux has and macOS does not: the two handle-release tests that need it are
+// skipped there (only there), and run on Linux.
+const HAS_PROC_FD = fs.existsSync("/proc/self/fd");
+
 /** Does this process hold an open descriptor on the file? */
 function heldOpen(file: string): boolean {
   const real = fs.realpathSync(file);
@@ -270,7 +274,7 @@ describe("delete concept", () => {
 });
 
 describe("store handle lifecycle", () => {
-  it("holds the db while reading and releases it on closeAllStores", () => {
+  it.skipIf(!HAS_PROC_FD)("holds the db while reading and releases it on closeAllStores", () => {
     const d = projectCopy();
     const db = path.join(d, "scribe-output/graph.db");
     graphStatus(d);
@@ -279,7 +283,7 @@ describe("store handle lifecycle", () => {
     expect(heldOpen(db)).toBe(false);
   });
 
-  it("switching to another project closes the previous project's handle", () => {
+  it.skipIf(!HAS_PROC_FD)("switching to another project closes the previous project's handle", () => {
     const a = projectCopy();
     const b = projectCopy();
     graphStatus(a);

@@ -14,6 +14,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import type { ScribeConfig } from "../config.js";
+import { removeTree } from "../remove-tree.js";
 import {
   findConceptSkill,
   isWriteBlocked,
@@ -44,7 +45,7 @@ export function resetStaging(dir: string): void {
 /** Removes the staging directory and the record of the SKILL.md files its drafts were written against. */
 function removeStaging(dir: string): void {
   rmSync(baselinePathFor(dir), { force: true });
-  rmSync(dir, { recursive: true, force: true });
+  removeTree(dir);
 }
 
 /** The manifest's entries; null when it is missing or not `{ concepts: [{ id, action }] }`. */

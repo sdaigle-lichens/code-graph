@@ -656,6 +656,32 @@ describe("refresh-skills: lock ownership", () => {
     );
   });
 
+  it("a takeover gate a crashed taker left behind does not block a stale lock forever", () => {
+    const lock = path.join(tmp, ".refresh-skills.lock");
+    fs.writeFileSync(lock, "dead-run");
+    fs.utimesSync(lock, staleDate(), staleDate());
+    const gate = `${lock}.takeover`;
+    fs.writeFileSync(gate, "crashed-taker");
+    fs.utimesSync(gate, staleDate(), staleDate());
+    const mine = takeLock(lock);
+    assert.ok(mine, "an old gate is removed and the stale lock is taken");
+    assert.equal(fs.readFileSync(lock, "utf8"), mine);
+    assert.equal(fs.existsSync(gate), false, "the gate is released");
+    releaseLock(lock, mine);
+    assert.deepEqual(fs.readdirSync(tmp), [], "no helper files left behind");
+  });
+
+  it("a fresh takeover gate (another taker is at work) makes a stale lock wait", () => {
+    const lock = path.join(tmp, ".refresh-skills.lock");
+    fs.writeFileSync(lock, "dead-run");
+    fs.utimesSync(lock, staleDate(), staleDate());
+    const gate = `${lock}.takeover`;
+    fs.writeFileSync(gate, "other-taker");
+    assert.equal(takeLock(lock), null, "the other taker owns the takeover");
+    assert.equal(fs.readFileSync(lock, "utf8"), "dead-run", "the stale lock is left alone");
+    assert.equal(fs.readFileSync(gate, "utf8"), "other-taker", "the other taker's gate is left alone");
+  });
+
   it("two concurrent refresh-skills runs never both apply", async () => {
     applied(["guide"]);
     write(GUIDE_SKILL, skillBody("guide", " Edited."));

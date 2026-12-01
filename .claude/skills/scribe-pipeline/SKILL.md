@@ -3,8 +3,8 @@ name: scribe-pipeline
 description: How the code-graph write path works — extract a concept to an .ast.json, apply it into the SQLite store with drift detection, and ingest the concept's SKILL.md as a doc vertex. Read before changing packages/code-graph/src/scribe.
 metadata:
   type: concept-skill
-  version: "1.21"
-  last-update: fd976e1a9186bbe200a9249060f22de92bf671ce
+  version: "1.22"
+  last-update: 5599d48e7677da22b7112b8a81c1c95da1083550
 ---
 
 # Scribe pipeline
@@ -30,10 +30,11 @@ The read path (`src/query/`) is the `code-graph-search` skill's concern.
 | `scribe/update-staging.ts` | staged install: the session writes SKILL.md files and `manifest.json` under `scribe-output/update-staging/`; `installStaged` copies them into place, stamps them (`--bump minor`, `initial` for a created one, `--reviewed` for stamp-only), stamps the runner's `selfStamped` concepts (`--bump minor --reviewed`, no staged file), re-applies their docs, and advances the repo-level record only when every entry succeeded. When the install does not complete it also undeclares a concept the run created (`configBefore`). a manifest entry for a `heldBack` concept (task 087) is skipped: its staged draft is removed and the note `<id> held back: staged draft not installed` is added, not an incomplete run; `refusedWriteIn` reads an EPERM/EROFS/EACCES path out of a child's output; a refused write makes the run INCOMPLETE. `installStaged` returns `unfinished` (per concept the step left: `revise`, `install`, `stamp`, `reviewed`, `refresh`) and `toFinishSection` turns it into the report's "To finish" section (0.3.49). `installStagedDraft` (`refresh-skills --install-staged <concept> [--print]`, 0.3.52) writes one staged draft over its SKILL.md and prints the stamp, extract and apply to run next; it stamps nothing itself. A refused write exits 9 and names the Write-tool fallback. `handBump` picks `initial` or `minor` for a concept finished by hand, shared by `installStagedDraft` and `toFinishSection`; `followUps` builds the command list. The stale-draft record (0.3.53) is `.update-skills.baseline.json` (`baselinePathFor`: beside `update-staging/`, never inside it): `snapshotBaselines` hashes each declared SKILL.md, `writeStagedBaselines` writes the record; `runUpdate` writes it before the session and again from memory after, adding only concepts the run's config did not declare; `installStagedDraft` refuses a draft whose target changed since staging (`--print` too) and prints `stale-draft check skipped` without an entry; `removeStaging` removes the record with the directory; the runner's install checks each revised/created target against the in-memory record before copying (`baselineFor`, `wouldLoseChange`, 0.3.54), and `withCommand` names the run's command in failure details |
 | `scribe/update-fixture.ts` | test-only helpers for the update-run tests (`update-run`, `update-staging`, `update-probes`, `update-recovery`, `update-commit*`, `update-node-command`, `update-command-guardrails`, `update-command-form`, `update-baseline`, `update-baseline-session`, `update-holdback`, `update-worktree-holdback`, `update-install-handmerge`, `update-holdback-edges`, `update-io` `.test.ts`): `buildBehindProject` (a throwaway git project whose concepts are behind HEAD; built once per file through `fromSnapshot`, keyed by its `BehindOptions`, so a new build input goes in `BehindOptions`), `fakeClaudeOnPath`, `stageSkill`/`writeManifest`, `cleanEnv` (drops the `CODE_GRAPH_*` update variables). Runs the built `dist/cli.js` (`assertDist`) |
 | `scribe/update-commit-fixture.ts` | test-only helpers shared by the split `update-commit.test.ts`, `update-commit-refused.test.ts` and `update-commit-state.test.ts` (task 084): `REVISED`, `ALPHA_PATH`, `RUN_FILES`, `session` (a fake `claude` that stages), `commitHelpers(getRoot)` (`runOnce`, `head`, `staged`, `trackScribeOutput`, `assertUncommitted`). New shared commit helpers go here |
+| `src/remove-tree.ts` | `removeTree(dir)`: recursive removal that reports the entry it could not remove on every platform. `rmSync` recursive reports a refused child as its own errno on Linux but as ENOTEMPTY for the parent on macOS, so on ENOTEMPTY it retries entry by entry and the refused unlink/rmdir throws its own errno (what `isWriteBlocked` classifies). Used by the staging and prompt-dir cleanup: `removeStaging` (`scribe/update-staging.ts`) and `freshPromptDir` (`scout/run.ts`); use it wherever cleanup classifies an errno |
 | `src/fixture-snapshot.ts` | test-only `fromSnapshot(key, dest, build)`: runs `build` once per process per `key`, then copies the result into each `dest` (a `dest` that already holds files is built in place, never cached; a result holding its own absolute path throws). The key must name everything `build` depends on |
 | `scribe/pending-renames.ts` | the ambiguous renames `apply --approve-unambiguous-renames` left unapplied, in `scribe-output/ambiguous-renames.json`; `pendingRenamesSection(stateDir, configRoot, command)` lists them in each update report until settled (`command`: the run's form, 0.3.54) |
 | `scribe/read-only-git.ts` | `code-graph git diff\|log\|show [args...]`: runs git with no shell and refuses `--output` / `--output=` (exit 1, nothing written); `gitSafeEnv` removes the program-running `GIT_*` variables (`GIT_EXTERNAL_DIFF`, `GIT_PAGER`, `GIT_CONFIG_*`, `GIT_SSH*`, ...) first; the only history read the headless run is allowed |
-| `scribe/skill-refresh.ts` | `refresh-skills [--hook] [--json]`: finds applied concepts whose SKILL.md changed, runs `extract` + `apply --defer-renames` per concept as child CLI processes under a lock, builds the hook's `systemMessage` (`gateRenameNotice` drops the deferred lines unless `takeRenameNotice` allows them at this HEAD); owns `HOOK_TIMEOUT_SECONDS` (120), `takeLock`/`releaseLock`, exports `LOCK_FILE` (the lock the update run shares), and re-exports `EXIT_RENAMES_DEFERRED` (10, defined in `scribe/exit-codes.ts`). Run by `plugin/hooks/hooks.json` on Stop/SubagentStop; silent and writes nothing when `inLinkedWorktree(cwd)` (task 088) |
+| `scribe/skill-refresh.ts` | `refresh-skills [--hook] [--json]`: finds applied concepts whose SKILL.md changed, runs `extract` + `apply --defer-renames` per concept as child CLI processes under a lock, builds the hook's `systemMessage` (`gateRenameNotice` drops the deferred lines unless `takeRenameNotice` allows them at this HEAD); owns `HOOK_TIMEOUT_SECONDS` (120), `takeLock`/`releaseLock` (a stale lock is replaced in place, takeovers gated by `<lock>.takeover`), exports `LOCK_FILE` (the lock the update run shares), and re-exports `EXIT_RENAMES_DEFERRED` (10, defined in `scribe/exit-codes.ts`). Run by `plugin/hooks/hooks.json` on Stop/SubagentStop; silent and writes nothing when `inLinkedWorktree(cwd)` (task 088) |
 | `scribe/exit-codes.ts` | shared exit codes with no imports: `EXIT_RENAMES_DEFERRED` (10), `EXIT_UPDATE_NOT_CLAIMED` (14: `--claim-update` refused, not an error); `apply.ts` reads it from here so the write path never imports the hook module |
 | `scribe/bootstrap.ts` | schema (`SCHEMA_VERSION`), the single `search_fts` table, `rebuildSearchIndex` (stamps `meta.fts_format` = `FTS_FORMAT`), `ensureSearchIndexFormat` (one-time reindex used by `search`); the newer-store refusal: `assertStoreNotNewer` / `NewerStoreError`, and `openStoreOrExit` (exit 3), which every store command opens through (see Gotchas) |
 | `scribe/db.ts` | `resolveDbPath` (`dbPath` override; delegates to `dbPathFor(cfg)` in `config.ts`, the sqlite-free store-path rule that hook-path code calls directly), cached store handles; `getStore` sets `PRAGMA busy_timeout` before `PRAGMA journal_mode = WAL` (the WAL switch itself fails while another process closes the store), so keep that order |
@@ -85,8 +86,10 @@ The read path (`src/query/`) is the `code-graph-search` skill's concern.
   counted archived vertices); re-ingest it by hand with `extract` + `apply`. Each concept runs as a child process so
   extract/apply's stdout and `process.exit` never reach the hook's JSON stdout. Lock
   `.refresh-skills.lock` sits next to `graph.db`: `takeLock` returns an owner token (the file's content),
-  takes a lock older than `HOOK_TIMEOUT_SECONDS` over by an atomic rename (one racer wins; a fresh file
-  moved by mistake is linked back), and `releaseLock` deletes only a lock holding its own token. Keep
+  replaces a lock older than `HOOK_TIMEOUT_SECONDS` in place (one rename over it, so the lock path never empties).
+  Takeovers are serialised by a `<lock>.takeover` gate created with wx: only its holder re-checks the age and
+  replaces the lock; losers return null. A gate older than one timeout (a crashed taker's) is removed and retried.
+  `releaseLock` deletes only a lock holding its own token. Keep
   that constant equal to the `timeout` in `plugin/hooks/hooks.json`.
 - **Linked worktree (task 088, 0.3.56).** `refresh-skills --hook` returns before any refresh, prints nothing and writes nothing when its
   cwd is inside a linked git worktree (`inLinkedWorktree` over `checkoutOf`, `skills/state.ts`); `maybeStartUpdate` returns `none` there
@@ -245,11 +248,12 @@ The read path (`src/query/`) is the `code-graph-search` skill's concern.
 - `extract.ts` caches one ts-morph `Project` per tsconfig path for the life of the process and never
   refreshes it from disk. Fine for the CLI; a long-lived caller must call `clearProjectCache()` before
   re-extracting edited sources.
-- Known limitation (`refresh-skills` lock, `takeLock`/`releaseLock`): each rename is atomic, but the
-  link-back that restores a lock moved aside by mistake is not. In the gap between that rename and the
-  link-back a third run can create the lock; the link-back then fails and the moved file is deleted, so
-  two runs can both believe they hold it and apply the same concept. It needs a stale lock and three
-  racing runs inside that window. Not fixed: do not treat the lock as a guarantee of exclusion.
+- `removeTree` (`src/remove-tree.ts`) instead of `rmSync(dir, { recursive: true })` wherever cleanup classifies the
+  errno: on macOS the recursive call throws ENOTEMPTY for a child it could not remove, hiding the EACCES/EPERM.
+- Known limit (`refresh-skills` lock, `takeLock`): a crashed taker's `<lock>.takeover` gate is removed once a full
+  timeout old. Two takers that find that gate stale in the same instant can both remove and re-create it, so both may
+  replace the lock and both return a token. It needs a crashed gate and a race inside that instant. Not fixed: do not
+  treat the lock as a guarantee of exclusion.
 - `pnpm format` rewrites bodies, changing `contentHash` and marking enrichment stale: re-graph after.
 - Which store and ast.json a write touches follows the project root (`--root`, then `$CLAUDE_PROJECT_DIR`,
   then cwd; see `concept-skills-layer`, Project root). From a session whose cwd is another checkout, pass
