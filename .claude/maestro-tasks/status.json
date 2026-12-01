@@ -584,11 +584,10 @@
       "089-make-the-full-test-suite-green-on-macos-inside-the-claude-code-sandbox.md"
     ],
     "epic": "concept-skills-auto-update",
-    "unmerged": true,
     "landing": {
-      "result": "refused",
-      "reason": "the main checkout (/Users/samueldaigle/Documents/gits/code-graph) has uncommitted changes to 5 tracked path(s) (e.g. .claude/maestro.json) — commit, stash or discard them first (Maestro's .claude/maestro-tasks/ and .claude/epics/ files do not count)",
-      "at": "2026-12-01T14:23:22.476Z"
+      "result": "merged",
+      "sha": "5e66b1a2d11255ff28f925c80da86bcf8d60f3d4",
+      "at": "2026-12-01T14:24:47.758Z"
     }
   }
 }
