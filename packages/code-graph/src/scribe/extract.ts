@@ -12,7 +12,14 @@ import { minimatch } from "minimatch";
 import { loadConfig } from "../config.js";
 import { reportAndThrow } from "../concept-batch.js";
 import { scanConceptFiles } from "./unextracted.js";
-import { extractDocsOnly, isDocsOnly, readConceptSkill, sha256hex, writeAstOutput } from "./ast-output.js";
+import {
+  assertAstNotNewer,
+  extractDocsOnly,
+  isDocsOnly,
+  readConceptSkill,
+  sha256hex,
+  writeAstOutput,
+} from "./ast-output.js";
 import type { ScribeConfig } from "../config.js";
 import type { Edge, Vertex } from "../schema.js";
 
@@ -579,6 +586,7 @@ export async function extract(conceptName: string): Promise<void> {
     reportAndThrow(`error: concept "${conceptName}" not found in scribe.config.json`);
   }
 
+  assertAstNotNewer(config, conceptName); // before the compiler work; writeAstOutput checks again
   if (isDocsOnly(config, conceptName)) return extractDocsOnly(config, conceptName);
 
   const tsconfigPath = join(configRoot, config.tsconfig!);

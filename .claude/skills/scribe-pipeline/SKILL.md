@@ -3,8 +3,8 @@ name: scribe-pipeline
 description: How the code-graph write path works — extract a concept to an .ast.json, apply it into the SQLite store with drift detection, and ingest the concept's SKILL.md as a doc vertex. Read before changing packages/code-graph/src/scribe.
 metadata:
   type: concept-skill
-  version: "1.19"
-  last-update: 9680d923653ee989cabaaf8cdd5cfbb4fe8e3595
+  version: "1.20"
+  last-update: 4e8cebcf8c88495b208e6ae8491bf00b6f67cc8b
 ---
 
 # Scribe pipeline
@@ -19,7 +19,7 @@ The read path (`src/query/`) is the `code-graph-search` skill's concern.
 | --- | --- |
 | `concept-batch.ts` | batch forms of `extract`/`apply`/`drift` (`<concept>...` or `--all`): `resolveConceptArgs`, `runConceptBatch`, `batchFailureSummary`, `ReportedError`, `reportAndThrow`; loaded statically by `cli.ts`, so it imports nothing that touches the store or ts-morph |
 | `scribe/extract.ts` | ts-morph walk of the concept's globs; emits vertices and edges, never touches the store; caches one `Project` per tsconfig path per process, so a batch extract parses the tsconfig once |
-| `scribe/ast-output.ts` | reads the concept's SKILL.md, writes the `.ast.json`; `extractDocsOnly` for concepts with no code |
+| `scribe/ast-output.ts` | reads the concept's SKILL.md, writes the `.ast.json`; `extractDocsOnly` for concepts with no code; `assertAstNotNewer` refuses to overwrite a `.ast.json` written by a newer code-graph (task 088) |
 | `scribe/apply.ts` | upserts vertices/edges, runs drift detection, archives vertices that vanished, rebuilds FTS; modes: interactive rename prompt (`y`/`n`/skip-all), `--approve-drift`, `--dry-run` (exit 0, `--json`), `--defer-renames` (see Invariants), `--approve-unambiguous-renames` (see Invariants) |
 | `scribe/update-run.ts` | the unattended update-concept-skills run (task 078): the trigger `maybeStartUpdate` (`refresh-skills --hook` calls it after its refresh; one detached runner per start), the runner `runUpdate` (`refresh-skills --run-update <token>`), the claim/finish pair `claimUpdateRun` / `finishUpdateRun` / `finishSessionRun` (`refresh-skills --claim-update`, `--finish-update`), the state `.update-skills.json` and `.update-skills.head`, the report `update-skills-report.md`, the dontAsk allowlist `unattendedAllowedTools` and `READ_ONLY_GIT`, the prompt line `CLAIMED_BY_RUNNER`, and `unattendedCommand(cliScript, context)` (the one command text the prompt, the report's `code-graph command:` and `code-graph command form:` lines, "To finish" and the repo-level stamp line use; `nodeWord` names Node as the plain `node` when `nodeOnPath` (PATH read with no shell and no `which`, real paths compared with `process.execPath`) finds the same binary, else its absolute path (0.3.49; plain `node` since 0.3.53); `cliRules` builds the Bash rules for it). The outer `finally` always releases the lock and writes `finishUpdateRun`, whatever the result. `CODE_GRAPH_UPDATE_MODEL` / `CODE_GRAPH_UPDATE_PLUGIN_DIR` pass `--model` / `--plugin-dir` to `claude -p`. The runner sets `CODE_GRAPH_UNATTENDED_ROOT` (the project) beside `CODE_GRAPH_UNATTENDED`. Before starting `claude`, `runUpdate` asks `selfStampable` (`skills/report.ts`, lazily imported; injectable as `selfStamp`) which concepts moved their SKILL.md with the code and takes them out of the session's scope (task 080, see Invariants). Imports no store, ts-morph or typescript |
 | `scribe/worktree-holdback.ts` | which behind concepts the hook leaves out because another worktree's branch changes them (task 087): `holdBackConcepts(config, concepts)` returns `{ held, lines, note? }`, runs read-only git, never throws; matches globs with `globPathspecs` (`skills/report.ts`), no second matcher. Imports no store, ts-morph or typescript |
@@ -33,7 +33,7 @@ The read path (`src/query/`) is the `code-graph-search` skill's concern.
 | `src/fixture-snapshot.ts` | test-only `fromSnapshot(key, dest, build)`: runs `build` once per process per `key`, then copies the result into each `dest` (a `dest` that already holds files is built in place, never cached; a result holding its own absolute path throws). The key must name everything `build` depends on |
 | `scribe/pending-renames.ts` | the ambiguous renames `apply --approve-unambiguous-renames` left unapplied, in `scribe-output/ambiguous-renames.json`; `pendingRenamesSection(stateDir, configRoot, command)` lists them in each update report until settled (`command`: the run's form, 0.3.54) |
 | `scribe/read-only-git.ts` | `code-graph git diff\|log\|show [args...]`: runs git with no shell and refuses `--output` / `--output=` (exit 1, nothing written); `gitSafeEnv` removes the program-running `GIT_*` variables (`GIT_EXTERNAL_DIFF`, `GIT_PAGER`, `GIT_CONFIG_*`, `GIT_SSH*`, ...) first; the only history read the headless run is allowed |
-| `scribe/skill-refresh.ts` | `refresh-skills [--hook] [--json]`: finds applied concepts whose SKILL.md changed, runs `extract` + `apply --defer-renames` per concept as child CLI processes under a lock, builds the hook's `systemMessage` (`gateRenameNotice` drops the deferred lines unless `takeRenameNotice` allows them at this HEAD); owns `HOOK_TIMEOUT_SECONDS` (120), `takeLock`/`releaseLock`, exports `LOCK_FILE` (the lock the update run shares), and re-exports `EXIT_RENAMES_DEFERRED` (10, defined in `scribe/exit-codes.ts`). Run by `plugin/hooks/hooks.json` on Stop/SubagentStop |
+| `scribe/skill-refresh.ts` | `refresh-skills [--hook] [--json]`: finds applied concepts whose SKILL.md changed, runs `extract` + `apply --defer-renames` per concept as child CLI processes under a lock, builds the hook's `systemMessage` (`gateRenameNotice` drops the deferred lines unless `takeRenameNotice` allows them at this HEAD); owns `HOOK_TIMEOUT_SECONDS` (120), `takeLock`/`releaseLock`, exports `LOCK_FILE` (the lock the update run shares), and re-exports `EXIT_RENAMES_DEFERRED` (10, defined in `scribe/exit-codes.ts`). Run by `plugin/hooks/hooks.json` on Stop/SubagentStop; silent and writes nothing when `inLinkedWorktree(cwd)` (task 088) |
 | `scribe/exit-codes.ts` | shared exit codes with no imports: `EXIT_RENAMES_DEFERRED` (10), `EXIT_UPDATE_NOT_CLAIMED` (14: `--claim-update` refused, not an error); `apply.ts` reads it from here so the write path never imports the hook module |
 | `scribe/bootstrap.ts` | schema (`SCHEMA_VERSION`), the single `search_fts` table, `rebuildSearchIndex` (stamps `meta.fts_format` = `FTS_FORMAT`), `ensureSearchIndexFormat` (one-time reindex used by `search`); the newer-store refusal: `assertStoreNotNewer` / `NewerStoreError`, and `openStoreOrExit` (exit 3), which every store command opens through (see Gotchas) |
 | `scribe/db.ts` | `resolveDbPath` (`dbPath` override; delegates to `dbPathFor(cfg)` in `config.ts`, the sqlite-free store-path rule that hook-path code calls directly), cached store handles; `getStore` sets `PRAGMA busy_timeout` before `PRAGMA journal_mode = WAL` (the WAL switch itself fails while another process closes the store), so keep that order |
@@ -88,6 +88,13 @@ The read path (`src/query/`) is the `code-graph-search` skill's concern.
   takes a lock older than `HOOK_TIMEOUT_SECONDS` over by an atomic rename (one racer wins; a fresh file
   moved by mistake is linked back), and `releaseLock` deletes only a lock holding its own token. Keep
   that constant equal to the `timeout` in `plugin/hooks/hooks.json`.
+- **Linked worktree (task 088, 0.3.56).** `refresh-skills --hook` returns before any refresh, prints nothing and writes nothing when its
+  cwd is inside a linked git worktree (`inLinkedWorktree` over `checkoutOf`, `skills/state.ts`); `maybeStartUpdate` returns `none` there
+  too. Interactive `refresh-skills` is unchanged.
+- **Extractor downgrade guard (task 088, 0.3.56).** `extract` never rewrites `<concept>.ast.json` whose `meta.extractor_version` is newer
+  than the running code-graph (`assertAstNotNewer`, also called by `writeAstOutput`). It prints two lines, writes nothing, throws
+  `ExtractorDowngradeError` (a `ReportedError`) and exits 15 (`EXIT_AST_WRITTEN_BY_NEWER`, `scribe/exit-codes.ts`). A batch extracts the
+  others first, then exits 15. Same or older, missing, unversioned or unparseable versions pass; a pre-release suffix is ignored.
 - `refresh-skills` is deliberately outside `STORE_COMMANDS` and `skippedForNoConcepts`:
   `refreshSkipReason` returns a silent skip for no config, no concepts, no tsconfig or no `node:sqlite`
   (checked with `isBuiltin`, before any store import), and a missing store is skipped too. `--hook` always
@@ -113,7 +120,7 @@ The read path (`src/query/`) is the `code-graph-search` skill's concern.
   rewrites each ast.json once. Guarded by `scribe/cross-concept-edges.test.ts`.
 - Batch (`cli.ts` `runForConcepts`): one name without `--all` runs the single-concept path unchanged;
   several names or `--all` (config order) run each concept, go on past a failure, then print
-  `<command>: N of M concept(s) failed: …` and exit 1. Batch `drift --json` passes `collect` to `apply`,
+  `<command>: N of M concept(s) failed: …` and exit 1 (`extract` exits 15 when any concept was refused as newer). Batch `drift --json` passes `collect` to `apply`,
   which returns its report instead of printing it, and prints one `{ concepts, failed }` line.
 - **Errors in `apply`/`extract` print, then throw `ReportedError`; never `process.exit`** (a batch must
   reach the next concept). `apply`'s `fail(...lines)` does both; the CLI skips re-printing a

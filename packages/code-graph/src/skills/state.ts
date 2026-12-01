@@ -22,7 +22,8 @@
 //
 // Layer 1: nothing here may load `node:sqlite`, `typescript` or `ts-morph`.
 
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
 export const CONFIG_FILE = "scribe.config.json";
@@ -58,10 +59,50 @@ export function findConfigRoot(dir: string): string | null {
   }
 }
 
+export interface CheckoutInfo {
+  /** The checkout's top-level directory (real path). */
+  top: string;
+  /** The repository's shared git directory (real path); equal for every worktree of one repository. */
+  common: string;
+  /** True for a linked worktree (`git worktree add`), false for the main checkout. */
+  linked: boolean;
+}
+
+/** The git checkout holding `dir`, or null outside a repository (or without git). */
+export function checkoutOf(dir: string): CheckoutInfo | null {
+  try {
+    const r = spawnSync("git", ["-C", dir, "rev-parse", "--show-toplevel", "--git-common-dir", "--git-dir"], {
+      encoding: "utf-8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    if (r.status !== 0) return null;
+    const [top, common, gitDir] = r.stdout.split(/\r?\n/);
+    if (!top || !common || !gitDir) return null;
+    const real = (p: string) => realpathSync(resolve(dir, p));
+    const commonReal = real(common);
+    return { top: real(top), common: commonReal, linked: real(gitDir) !== commonReal };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * True when `cwd` is inside a linked worktree that is a different checkout of the same repository as
+ * `other`: there the cwd, not `other` (`$CLAUDE_PROJECT_DIR`, the main checkout in a worker), is the project.
+ */
+export function inOtherLinkedWorktree(cwd: string, other: string): boolean {
+  const here = checkoutOf(cwd);
+  if (!here?.linked) return false;
+  const there = checkoutOf(other);
+  return !!there && there.common === here.common && there.top !== here.top;
+}
+
 /**
  * The one starting-directory rule, shared by the graph commands (`resolveStartDir`, config.ts) and
  * `skills` (`resolveProjectRoot`): `--root` (an empty string or a non-directory throws), then
  * `$CLAUDE_PROJECT_DIR`, then `cwd`. A missing or non-directory env value is ignored in both modes.
+ * Exception: a `cwd` inside a linked git worktree that is a different checkout of the same repository
+ * as the env dir wins over it (a worker's env is the main checkout; its own work is in the worktree).
  *   - `read` (default; commands that need an existing config): the env dir counts only with a
  *     `scribe.config.json` at or above it, so a foreign value cannot redirect a command.
  *   - `create` (`skills stamp`, `agents-set`: they may write the first config): the env dir wins
@@ -87,7 +128,9 @@ export function chooseStartDir(
   if (fromEnv) {
     const dir = resolve(cwd, fromEnv);
     try {
-      if (statSync(dir).isDirectory() && (mode === "create" || findConfigRoot(dir))) return dir;
+      if (statSync(dir).isDirectory() && (mode === "create" || findConfigRoot(dir))) {
+        return inOtherLinkedWorktree(cwd, dir) ? cwd : dir;
+      }
     } catch {}
   }
   return cwd;

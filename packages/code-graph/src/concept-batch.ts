@@ -8,6 +8,12 @@
 export class ReportedError extends Error {}
 
 /**
+ * `extract` refused to rewrite a `.ast.json` written by a newer code-graph (already printed): the CLI
+ * exits `EXIT_AST_WRITTEN_BY_NEWER` (15) instead of 1.
+ */
+export class ExtractorDowngradeError extends ReportedError {}
+
+/**
  * Prints `lines` to stderr, then throws `ReportedError` carrying the first line: the one
  * print-then-throw used by extract, ast-output and apply. Never `process.exit` (a batch must reach the
  * next concept); the CLI exits 1 for a single concept and skips re-printing a `ReportedError`.

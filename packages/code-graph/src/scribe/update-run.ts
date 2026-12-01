@@ -32,6 +32,7 @@ import { basename, delimiter, dirname, join, relative, resolve } from "node:path
 import { dbPathFor, tryLoadConfig } from "../config.js";
 import { pendingRenamesSection } from "./pending-renames.js";
 import { isWriteBlocked } from "../skills/concept-skills.js";
+import { checkoutOf } from "../skills/state.js";
 import type { JustifyingCommit } from "../skills/report.js";
 import {
   type CliRun,
@@ -590,6 +591,8 @@ export async function maybeStartUpdate(cwd: string, deps: TriggerDeps = {}): Pro
   });
 
   if (env[UNATTENDED_ENV]) return none("inside an unattended update run");
+  // A linked worktree's own scribe step owns its branch's concept skills; main catches up after the merge.
+  if (checkoutOf(cwd)?.linked) return none("a linked git worktree");
   if (/^(0|false|off|no)$/i.test(env[AUTO_UPDATE_ENV] ?? "")) return none(`disabled by ${AUTO_UPDATE_ENV}`);
   const config = tryLoadConfig(cwd);
   if (!config) return none("no scribe.config.json");

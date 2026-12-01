@@ -17,6 +17,7 @@ import { existsSync, linkSync, readFileSync, renameSync, rmSync, statSync, write
 import { isBuiltin } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
 import { dbPathFor, tryLoadConfig, type ScribeConfig } from "../config.js";
+import { checkoutOf } from "../skills/state.js";
 import { readConceptSkill } from "./ast-output.js";
 import { EXIT_RENAMES_DEFERRED } from "./exit-codes.js";
 import { takeRenameNotice } from "./hook-notice.js";
@@ -278,6 +279,11 @@ export function hookCwd(stdin: string, env: NodeJS.ProcessEnv = process.env): st
     // not JSON (or empty): fall through
   }
   return env.CLAUDE_PROJECT_DIR || process.cwd();
+}
+
+/** True when `cwd` is inside a linked git worktree (not the main checkout, not outside a repository). */
+export function inLinkedWorktree(cwd: string): boolean {
+  return checkoutOf(cwd)?.linked === true;
 }
 
 /** Reads all of stdin when it is piped (Claude Code closes it after the payload); "" for a TTY. */

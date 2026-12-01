@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ScribeConfig } from "../config.js";
-import { reportAndThrow } from "../concept-batch.js";
+import { ExtractorDowngradeError, reportAndThrow } from "../concept-batch.js";
 import { resolveConceptSkillPath } from "../skills/concept-skills.js";
 import { packageVersion } from "../version.js";
 import type { Edge, Vertex } from "../schema.js";
@@ -45,6 +45,40 @@ function readPrevious(path: string): Record<string, any> | null {
   }
 }
 
+/** `major.minor.patch` of a `code-graph@x.y.z` (or bare `x.y.z`) string; null when it does not parse. */
+function parseExtractorVersion(text: string): [number, number, number] | null {
+  const m = /^(?:code-graph@)?(\d+)\.(\d+)\.(\d+)/.exec(text.trim());
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+/** True when `recorded` parses as a version strictly newer than `running`. Unparseable is never newer. */
+export function isNewerExtractorVersion(recorded: string, running: string): boolean {
+  const a = parseExtractorVersion(recorded);
+  const b = parseExtractorVersion(running);
+  if (!a || !b) return false;
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
+  return false;
+}
+
+/**
+ * Throws (after printing the reason to stderr) when `<concept>.ast.json` exists and its
+ * `meta.extractor_version` is newer than the running code-graph. Writes nothing. A missing, unreadable
+ * or unversioned file, and a same or older version, pass.
+ */
+export function assertAstNotNewer(config: ScribeConfig, conceptName: string): void {
+  const path = join(config.configRoot, "scribe-output", `${conceptName}.ast.json`);
+  const recorded = readPrevious(path)?.meta?.extractor_version;
+  if (typeof recorded !== "string") return;
+  const running = `code-graph@${packageVersion()}`;
+  if (!isNewerExtractorVersion(recorded, running)) return;
+  const lines = [
+    `error: ${conceptName}.ast.json was written by ${recorded}, newer than the running ${running}; left unchanged.`,
+    `  Update the code-graph plugin (or the plugin copy a worker image carries), then run extract again.`,
+  ];
+  for (const l of lines) console.error(l);
+  throw new ExtractorDowngradeError(lines[0]);
+}
+
 export function writeAstOutput(
   config: ScribeConfig,
   conceptName: string,
@@ -53,6 +87,7 @@ export function writeAstOutput(
   skill: SkillField | undefined,
   files?: FileHashes
 ): void {
+  assertAstNotNewer(config, conceptName);
   const outputDir = join(config.configRoot, "scribe-output");
   mkdirSync(outputDir, { recursive: true });
   const output = {
