@@ -613,10 +613,16 @@
     }
   },
   "093-share-one-git-runner-and-one-store-path-rule-across-the-update-install-mode-and-status-code.md": {
-    "status": "ready",
+    "status": "done",
     "blockedBy": [
       "092-offer-a-local-install-of-code-graph-that-commits-nothing.md"
     ],
-    "epic": "concept-skills-auto-update"
+    "epic": "concept-skills-auto-update",
+    "unmerged": true,
+    "landing": {
+      "result": "refused",
+      "reason": "5 untracked file(s) in the main checkout (/home/superadmin/gits/code-graph) would be overwritten by the merge",
+      "at": "2026-12-02T13:14:19.140Z"
+    }
   }
 }

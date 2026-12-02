@@ -132,6 +132,16 @@
       "approvals_in_manager": false,
       "code_mode": false,
       "finished_at": "2026-12-02T02:35:56.174Z"
+    },
+    {
+      "name": "concept-skills-auto-update-093",
+      "task": "093-share-one-git-runner-and-one-store-path-rule-across-the-update-install-mode-and-status-code.md",
+      "pane": "w2:p17",
+      "added_at": "2026-12-02T02:36:51.910Z",
+      "runtime": "host",
+      "manager_approval": false,
+      "approvals_in_manager": false,
+      "code_mode": false
     }
   ],
   "log": [
@@ -607,6 +617,39 @@
       "id": "r016",
       "file": "inbox/r016-092-offer-a-local-install-of-code-graph-that-commits-nothing.md",
       "at": "2026-12-02T02:26:48.846Z",
+      "by": "maestro-mgr-0f75354b"
+    },
+    {
+      "kind": "review",
+      "id": "m015",
+      "task": "093-share-one-git-runner-and-one-store-path-rule-across-the-update-install-mode-and-status-code.md",
+      "round": 1,
+      "file": "/home/superadmin/gits/code-graph-task-093/.claude/maestro-tasks/093-share-one-git-runner-and-one-store-path-rule-across-the-update-install-mode-and-status-code.review.md",
+      "at": "2026-12-02T03:05:13.668Z",
+      "from": "concept-skills-auto-update-093"
+    },
+    {
+      "kind": "verdict",
+      "id": "m015",
+      "task": "093-share-one-git-runner-and-one-store-path-rule-across-the-update-install-mode-and-status-code.md",
+      "verdict": "on-track",
+      "effective": "on-track",
+      "at": "2026-12-02T03:13:47.570Z",
+      "by": "maestro-mgr-0f75354b"
+    },
+    {
+      "kind": "report",
+      "id": "r017",
+      "task": "093-share-one-git-runner-and-one-store-path-rule-across-the-update-install-mode-and-status-code.md",
+      "file": "inbox/r017-093-share-one-git-runner-and-one-store-path-rule-across-the-update-install-mode-and-status-code.md",
+      "at": "2026-12-02T13:01:36.255Z",
+      "from": "concept-skills-auto-update-093"
+    },
+    {
+      "kind": "ack",
+      "id": "r017",
+      "file": "inbox/r017-093-share-one-git-runner-and-one-store-path-rule-across-the-update-install-mode-and-status-code.md",
+      "at": "2026-12-02T13:02:15.047Z",
       "by": "maestro-mgr-0f75354b"
     }
   ],
