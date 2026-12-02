@@ -100,8 +100,9 @@ concept list (`create-concept-skills`) always ask the user; this mode never crea
   `<dir>/<concept>/SKILL.md`. Then, as the last step before the report, write `<dir>/manifest.json`:
   `{"concepts":[{"id":"<concept>","action":"revised|created|stamp-only|untouched|failed","reason":"..."}]}`,
   one entry per concept in scope and per concept added (`stamp-only` = reviewed, prose still holds;
-  `failed` = you could not produce it). Everything else runs as usual: `scribe.config.json`, extract,
-  apply, enrichment. Enrichment partials go to `<dir>/partials/<concept>.partial.<n>.json` instead of
+  `failed` = you could not produce it). The runner stamps each `stamp-only` concept too, then re-extracts
+  and applies every concept it stamped before it commits, so its `.ast.json` matches the stamped SKILL.md.
+  Everything else runs as usual: `scribe.config.json`, extract, apply, enrichment. Enrichment partials go to `<dir>/partials/<concept>.partial.<n>.json` instead of
   `$TMPDIR` (give that path as `outPath` to any enrichment subagent too): the session cannot read its
   environment, and a path outside the project would need a permission prompt. Use only the tools and
   commands this skill names (`cg …`, read-only `git status|rev-parse|rev-list|ls-files`, Read, Glob,
