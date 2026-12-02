@@ -167,8 +167,13 @@ var MANAGER_DIRECTION_CHANGE_LABEL = "manager requested direction change";
 // src/core/scribe-test-label.ts
 var SCRIBE_TEST_FOLLOWUP_LABEL = "test change needed that scribe cannot make";
 
-// src/core/skill-lists.ts
+// src/core/text.ts
 var DEFAULT_LANDING_SKILL = "maestro:land-the-task";
+var PR_LANDING_SKILL = "maestro:land-the-task-with-pr";
+var DEFAULT_PR_SKILL = "git:create-pr";
+
+// src/core/skill-lists.ts
+var BUILT_IN_LANDING_SKILLS = [DEFAULT_LANDING_SKILL, PR_LANDING_SKILL];
 function isPlainObject(v) {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
@@ -187,6 +192,10 @@ function landingSkillOf(value, end) {
   const [id] = ids([value]);
   return id ?? (end.includes(DEFAULT_LANDING_SKILL) ? DEFAULT_LANDING_SKILL : null);
 }
+function prSkillOf(value) {
+  const [id] = ids([value]);
+  return id ?? DEFAULT_PR_SKILL;
+}
 function resolveSkillLists(cfg) {
   if (!isPlainObject(cfg) || cfg.version !== 3) {
     return {
@@ -194,6 +203,7 @@ function resolveSkillLists(cfg) {
       toMaestroTasksStart: [],
       maestroEnd: [],
       landingSkill: null,
+      prSkill: DEFAULT_PR_SKILL,
       managerStart: [],
       managerEnd: []
     };
@@ -205,8 +215,9 @@ function resolveSkillLists(cfg) {
   return {
     maestroStart: ids(start.maestro),
     toMaestroTasksStart: ids(start.to_maestro_tasks),
-    maestroEnd: listed.filter((id) => id !== landingSkill && id !== DEFAULT_LANDING_SKILL),
+    maestroEnd: listed.filter((id) => id !== landingSkill && !BUILT_IN_LANDING_SKILLS.includes(id)),
     landingSkill,
+    prSkill: prSkillOf(cfg.pr_skill),
     managerStart: ids(start.maestro_manager),
     managerEnd: ids(end.maestro_manager)
   };
@@ -261,6 +272,16 @@ function columnNodes(ids2, skillCount = () => 0) {
     return node;
   });
 }
+function successChain(column) {
+  const seq = ["main-session", ...column];
+  const edges = [];
+  for (let i = 0; i < seq.length - 1; i++) edges.push(succ(seq[i], seq[i + 1]));
+  return edges;
+}
+function conditionEdger(nodes) {
+  const side = sideTracker(nodes);
+  return (from, to, label) => cond(from, to, label, side(from, to));
+}
 var TEST_FAIL_LABEL = "FAIL: a test exposes a code defect";
 var testFailLabel = (agent) => `FAIL: ${agent} code (a test exposes a defect)`;
 function buildWorkflow(name, kind, impl, skillCount = () => 0) {
@@ -271,11 +292,8 @@ function buildWorkflow(name, kind, impl, skillCount = () => 0) {
     ...colNodes,
     { id: "refactor", type: "agent", instance: "refactor", position: { x: 360, y: reviewerY } }
   ];
-  const seq = ["main-session", ...column];
-  const edges = [];
-  for (let i = 0; i < seq.length - 1; i++) edges.push(succ(seq[i], seq[i + 1]));
-  const side = sideTracker(nodes);
-  const c = (from, to, label) => cond(from, to, label, side(from, to));
+  const edges = successChain(column);
+  const c = conditionEdger(nodes);
   const reviewerCode = [];
   const refactorCode = [];
   if (kind === "tdd") {
@@ -336,9 +354,7 @@ function linearWorkflow(name, steps, skillCount = () => 0) {
     y += BASE_STEP + skills * PER_SKILL_STEP;
     return node;
   });
-  const seq = ["main-session", ...nodes.map((n) => n.id)];
-  const edges = [];
-  for (let i = 0; i < seq.length - 1; i++) edges.push(succ(seq[i], seq[i + 1]));
+  const edges = successChain(nodes.map((n) => n.id));
   return placeConditionLabels({ name, nodes, edges }, skillCount);
 }
 function buildTestsWorkflow(name, impl, skillCount = () => 0) {
@@ -354,11 +370,8 @@ function buildTestsWorkflow(name, impl, skillCount = () => 0) {
     implY += BASE_STEP + skillCount(a) * PER_SKILL_STEP;
   }
   const nodes = [...colNodes, ...sideNodes];
-  const seq = ["main-session", ...column];
-  const edges = [];
-  for (let i = 0; i < seq.length - 1; i++) edges.push(succ(seq[i], seq[i + 1]));
-  const side = sideTracker(nodes);
-  const c = (from, to, label) => cond(from, to, label, side(from, to));
+  const edges = successChain(column);
+  const c = conditionEdger(nodes);
   edges.push(c("reviewer", "refactor", "FAIL: a finding big enough to delegate to the refactor agent"));
   edges.push(c("scribe", "test", SCRIBE_TEST_FOLLOWUP_LABEL));
   if (impl.length === 1) {
@@ -374,23 +387,21 @@ function buildTestsWorkflow(name, impl, skillCount = () => 0) {
   }
   return placeConditionLabels({ name, nodes, edges }, skillCount);
 }
-function isInfraOnlyChain(impl) {
-  return impl.length === 1 && impl[0] === "infra";
+function chainProfile(implAgents) {
+  const impl = implAgents.length > 0 ? implAgents : ["backend"];
+  return { impl, infraOnly: impl.length === 1 && impl[0] === "infra" };
 }
 function seededAgentNames(implAgents) {
-  const impl = implAgents.length > 0 ? implAgents : ["backend"];
-  if (isInfraOnlyChain(impl)) return Array.from(/* @__PURE__ */ new Set([...impl, "reviewer", "scribe"])).sort();
+  const { impl, infraOnly } = chainProfile(implAgents);
+  if (infraOnly) return Array.from(/* @__PURE__ */ new Set([...impl, "reviewer", "scribe"])).sort();
   return Array.from(/* @__PURE__ */ new Set([...impl, "test", "reviewer", "refactor", "scribe"])).sort();
 }
 function buildInfraWorkflow(impl, skillCount = () => 0) {
   const infraAgent = impl[0];
   const column = [infraAgent, "human_review-1", "reviewer", "scribe"];
   const nodes = columnNodes(column, skillCount);
-  const seq = ["main-session", ...column];
-  const edges = [];
-  for (let i = 0; i < seq.length - 1; i++) edges.push(succ(seq[i], seq[i + 1]));
-  const side = sideTracker(nodes);
-  const c = (from, to, label) => cond(from, to, label, side(from, to));
+  const edges = successChain(column);
+  const c = conditionEdger(nodes);
   edges.push(
     c("reviewer", infraAgent, "FAIL: style, data layer, error handling, security, or persistence"),
     c("human_review-1", infraAgent, "human requested corrections")
@@ -398,8 +409,7 @@ function buildInfraWorkflow(impl, skillCount = () => 0) {
   return placeConditionLabels({ name: "default", nodes, edges }, skillCount);
 }
 function defaultV3Config(implAgents, skillMap = {}, seedSkills = {}) {
-  const impl = implAgents.length > 0 ? implAgents : ["backend"];
-  const infraOnly = isInfraOnlyChain(impl);
+  const { impl, infraOnly } = chainProfile(implAgents);
   const skillsFor = (agent) => Array.from(new Set(skillMap[agent] ?? [])).filter(Boolean);
   const coreInstances = infraOnly ? CORE_INSTANCES.filter((i) => i.name === "reviewer" || i.name === "scribe") : CORE_INSTANCES;
   const instances = [

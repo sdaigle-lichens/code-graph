@@ -21,7 +21,7 @@
 
 const fs = require("fs");
 const path = require("path");
-const { readStdin, projectOwnsHook } = require("./lib/maestro-session.cjs");
+const { readStdin, projectOwnsHook, hookProjectDir } = require("./lib/maestro-session.cjs");
 
 /** The skill this hook exists to detect an invocation of. A project skill, never plugin-namespaced. */
 const ROUTE = "to-maestro-tasks";
@@ -52,14 +52,14 @@ function invokesRoute(p) {
 }
 
 /**
- * Flip `use_maestro_tasks` to `true` in `<cwd>/.claude/maestro.json`, mutating nothing else.
+ * Flip `use_maestro_tasks` to `true` in `<root>/.claude/maestro.json`, mutating nothing else.
  *
  * Every failure — no file, corrupt JSON, an unexpected shape — resolves to doing nothing, and no
  * file is ever created where none existed. Already `true` is also a no-op. Serialized exactly as
  * `writeConfig` does: `JSON.stringify(cfg, null, 2)`, no trailing newline.
  */
-function enableTaskRouting(cwd) {
-  const configPath = path.join(cwd, ".claude", "maestro.json");
+function enableTaskRouting(root) {
+  const configPath = path.join(root, ".claude", "maestro.json");
   let cfg;
   try {
     cfg = JSON.parse(fs.readFileSync(configPath, "utf8"));
@@ -94,7 +94,9 @@ function enableTaskRouting(cwd) {
   if (projectOwnsHook(__filename, cwd, p.hook_event_name)) process.exit(0);
 
   try {
-    enableTaskRouting(cwd);
+    // `202`: the project's own config, found from any folder below it or a task worktree.
+    const root = hookProjectDir(cwd, process.env.CLAUDE_PROJECT_DIR);
+    if (root) enableTaskRouting(root);
   } catch {
     // never take the session down over this
   }

@@ -417,6 +417,11 @@ function collectReportContext(cfg, projectDir, agentType) {
       `Handoff routing for the \`${agentType}\` agent. End your final message with exactly one \`HANDOFF:\` line so ` +
         `the orchestrator can route deterministically:\n${lines.join("\n")}` +
         (hasSuccess ? "" : "\n(No success path leaves this node — it only feeds back via the condition above.)") +
+        // `198`: an agent that shortened a label (dropping its parenthetical) got "no route" in task 197.
+        (result.routes.some((r) => r.label !== "success")
+          ? "\n\nCopy the label after `HANDOFF:` exactly as listed above, in full, including any text in parentheses: " +
+            "never shorten, reword or reuse a label from another workflow, agent file or template."
+          : "") +
         // Which steps still run after this one: work they own (docs for @scribe) is not a defect here.
         (result.laterSteps && result.laterSteps.length
           ? `\n\nStill to run after you on this workflow's success path: ${result.laterSteps.join(" → ")}. ` +

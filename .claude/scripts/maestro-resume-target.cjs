@@ -124,13 +124,10 @@ try {
         const latest = latestWorkflowHandoff(lines);
         if (latest) {
           const { searchList } = resolveSearchList(cfg, state);
-          const senderRoutes = payloadRoutes(
-            projectDir,
-            scope,
-            routesFrom(handoffRoutes(searchList, cfg.workflow_instances || []), latest.agentType),
-            readGlobalHandoff
-          );
-          const expected = expectedLoopbackPayloads(latest, senderRoutes, agentType);
+          const allRoutes = routesFrom(handoffRoutes(searchList, cfg.workflow_instances || []), latest.agentType);
+          const senderRoutes = payloadRoutes(projectDir, scope, allRoutes, readGlobalHandoff);
+          // `198`: judged against the edge a near-miss label resolves to (exact labels are unchanged).
+          const expected = expectedLoopbackPayloads(latest, senderRoutes, agentType, allRoutes);
           const issue = missingLoopbackPayload(latest, expected, deliveries);
           if (issue) {
             for (const r of expected) {

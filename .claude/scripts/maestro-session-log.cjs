@@ -12,9 +12,8 @@
 // directory the line lands in. A payload with no resolvable session id makes the append a silent
 // no-op, which is exactly this hook's existing best-effort discipline.
 
-const fs = require("fs");
 const path = require("path");
-const { readStdin, appendSessionLog, projectOwnsHook } = require("./lib/maestro-session.cjs");
+const { readStdin, appendSessionLog, projectOwnsHook, hookProjectDir } = require("./lib/maestro-session.cjs");
 
 // Short, human-readable summary of a tool call for the session log.
 function summarize(toolName, ti) {
@@ -57,8 +56,11 @@ function summarize(toolName, ti) {
   // A no-op in the copy installed into the project. See src/core/hook-arbitration.ts.
   if (projectOwnsHook(__filename, cwd, p.hook_event_name)) process.exit(0);
 
-  const claudeDir = path.join(cwd, ".claude");
-  if (!fs.existsSync(path.join(claudeDir, "maestro.json"))) process.exit(0); // only log Maestro-configured projects
+  // `202`: `cwd` may be any folder below the project (or a task worktree), so the project is
+  // resolved, never assumed to be `cwd`. Only Maestro-configured projects are logged.
+  const root = hookProjectDir(cwd, process.env.CLAUDE_PROJECT_DIR);
+  if (!root) process.exit(0);
+  const claudeDir = path.join(root, ".claude");
 
   try {
     appendSessionLog(

@@ -44,7 +44,16 @@ const {
   locateSessions,
   enclosingProjectRoot,
   isInMaestroRun,
+  logChannelWriteAttempt,
 } = require("./lib/maestro-session.cjs");
+
+// The file-write tools and the input key naming their target (same set the guard judges).
+const WRITE_PATH_KEYS = {
+  Write: "file_path",
+  Edit: "file_path",
+  MultiEdit: "file_path",
+  NotebookEdit: "notebook_path",
+};
 
 (async () => {
   let p = {};
@@ -56,6 +65,7 @@ const {
 
   let verdict;
   let participant = false;
+  let loggedProjectDir = "";
   try {
     // `190`: `cwd` may be any folder inside the project, so the session is looked up, never assumed
     // to live under `<cwd>/.claude`.
@@ -70,6 +80,7 @@ const {
       sessions[0];
     const state = session ? session.state : null;
     const projectDir = p.cwd ? (session?.root ?? enclosingProjectRoot(p.cwd) ?? p.cwd) : "";
+    loggedProjectDir = projectDir;
     const channelScope = p.cwd ? channelScopeFromState(state, id) : null;
 
     let meetingDir = null;
@@ -117,6 +128,28 @@ const {
     // A restricted agent or a meeting participant must fail closed; anyone else was never in scope.
     if (!participant && !isChannelOnlyAgent(p.agent_type)) process.exit(0);
     verdict = { allow: false, reason: `Blocked: channel write check failed (${err && err.message}).` };
+  }
+
+  // `202`: record every attempted channel path (and every denied write) with the decision and the
+  // session, in `<main checkout>/.claude/logs/channel-write-guard.jsonl`. Record only: never changes
+  // the verdict, never throws.
+  try {
+    const key = WRITE_PATH_KEYS[p.tool_name];
+    const target = key && p.tool_input ? p.tool_input[key] : null;
+    if (typeof target === "string" && p.cwd) {
+      logChannelWriteAttempt({
+        projectDir: loggedProjectDir || (enclosingProjectRoot(p.cwd) ?? p.cwd),
+        cwd: p.cwd,
+        toolName: p.tool_name,
+        path: target,
+        agentType: p.agent_type,
+        sessionId: resolveSessionId(p),
+        allow: !!verdict.allow,
+        reason: verdict.allow ? undefined : verdict.reason,
+      });
+    }
+  } catch {
+    // a log that cannot be written must not change what the guard decided
   }
 
   if (!verdict.allow) {

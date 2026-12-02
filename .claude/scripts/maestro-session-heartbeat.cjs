@@ -19,12 +19,12 @@
 // (`.js`) and from a project copy (`.cjs`). No `.claude/maestro.json`, no session id, or any
 // failure: no output, exit 0 — a hook must never block a session's start.
 
-const fs = require("fs");
 const path = require("path");
 const { spawn, execFileSync } = require("child_process");
 const {
   readStdin,
   projectOwnsHook,
+  hookProjectDir,
   resolveSessionId,
   isValidSessionId,
   ensureSessionPaths,
@@ -115,8 +115,10 @@ async function runHook() {
   // The plugin's copy stands down when the project registers its own copy of this hook.
   if (projectOwnsHook(__filename, cwd, p.hook_event_name)) return;
 
-  const claudeDir = path.join(cwd, ".claude");
-  if (!fs.existsSync(path.join(claudeDir, "maestro.json"))) return;
+  // `202`: the project the session is in, from any folder below it or a task worktree.
+  const root = hookProjectDir(cwd, process.env.CLAUDE_PROJECT_DIR);
+  if (!root) return;
+  const claudeDir = path.join(root, ".claude");
   const sessionId = resolveSessionId(p);
   if (!sessionId) return;
 

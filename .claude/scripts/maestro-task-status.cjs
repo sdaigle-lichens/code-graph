@@ -76,6 +76,20 @@
 //       install command for the user (package manager from the lockfile; unknown/ambiguous gets
 //       guidance, never a guessed command). Re-run the same command to confirm. `done` refuses while
 //       the session's worktree still lacks them. Nothing is installed or linked.
+//   node maestro-task-status.cjs worker-worktree <filename>   (`204`)
+//       The epic manager's step BEFORE starting a host worker: create (or confirm) the task's worktree and
+//       branch task-NNN exactly as `worktree` would, binding no session, and write the worktree's commit
+//       grant (claude-tools "Task worktree commits") into ITS OWN gitignored .claude/settings.local.json:
+//       sandbox.filesystem.allowWrite = the worktree's git directory, the shared objects folder, the
+//       branch ref and its .lock, the branch reflog (not packed-refs: it holds every branch); denyWrite =
+//       the worktree's config.worktree, gitdir and commondir. The file is first SEEDED from the main
+//       checkout's .claude/settings.local.json (absent keys copied, existing keys and list entries kept,
+//       so the worker keeps the channel Edit rule); main's file is only read. Refuses, creating
+//       nothing, when the task file is not committed on the branch the worktree would start from. A
+//       sandbox-blocked `git worktree add` prints the `!` command and names this command to run again.
+//       The worker's session then starts with the worktree as its working folder; its `worktree` run
+//       adopts it (no second worktree). Any command run from such a session first leaves the
+//       worktree.json pointer in the main checkout's session directory (`bindStartedInWorktree`).
 //   node maestro-task-status.cjs freeform-check
 //       The same decision for a freeform /maestro run (no task file) (`098`, `103`). Another live session
 //       (a task claim, or a freeform run) means THIS session gets its own worktree
@@ -94,7 +108,12 @@
 //       `--merged-as <sha>` names the commit it landed as instead (a squash or rebase merge), and that
 //       commit must be reachable from the local default branch.
 //
-//   node maestro-task-status.cjs land-result <filename|NNN> pr-opened <url> --head <sha>   (`192`)
+//   node maestro-task-status.cjs pr-plan   (`193`)
+//       Prints `PR-READY skill=<pr skill> base=<default branch> args=base: <branch>` for
+//       `land-the-task-with-pr`, or `PR-STOPPED (missing-base|missing-skill): ...` (exit 1) naming what is
+//       missing. Reads only; the default branch is `origin/HEAD`, never guessed.
+//   node maestro-task-status.cjs land-result <filename|NNN> pr-opened <url> --head <sha> [--commit-record]   (`192`, `193`)
+//       `--commit-record` also commits the tracker on the local default branch (one pathspec-limited chore commit, not pushed).
 //       Record that a done task's work is in an open pull request. The task stays unmerged and every
 //       task blocked by it waits (in an epic or not) until `mark-merged`. Refused for a task already
 //       recorded as merged.
@@ -104,6 +123,12 @@
 //       A conflict confined to the `landing.regenerate` paths of .claude/maestro.json is resolved by
 //       running the configured command, and the rebase continues; any other conflict leaves the rebase
 //       stopped and lists the files. Refused in a containerized worker.
+//       `209`: before it starts it works out which files the rebase would rewrite in the worktree and
+//       checks this session can write each one (fs.accessSync W_OK on the file and its directory, which
+//       the macOS sandbox answers EPERM for .claude/scripts/**). If one cannot be written it changes
+//       nothing and prints the `!` command for the user. A rebase that then fails for a reason other than
+//       a conflict is aborted and the worktree put back; "Nothing was rebased" is said only over a
+//       worktree verified unchanged.
 //
 //       The landing result (`status.json` → `landing`: merged, pr-opened or refused) is written only by
 //       `merge`, `land-result` and `mark-merged`.
@@ -148,6 +173,11 @@
 //       Untracked and ignored files a regenerate command (or git) overwrites are put back when it
 //       fails; otherwise their earlier copies are saved in the git directory and named. `unchanged` is
 //       said only about what was read: node_modules, nested repositories and large files are not.
+//       `209`: the main checkout's leftover BOOKKEEPING is committed first, in one separate commit
+//       (`chore: bookkeeping before merging task-NNN`), taken back if the merge then does not happen.
+//       Bookkeeping is exactly: the task tracker status.json, everything under .claude/epics/ and
+//       everything under scribe-output/ (modified, staged or untracked); no question is asked. Any other
+//       dirty file still refuses, naming it.
 //       `173`: a task committed on its branch in the main checkout counts as done when the BRANCH's
 //       tracker says so, and the task tracker (status.json) is merged by Maestro itself, task by task,
 //       when both the main checkout and the branch changed it (a local change, or a conflict), so
@@ -182,7 +212,8 @@ const {
   writeStatus,
   readStatus,
   recordLanding,
-  stampExisting,
+  appendPostMortem,
+  stampSharedFiles,
   assertFreshStatus,
 } = require("./lib/maestro-tasks.cjs");
 const {
@@ -274,6 +305,12 @@ const {
   reachableFromDefault,
   worktreeHolders,
   adoptionVerdict,
+  isBookkeepingPath,
+  bookkeepingChanges,
+  bookkeepingSubject,
+  checkRebaseWritable,
+  snapshotForRebase,
+  restoreAfterFailedRebase,
 } = require("./lib/maestro-session.cjs");
 
 // `074`: the QUEUE root is always the main checkout — even if this runs with a worktree as its
@@ -631,9 +668,10 @@ function isEmptyDirectory(dir) {
   }
 }
 
-function copyDir(src, dest) {
+function copyDir(src, dest, skip = new Set()) {
   fs.mkdirSync(dest, { recursive: true });
   for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+    if (skip.has(entry.name)) continue;
     const from = path.join(src, entry.name);
     const to = path.join(dest, entry.name);
     if (entry.isDirectory()) copyDir(from, to);
@@ -683,11 +721,40 @@ function setupWorktree(filename, sessionId) {
   });
 }
 
+// `204`: `worker-worktree <filename>` — the manager makes (or confirms) a host worker's task worktree
+// BEFORE starting the worker's session. No session is bound: the worker's own orchestrator adopts it.
+function setupWorkerWorktree(filename) {
+  const branch = worktreeBranchFor(filename);
+  const wtPath = worktreePathFor(projectDir, filename);
+  if (!branch || !wtPath) {
+    process.stdout.write(
+      `Maestro tasks: "${filename}" has no task number, so no worktree can be named for it — it cannot be launched as a host worker\n`
+    );
+    return;
+  }
+  provisionWorktree({
+    sessionId: null,
+    why: "a host epic worker starts inside its task worktree",
+    branch,
+    wtPath,
+    subject: `"${filename}"`,
+    pointerTask: filename,
+    freeform: false,
+    prepare: true,
+  });
+}
+
 // Create `wtPath` on `branch` and move this session's state into it. Shared by a task session
 // (`worktree`) and a freeform run (`freeform-check`, `103`): same git commands, same pointer, same
 // refusals. `subject` is how the messages name the work.
-function provisionWorktree({ sessionId, why, branch, wtPath, subject, pointerTask, freeform }) {
+function provisionWorktree({ sessionId, why, branch, wtPath, subject, pointerTask, freeform, prepare }) {
   const claudeDir = path.join(projectDir, ".claude");
+  // `204`: `prepare` is the manager making a host worker's worktree BEFORE the worker's session exists:
+  // no session is bound, a worktree that is already registered on the branch is simply confirmed.
+  if (prepare && fs.existsSync(wtPath) && branchExists(branch) && isRegisteredWorktree(wtPath, branch)) {
+    finishPrepare({ branch, wtPath, subject, created: false, claudeDir });
+    return;
+  }
   // `186`: in a worker container the launcher's bind mount already made the path, as an empty
   // directory; `git worktree add` accepts that. Anything else at the path still refuses.
   const inContainer = containerWorkerReason() !== null;
@@ -700,6 +767,7 @@ function provisionWorktree({ sessionId, why, branch, wtPath, subject, pointerTas
     const holders = worktreeHolders(claudeDir, wtPath, pointerTask, sessionId, (id) => isSessionLive(id, Date.now()));
     const verdict = adoptionVerdict({ registered: isRegisteredWorktree(wtPath, branch), holders });
     if (verdict.adopt) {
+      copyProjectConfig(claudeDir, wtPath); // `204`: an adopted worktree may have no maestro.json of its own
       bindSessionToWorktree({ sessionId, branch, wtPath, pointerTask, freeform });
       process.stdout.write(
         `Maestro tasks: ${why}, and ${subject} already has its own worktree from an earlier session that is no longer live` +
@@ -755,6 +823,20 @@ function provisionWorktree({ sessionId, why, branch, wtPath, subject, pointerTas
     gitTry(projectDir, ["rev-parse", "--verify", "--quiet", `refs/remotes/${remoteRef}^{commit}`]).ok;
   const fetchCmd = `! git -C ${shellQuote(projectDir)} fetch origin ${branch}`;
   const startPoint = pushed ? remoteRef : hostBase || (branchExists(def) ? def : `origin/${def}`);
+  // `204`: the worker's session starts in the worktree, so the task file must already be committed on
+  // the branch the worktree starts from; otherwise `/maestro <task file>` finds nothing there.
+  if (prepare) {
+    const rel = path.posix.join(".claude", "maestro-tasks", path.basename(pointerTask));
+    const topLevel = gitTopLevel(gitTry, projectDir);
+    const inRepo = topLevel ? path.relative(topLevel, path.join(projectDir, rel)).split(path.sep).join("/") : rel;
+    if (!gitTry(projectDir, ["cat-file", "-e", `${startPoint}:${inRepo}`]).ok) {
+      process.stdout.write(
+        `Maestro tasks: worker worktree for ${subject} REFUSED — ${rel} is not committed on ${startPoint}, so a worktree started from it would not contain the task file. ` +
+          `Nothing was created. Commit the task file on ${def} first, then run this again.\n`
+      );
+      return;
+    }
+  }
   let startedFrom = pushed
     ? `started from ${remoteRef}, the work pushed from another machine, on a new local ${branch} at that commit. ` +
       `That is the remote-tracking ref as last fetched; if more was pushed since, ask the user to run \`${fetchCmd}\` and then \`git -C ${shellQuote(wtPath)} merge --ff-only ${remoteRef}\``
@@ -778,6 +860,17 @@ function provisionWorktree({ sessionId, why, branch, wtPath, subject, pointerTas
       .trim()
       .split("\n")
       .pop();
+    // `204`: `worktree add -b` may have created the branch before it failed on the worktree's
+    // metadata. The branch did not exist when this call began (that case returned above), so a
+    // leftover one is ours: remove it unless it is checked out in a registered worktree, so "nothing
+    // was changed" is true and the printed fallback (`-b`) can run. A branch that existed before is
+    // never reached here, so it is never deleted.
+    const leftover = gitTry(projectDir, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
+    if (leftover.ok) {
+      const listed = gitTry(projectDir, ["worktree", "list", "--porcelain"]);
+      const registered = listed.ok && listed.out.split("\n").some((l) => l === `branch refs/heads/${branch}`);
+      if (!registered) gitTry(projectDir, ["branch", "-D", branch]);
+    }
     // `196`: a git step the sandbox blocks goes to the user as the exact command, never retried.
     if (
       /Operation not permitted|Permission denied|Read-only file system/i.test(String(err.stderr || err.message || ""))
@@ -787,7 +880,9 @@ function provisionWorktree({ sessionId, why, branch, wtPath, subject, pointerTas
         `Maestro tasks: worktree creation SANDBOX-BLOCKED — git could not write the worktree's metadata (${detail}). ` +
           `Do NOT retry it from this session. Ask the user to run:\n` +
           `  ! git -C ${shellQuote(projectDir)} worktree add${tracking} -b ${shellQuote(branch)} ${shellQuote(wtPath)} ${shellQuote(startPoint)}\n` +
-          `Nothing else was changed: once it ran, work in that directory (the worktree and branch it creates are the ones this command would have made).\n`
+          (prepare
+            ? `Nothing else was changed. Once it ran, run \`${selfCommand(`worker-worktree ${shellQuote(pointerTask)}`)}\` again: it finds the worktree, writes its commit grant and prints the folder to launch the worker from. Launch the worker only after that.\n`
+            : `Nothing else was changed: once it ran, work in that directory (the worktree and branch it creates are the ones this command would have made).\n`)
       );
       return;
     }
@@ -797,13 +892,7 @@ function provisionWorktree({ sessionId, why, branch, wtPath, subject, pointerTas
     return;
   }
 
-  // The committed project-local install travels with the checkout; maestro.json may be untracked.
-  const mainCfg = path.join(claudeDir, "maestro.json");
-  const wtCfg = path.join(wtPath, ".claude", "maestro.json");
-  if (fs.existsSync(mainCfg) && !fs.existsSync(wtCfg)) {
-    fs.mkdirSync(path.dirname(wtCfg), { recursive: true });
-    fs.copyFileSync(mainCfg, wtCfg);
-  }
+  copyProjectConfig(claudeDir, wtPath);
 
   // `163`: git-excluded nested .claude directories (apps/web/.claude) do not exist in a new
   // worktree. Copy them (never link: a `dir/` ignore rule does not match a symlink); a copy that
@@ -813,6 +902,11 @@ function provisionWorktree({ sessionId, why, branch, wtPath, subject, pointerTas
     excludedNotice = formatExcludedProvision(provisionExcludedDirs(gitTry, projectDir, wtPath));
   } catch {
     // best effort: a worktree without these directories is still usable
+  }
+
+  if (prepare) {
+    finishPrepare({ branch, wtPath, subject, created: true, claudeDir, startedFrom, excludedNotice });
+    return;
   }
 
   bindSessionToWorktree({ sessionId, branch, wtPath, pointerTask, freeform });
@@ -826,6 +920,166 @@ function provisionWorktree({ sessionId, why, branch, wtPath, subject, pointerTas
   // `135`: a fresh checkout has no installed dependencies; stop with the user's install command.
   const notice = missingDependenciesNotice(wtPath);
   if (notice) process.stdout.write(notice);
+}
+
+// The committed project-local install travels with the checkout; maestro.json may be untracked. A
+// worktree without its own copy (`204`) would leave a session started in it with no project to find.
+function copyProjectConfig(claudeDir, wtPath) {
+  const mainCfg = path.join(claudeDir, "maestro.json");
+  const wtCfg = path.join(wtPath, ".claude", "maestro.json");
+  if (fs.existsSync(mainCfg) && !fs.existsSync(wtCfg)) {
+    fs.mkdirSync(path.dirname(wtCfg), { recursive: true });
+    fs.copyFileSync(mainCfg, wtCfg);
+  }
+}
+
+// `204`: the sandbox grant for a task worktree (claude-tools "Task worktree commits"), as the
+// `sandbox.filesystem` lists a session started INSIDE the worktree loads from its own
+// .claude/settings.local.json. Exactly the paths a commit on the task branch writes, and nothing wider:
+// the worktree's git directory, the shared objects folder, the branch ref (and its lock), the branch's
+// reflog. packed-refs is NOT granted: it holds every branch's refs. The worktree's own config.worktree, gitdir and commondir stay
+// denied so a sandboxed commit cannot repoint the worktree. `null` when git cannot name the folders.
+function worktreeGrantFor(wtPath, branch) {
+  const abs = (out) => (out ? path.resolve(wtPath, out) : null);
+  const gitDirOut = gitTry(wtPath, ["rev-parse", "--git-dir"]);
+  const commonOut = gitTry(wtPath, ["rev-parse", "--git-common-dir"]);
+  const gitDir = gitDirOut.ok ? abs(gitDirOut.out) : null;
+  const common = commonOut.ok ? abs(commonOut.out) : null;
+  if (!gitDir || !common) return null;
+  return {
+    allowWrite: [
+      gitDir,
+      path.join(common, "objects"),
+      path.join(common, "refs", "heads", branch),
+      path.join(common, "refs", "heads", `${branch}.lock`),
+      path.join(common, "logs", "refs", "heads", branch),
+    ],
+    denyWrite: [path.join(gitDir, "config.worktree"), path.join(gitDir, "gitdir"), path.join(gitDir, "commondir")],
+  };
+}
+
+// Write the grant into the WORKTREE's gitignored .claude/settings.local.json, adding to any lists
+// already there and keeping every other key. Never the main checkout's settings. Returns the grant, or
+// null with `why` when it could not be written.
+function writeWorktreeGrant(wtPath, branch) {
+  const grant = worktreeGrantFor(wtPath, branch);
+  if (!grant) return { grant: null, why: "git could not name the worktree's git directory" };
+  const file = path.join(wtPath, ".claude", "settings.local.json");
+  try {
+    let settings = {};
+    try {
+      const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) settings = parsed;
+    } catch (err) {
+      if (err.code !== "ENOENT") return { grant, why: `${file} exists but is not readable JSON, so it was left alone` };
+    }
+    // Seed from the main checkout's local settings first (a session in the worktree loads only this
+    // file): absent keys are copied, objects merge, lists gain the entries they lack. Main is only read.
+    try {
+      const main = JSON.parse(fs.readFileSync(path.join(projectDir, ".claude", "settings.local.json"), "utf8"));
+      const seed = (dst, src) => {
+        for (const [k, v] of Object.entries(src)) {
+          if (!(k in dst)) dst[k] = v;
+          else if (Array.isArray(dst[k]) && Array.isArray(v))
+            dst[k] = [...dst[k], ...v.filter((x) => !dst[k].some((y) => JSON.stringify(y) === JSON.stringify(x)))];
+          else if (
+            dst[k] &&
+            v &&
+            typeof dst[k] === "object" &&
+            typeof v === "object" &&
+            !Array.isArray(dst[k]) &&
+            !Array.isArray(v)
+          )
+            seed(dst[k], v);
+        }
+      };
+      if (main && typeof main === "object" && !Array.isArray(main)) seed(settings, main);
+    } catch {
+      // no readable main settings: nothing to seed
+    }
+    const sandbox = settings.sandbox && typeof settings.sandbox === "object" ? settings.sandbox : {};
+    const filesystem = sandbox.filesystem && typeof sandbox.filesystem === "object" ? sandbox.filesystem : {};
+    const union = (key, add) => {
+      const have = Array.isArray(filesystem[key]) ? filesystem[key] : [];
+      filesystem[key] = [...have, ...add.filter((p) => !have.includes(p))];
+    };
+    union("allowWrite", grant.allowWrite);
+    union("denyWrite", grant.denyWrite);
+    sandbox.filesystem = filesystem;
+    settings.sandbox = sandbox;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`);
+    return { grant, file };
+  } catch (err) {
+    return { grant, why: `${file} could not be written (${err.message})` };
+  }
+}
+
+// `204`: the end of `worker-worktree`: confirm the worktree, write its grant, say where to launch from.
+function finishPrepare({ branch, wtPath, subject, created, claudeDir, startedFrom, excludedNotice }) {
+  copyProjectConfig(claudeDir, wtPath);
+  const written = writeWorktreeGrant(wtPath, branch);
+  let out =
+    `Maestro tasks: worker worktree for ${subject} is ready${created ? "" : " (it already existed on its branch; nothing was recreated)"}.\n` +
+    `  worktree: ${wtPath}\n  branch:   ${branch}${startedFrom ? ` (${startedFrom})` : ""}\n` +
+    `  launch from: ${wtPath}\n`;
+  if (written.file) {
+    out += `  commit grant written to ${written.file} (this worktree only; the main checkout's settings were not touched):\n`;
+  } else {
+    out +=
+      `  commit grant NOT written: ${written.why}. Add these names to the worktree's .claude/settings.local.json by hand ` +
+      `(or give them to /setup-claude-guardrails) before launching, or the worker's commits will need \`!\` steps:\n`;
+  }
+  if (written.grant) {
+    out += `    sandbox.filesystem.allowWrite: ${JSON.stringify(written.grant.allowWrite)}\n`;
+    out += `    sandbox.filesystem.denyWrite:  ${JSON.stringify(written.grant.denyWrite)}\n`;
+  }
+  out +=
+    "  Start the worker's claude session with the worktree as its working folder: its orchestrator adopts this worktree and creates no other. " +
+    "The grant is loaded when the session starts, so launch only now, not before.\n";
+  process.stdout.write(out);
+  if (excludedNotice) process.stdout.write(excludedNotice);
+  const notice = missingDependenciesNotice(wtPath);
+  if (notice) process.stdout.write(notice);
+}
+
+// `204`: a session STARTED in a task worktree (the host worker launch) has its session state written
+// there by the hooks, while this CLI reads the main checkout. Leave the pointer a worktree session
+// normally gets from `worktree`, so claims, `done` and every hook follow the state to the worktree and
+// `worktree` then answers "already works in it" instead of creating a second one. Acts only for a
+// linked worktree on a task-NNN branch whose session directory exists there and has none in main.
+function bindStartedInWorktree() {
+  try {
+    let dir = path.resolve(process.env.CLAUDE_PROJECT_DIR || process.cwd());
+    while (!fs.existsSync(path.join(dir, ".git"))) {
+      const up = path.dirname(dir);
+      if (up === dir) return;
+      dir = up;
+    }
+    const main = mainCheckoutRoot(dir);
+    if (main === dir) return;
+    const sess = resolveSessionPaths(path.join(dir, ".claude"));
+    if (!sess || !fs.existsSync(sess.state)) return;
+    const mainClaude = path.join(main, ".claude");
+    if (readWorktreePointer(mainClaude, sess.id)) return;
+    const mainSessionDir = path.join(mainClaude, "maestro_sessions", sess.id);
+    if (fs.existsSync(path.join(mainSessionDir, "session.json"))) return; // state in both: `worktree` merges it
+    const head = gitTry(dir, ["rev-parse", "--abbrev-ref", "HEAD"]);
+    const m = head.ok ? /^task-(\d+)$/.exec(head.out) : null;
+    if (!m) return;
+    let task = head.out;
+    try {
+      task = fs.readdirSync(tasksDir(main)).find((f) => f.startsWith(`${m[1]}-`) && f.endsWith(".md")) || task;
+    } catch {
+      // no task folder: the branch name stands in
+    }
+    ensureSessionsRoot(mainClaude);
+    fs.mkdirSync(mainSessionDir, { recursive: true });
+    const pointer = { path: dir, branch: head.out, task, main_root: main, created_at: new Date().toISOString() };
+    fs.writeFileSync(path.join(mainSessionDir, SESSION_WORKTREE_NAME), `${JSON.stringify(pointer, null, 2)}\n`);
+  } catch {
+    // best effort: without the pointer `worktree` still adopts the registered worktree
+  }
 }
 
 // The instructions printed whenever a session starts working in a worktree it was just given.
@@ -865,7 +1119,8 @@ function bindSessionToWorktree({ sessionId, branch, wtPath, pointerTask, freefor
   const wtClaudeDir = path.join(wtPath, ".claude");
   ensureSessionsRoot(wtClaudeDir);
   const wtSessionDir = path.join(wtClaudeDir, "maestro_sessions", sessionId);
-  if (fs.existsSync(mainSessionDir)) copyDir(mainSessionDir, wtSessionDir);
+  // `204`: the pointer file stays in main; a copy in the worktree would point the worktree at itself.
+  if (fs.existsSync(mainSessionDir)) copyDir(mainSessionDir, wtSessionDir, new Set([SESSION_WORKTREE_NAME]));
   else fs.mkdirSync(wtSessionDir, { recursive: true });
   const stateFile = path.join(wtSessionDir, "session.json");
   let state = {};
@@ -961,6 +1216,8 @@ function refuse(message, extra) {
 // auto-commit a refusal or a failed merge takes back.
 let landingTask = null;
 let autoCommit = null;
+// `209`: the separate commit of the main checkout's bookkeeping, made before the auto-commit.
+let bookkeepingCommit = null;
 // The never-commit paths `merge` is holding; put back on every exit.
 let heldPaths = null;
 
@@ -1018,6 +1275,19 @@ function keepHeldAside() {
 // Returns the text to add to the message.
 function abandonMerge(reason) {
   let note = releaseHeld();
+  // Reverse order of making: the auto-commit sits on top of the bookkeeping commit.
+  const takeBackBookkeeping = () => {
+    if (!bookkeepingCommit) return "";
+    const { top, commit } = bookkeepingCommit;
+    bookkeepingCommit = null;
+    if (undoAutoCommit(gitTry, top, commit)) {
+      return `The bookkeeping commit made for this merge was taken back; its ${commit.paths.length} path(s) are uncommitted changes again.\n`;
+    }
+    // Soft undo only while HEAD is still exactly that commit; otherwise it is left alone and named.
+    return gitTry(top, ["rev-parse", "HEAD"]).out.trim() !== commit.sha
+      ? `note: the bookkeeping commit ${commit.sha} was left in place: HEAD has moved on since it was made, so it was not taken back.\n`
+      : `note: the bookkeeping commit ${commit.sha} made for this merge could not be taken back; it is still on the branch.\n`;
+  };
   if (autoCommit) {
     const { top, commit } = autoCommit;
     autoCommit = null;
@@ -1025,6 +1295,7 @@ function abandonMerge(reason) {
       ? `The auto-commit made for this merge was taken back; its ${commit.paths.length} path(s) are uncommitted changes again.\n`
       : `note: the auto-commit ${commit.sha} made for this merge could not be taken back; it is still on the branch.\n`;
   }
+  note += takeBackBookkeeping();
   if (landingTask) {
     const task = landingTask;
     landingTask = null;
@@ -1394,14 +1665,25 @@ function mergeWorktreeTask(arg) {
       "The tool holding the lock is still running, or left it behind. Ask for the merge again once it is released; only the user removes a left-over lock."
     );
   if (lock.waited) checked = mergePreconditions(merge);
-  const { target, wtPath, heldRels } = checked;
+  const { target, wtPath, heldRels, bookkeeping } = checked;
   const base = { out: target.branch };
 
   // `192`: what a failed merge has to leave behind: the checkout as it is right now.
   const start = snapshotCheckout(gitTry, top, prefix, settings);
 
+  // `209`: the main checkout's leftover bookkeeping (the tracker, .claude/epics/**, scribe-output/**) is
+  // committed first, on its own, naming the branch being merged. Nobody is asked: only these paths.
+  if (bookkeeping.length) {
+    const made = commitAutoPaths(gitTry, top, bookkeeping, bookkeepingSubject(branch));
+    if (!made.ok) refuse(`could not commit the bookkeeping (${made.reason})`, listed(bookkeeping));
+    bookkeepingCommit = { top, commit: made.commit };
+    say(
+      `committed ${bookkeeping.length} bookkeeping path(s) on ${target.branch} as ${made.commit.sha.slice(0, 12)} ("${bookkeepingSubject(branch)}")`
+    );
+  }
+
   // `192`: only now, with every precondition met, are the auto-commit paths committed, on their own.
-  const toCommit = target.tolerated.filter((rel) => !heldRels.includes(rel));
+  const toCommit = target.tolerated.filter((rel) => !heldRels.includes(rel) && !bookkeeping.includes(rel));
   if (toCommit.length) {
     const made = commitAutoPaths(gitTry, top, toCommit);
     if (!made.ok) refuse(`could not commit the auto-commit path(s) (${made.reason})`, listed(toCommit));
@@ -1573,6 +1855,7 @@ function mergeWorktreeTask(arg) {
   }
   // Landed: nothing from here on takes the auto-commit back or records a refusal.
   autoCommit = null;
+  bookkeepingCommit = null;
   landingTask = null;
   const mergeSha = gitTry(projectDir, ["rev-parse", "HEAD"]).out;
 
@@ -1605,21 +1888,7 @@ function mergeWorktreeTask(arg) {
 
   // Clean up: the worktree (no --force: git itself refuses if something is left), the
   // branch (-d: only deletes a fully merged branch), and any session pointer aimed at the worktree.
-  let rm = { ok: true };
-  if (wtPath) {
-    // `worktree` moved the session's state (log.jsonl included) into the worktree; removing it would
-    // delete the log before SessionEnd, leaving /maestro-post-mortem nothing to read. Bring it home.
-    const restored = restoreSessionsFrom(wtPath);
-    if (restored.error) notes.push(`could not copy session state back from the worktree (${restored.error})`);
-    rm = gitTry(projectDir, ["worktree", "remove", wtPath]);
-    if (!rm.ok)
-      notes.push(`could not remove worktree ${wtPath} (${rm.err.split("\n")[0]}) — remove it yourself when sure`);
-  }
-  if (rm.ok) {
-    const del = gitTry(projectDir, ["branch", "-d", branch]);
-    if (!del.ok) notes.push(`could not delete branch ${branch} (${del.err.split("\n")[0]})`);
-  }
-  if (wtPath && rm.ok) dropPointersTo(wtPath);
+  const { rm } = cleanUpTaskCheckout({ wtPath, branch, notes });
   if (target.untracked.length)
     notes.push(
       `the main checkout also holds ${target.untracked.length} untracked path(s) (e.g. ${target.untracked[0]}), so the verified tree is the merge plus those`
@@ -1650,6 +1919,42 @@ function mergeWorktreeTask(arg) {
   return verifyMerged();
 }
 
+// `210`: the clean-up after a task's work is on the default branch, shared by `merge` and
+// `mark-merged`: the worktree (no --force: git itself refuses if something is left; session state is
+// brought home first), the branch (-d: only deletes a fully merged branch) and any session pointer
+// aimed at the worktree. `forceBranchHint` (a squash or rebase merge leaves the branch "not fully
+// merged") skips -d and names the exact `branch -D` command instead of forcing it; `hostCommands`
+// prints the exact `!` command when the worktree removal is blocked. Returns { rm }.
+function cleanUpTaskCheckout({ wtPath, branch, notes, forceBranchHint = false, hostCommands = false }) {
+  let rm = { ok: true };
+  if (wtPath) {
+    // `worktree` moved the session's state (log.jsonl included) into the worktree; removing it would
+    // delete the log before SessionEnd, leaving /maestro-post-mortem nothing to read. Bring it home.
+    const restored = restoreSessionsFrom(wtPath);
+    if (restored.error) notes.push(`could not copy session state back from the worktree (${restored.error})`);
+    rm = gitTry(projectDir, ["worktree", "remove", wtPath]);
+    if (!rm.ok) {
+      notes.push(`could not remove worktree ${wtPath} (${rm.err.split("\n")[0]}) — remove it yourself when sure`);
+      if (hostCommands)
+        notes.push(
+          `if the sandbox blocked it, run on the host:\n  ! git -C ${shellQuote(projectDir)} worktree remove ${shellQuote(wtPath)}`
+        );
+    }
+  }
+  if (rm.ok) {
+    if (forceBranchHint) {
+      notes.push(
+        `kept branch ${branch}: it was merged as a different commit (squash or rebase), so git sees it as not fully merged. Delete it yourself when sure:\n  git -C ${shellQuote(projectDir)} branch -D ${branch}`
+      );
+    } else {
+      const del = gitTry(projectDir, ["branch", "-d", branch]);
+      if (!del.ok) notes.push(`could not delete branch ${branch} (${del.err.split("\n")[0]})`);
+    }
+  }
+  if (wtPath && rm.ok) dropPointersTo(wtPath);
+  return { rm };
+}
+
 // Every check `merge` makes before it changes anything; refuses (and exits) on the first that fails.
 // `192`: run again after a lock wait, because the checkout may have changed while waiting.
 function mergePreconditions({ freeform, filename, status, branch, top, trackerRel, settings, prefix }) {
@@ -1659,7 +1964,10 @@ function mergePreconditions({ freeform, filename, status, branch, top, trackerRe
   refuseOverLeftBackup(top);
   const never = (rel) => isNeverCommitPath(rel, prefix, settings);
   const tolerate = (rel) => never(rel) || isAutoCommitPath(rel, prefix, settings);
-  const target = checkTargetCheckout(gitTry, projectDir, { tolerate });
+  // `209`: bookkeeping never makes the target "dirty"; `merge` commits it itself before merging.
+  const isBookkeeping = (rel) => isBookkeepingPath(rel, prefix, trackerRel);
+  const target = checkTargetCheckout(gitTry, projectDir, { tolerate, bookkeeping: isBookkeeping });
+  const bookkeeping = target.ok ? bookkeepingChanges(gitTry, top, prefix, trackerRel).filter((rel) => !never(rel)) : [];
   if (!target.ok) {
     // `173`: tracked changes the merge would overwrite are named one by one, each compared with the
     // branch's copy, with the commands that resolve them. Nothing is restored or stashed here.
@@ -1749,7 +2057,7 @@ function mergePreconditions({ freeform, filename, status, branch, top, trackerRe
   // auto-commit paths, which are committed before the merge.
   refuseOverwritten(top, branch, overwrittenByMerge(gitTry, top, branch, [trackerRel, ...target.tolerated]) || [], []);
   const heldRels = [...target.tolerated, ...untracked.map((c) => c.rel)].filter(never);
-  return { target, wtPath, heldRels };
+  return { target, wtPath, heldRels, bookkeeping };
 }
 
 // `170`: run the project's full verification on the merged result (verify_command in maestro.json,
@@ -1830,6 +2138,19 @@ function rebaseTask(arg) {
   const top = gitTopLevel(gitTry, checkout);
   const prefix = projectPrefixFor(gitTry, projectDir);
   const settings = readLandingSettings(projectDir);
+  // `209`: before anything is touched, check this session can write every file the rebase rewrites.
+  // A sandbox that cannot (git then stops halfway, with the worktree switched to the base's files)
+  // is told apart here, and the user gets the command to run on the host.
+  const writable = checkRebaseWritable(gitTry, checkout, top, branch, onto);
+  if (!writable.ok && writable.blocked === null)
+    return rebaseRefuse(`could not work out which files rebasing ${branch} onto ${onto} would rewrite`);
+  if (!writable.ok) {
+    process.stdout.write(
+      `Maestro tasks: rebase SANDBOX-BLOCKED — rebasing ${branch} onto ${onto} rewrites ${writable.blocked.length} path(s) this session cannot write (e.g. ${writable.blocked[0]}). ` +
+        `Nothing was changed and the rebase was not attempted. Do NOT retry it from this session; ask the user to run:\n  ${writable.command}\n`
+    );
+    return 1;
+  }
   // git rebases only a clean checkout: never-commit changes step aside and come back afterwards.
   const dirtyHeld = [...new Set([...(locallyModifiedPaths(gitTry, top) || []), ...stagedPaths(gitTry, top)])].filter(
     (rel) => isNeverCommitPath(rel, prefix, settings)
@@ -1838,6 +2159,12 @@ function rebaseTask(arg) {
   if (!hold.ok) return rebaseRefuse(hold.reason);
   // What git itself overwrites among the files it holds no copy of is saved and named at the end.
   const start = snapshotUserFiles(gitTry, top, prefix, settings.lockFiles);
+  // `209`: what a failure that is not a conflict puts back.
+  const before = snapshotForRebase(gitTry, top);
+  if (!before) {
+    process.stdout.write(putHeldBack(hold.held));
+    return rebaseRefuse(`could not read the state of ${checkout}`);
+  }
   let step = gitTry(checkout, ["rebase", onto]);
   const regenerated = new Set();
   let overwritten = "";
@@ -1871,17 +2198,43 @@ function rebaseTask(arg) {
     );
     return 1;
   };
-  if (!step.ok && !rebaseStateDir(checkout)) {
-    process.stdout.write(putHeldBack(hold.held));
-    return rebaseRefuse(`git could not start it (${(step.err || step.out).split("\n")[0] || "git refused"})`);
-  }
+  // `209`: a rebase that failed for a reason other than a conflict leaves the worktree as it was found:
+  // abort what git left, put the files back if it is no longer clean, and say what happened. "Nothing
+  // was rebased" is printed only when the worktree is verified unchanged.
+  const failed = (why) => {
+    const text = `${step.err}\n${step.out}`;
+    const restore = restoreAfterFailedRebase(gitTry, top, before, Boolean(rebaseStateDir(checkout)));
+    const sandboxHint = SANDBOX_DENIAL.test(text)
+      ? `This session cannot write some of the files git needed. Do NOT retry it here; ask the user to run:\n  ! git -C ${shellQuote(checkout)} rebase ${shellQuote(onto)}\n`
+      : "";
+    if (restore.restored) {
+      process.stdout.write(putHeldBack(hold.held));
+      if (!restore.changed) {
+        process.stdout.write(`Maestro tasks: rebase REFUSED — ${why}. Nothing was rebased.\n${sandboxHint}`);
+      } else {
+        process.stdout.write(
+          `Maestro tasks: rebase FAILED rebasing ${branch} onto ${onto} — ${why}. Git had already changed ${checkout}; the rebase was aborted and the worktree put back on ${branch} at ${before.head.slice(0, 12)}, clean. ${branch} was not rebased.\n${sandboxHint}` +
+            overwrittenNotes()
+        );
+      }
+      return 1;
+    }
+    const back = `! git -C ${shellQuote(checkout)} ${before.headRef ? `switch --force ${shellQuote(before.headRef.replace(/^refs\/heads\//, ""))} && git -C ${shellQuote(checkout)} ` : ""}reset --hard ${before.head}`;
+    process.stdout.write(
+      `Maestro tasks: rebase FAILED rebasing ${branch} onto ${onto} — ${why}. The worktree ${checkout} could NOT be fully put back; ${branch} was not rebased, but the worktree is not as it was:\n${listed(restore.remaining)}\n` +
+        `Show the user. They restore it with:\n  ${back}\n(then review \`git -C ${shellQuote(checkout)} status\` for untracked files git left behind).\n${sandboxHint}` +
+        leftAside(hold.held) +
+        overwrittenNotes()
+    );
+    return 1;
+  };
+  const firstLineOf = (r) => (r.err || r.out).split("\n")[0] || "";
+  if (!step.ok && !rebaseStateDir(checkout))
+    return failed(`git could not start it (${firstLineOf(step) || "git refused"})`);
   while (rebaseStateDir(checkout)) {
     const conflicts = conflictedPaths(gitTry, top);
     if (!conflicts.length)
-      return stopped(
-        `git stopped without a conflicted file (${(step.err || step.out).split("\n")[0] || "no message"})`,
-        []
-      );
+      return failed(`git stopped without a conflicted file (${firstLineOf(step) || "no message"})`);
     const r = regenerateConflicts({ git: gitTry, top, prefix, settings, conflicts, run: runRegenerate, log: say });
     if (!r.ok) {
       const other = r.files.filter((f) => !conflicts.includes(f));
@@ -1925,7 +2278,7 @@ const statusEntry = (filename) => {
 // `land-result <task> pr-opened <url> --head <sha>`: the writer a landing skill that opens a pull
 // request uses. The task stays unmerged and its dependents wait until `mark-merged`.
 function landResult(args) {
-  const usage = "usage: land-result <filename|NNN> pr-opened <url> --head <sha>";
+  const usage = "usage: land-result <filename|NNN> pr-opened <url> --head <sha> [--commit-record]";
   const [task, result, url] = args;
   const head = flagValue("--head");
   if (!task || result !== "pr-opened" || !url) return fail(usage);
@@ -1958,6 +2311,61 @@ function landResult(args) {
       `  Tasks that depend on it wait until the PR is merged: pull the default branch, then \`mark-merged ${filename}\` ` +
       "(add `--merged-as <sha>` when it landed as a different commit).\n"
   );
+  if (process.argv.includes("--commit-record")) process.stdout.write(commitRecord(filename) + "\n");
+  return 0;
+}
+
+// `193`: `--commit-record` commits the tracker on the local default branch, so the record is in history
+// (not a local change) when the user pulls the merged PR, and a pull is never blocked by it. One
+// pathspec-limited `chore` commit of exactly the tracker; nothing is pushed, staged files stay staged,
+// and nothing is discarded. A failure never undoes the record: it is named, with what to do.
+function commitRecord(filename) {
+  const top = gitTopLevel(gitTry, projectDir);
+  const rel = trackerRelPath(top, projectDir);
+  const spec = `:(top,literal)${rel}`;
+  const note = (why) =>
+    `  The record was NOT committed (${why}). It stays an uncommitted change to ${rel}; a later pull can refuse over it: ` +
+    `run \`land-result ${filename} pr-opened <url> --head <sha> --commit-record\` again from the main checkout on the default branch.`;
+  const def = defaultBranch(gitTry, top);
+  if (!def) return note(originHeadUnsetMessage(top));
+  const cur = currentBranch(gitTry, top);
+  if (cur !== def) return note(`the main checkout is on ${cur || "a detached HEAD"}, not ${def}`);
+  if (!gitTry(top, ["ls-files", "--error-unmatch", "--", spec]).ok) return note(`${rel} is not tracked by git`);
+  if (gitTry(top, ["diff", "--quiet", "HEAD", "--", spec]).ok)
+    return `  The record is already committed on ${def}; nothing to commit.`;
+  const made = gitTry(top, [
+    "commit",
+    "-m",
+    `chore: record the pull request of ${filename}`,
+    "-m",
+    `Maestro task tracker only (${rel}); not pushed.`,
+    "--",
+    spec,
+  ]);
+  if (!made.ok) return note((made.err || made.out || "git refused").trim().split("\n")[0]);
+  return `  Committed ${rel} on ${def} (${gitTry(top, ["rev-parse", "--short", "HEAD"]).out.trim()}), not pushed: pulling the merged PR is not blocked by it.`;
+}
+
+// `pr-plan` (`193`): what `land-the-task-with-pr` checks before it pushes anything. Prints
+// `PR-READY skill=<id> base=<default branch> args=<...>` or the stop that names what is missing.
+function prPlan() {
+  const { resolveSkillLists } = require("./lib/maestro-skill-lists.cjs");
+  const { readSkillSources, whyUnavailable, planPrLanding } = require("./lib/maestro-skill-availability.cjs");
+  let config = null;
+  try {
+    config = JSON.parse(fs.readFileSync(path.join(projectDir, ".claude", "maestro.json"), "utf8"));
+  } catch {
+    config = null;
+  }
+  const { prSkill } = resolveSkillLists(config);
+  const plan = planPrLanding({
+    git: gitTry,
+    root: projectDir,
+    prSkill,
+    unavailable: whyUnavailable(readSkillSources(projectDir), prSkill),
+  });
+  if (!plan.ok) return fail(`PR-STOPPED (${plan.reason}): ${plan.message}`);
+  process.stdout.write(`PR-READY skill=${plan.prSkill} base=${plan.base} args=${plan.args}\n`);
   return 0;
 }
 
@@ -2001,8 +2409,32 @@ function markMergedCommand(task) {
     return fail(
       `"${filename}" is ${result.known ? "not done" : "not in the queue"} — mark-merged only applies to a done task`
     );
+  // `210`: a task that ran in a worktree leaves it and its branch behind; clean up exactly as `merge` does.
+  const notes = [];
+  let removed = "";
+  const branch = worktreeBranchFor(filename);
+  const wtPath = branch ? worktreeForBranch(branch) : null;
+  if (branch && (wtPath || branchExists(branch))) {
+    // The PR head (or --merged-as) is a different commit than the branch tip when squashed or rebased.
+    const tip = gitTry(projectDir, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
+    const tipMerged = tip.ok && reachableFromDefault(gitTry, projectDir, tip.out.trim()).ok;
+    const { rm } = cleanUpTaskCheckout({
+      wtPath,
+      branch,
+      notes,
+      forceBranchHint: !tipMerged && (!!mergedAs || prOpen),
+      hostCommands: true,
+    });
+    if (rm.ok)
+      removed = wtPath
+        ? `; removed worktree ${wtPath}${tipMerged ? ` and branch ${branch}` : ""}`
+        : tipMerged
+          ? `; deleted branch ${branch}`
+          : "";
+  }
   process.stdout.write(
-    `Maestro tasks: "${filename}" ${result.cleared || prOpen ? "marked merged" : "was already merged"} — ${summary(result.map)}\n`
+    `Maestro tasks: "${filename}" ${result.cleared || prOpen ? "marked merged" : "was already merged"} — ${summary(result.map)}${removed}\n` +
+      (notes.length ? `  note: ${notes.join("\n  note: ")}\n` : "")
   );
   return 0;
 }
@@ -2323,13 +2755,21 @@ function judgeLandedHandback(stop, message, transcript, runSince, state) {
   if (!cfg || cfg.version !== 3) return null;
   const { searchList, activeWorkflowName } = resolveSearchList(cfg, state);
   const instances = cfg.workflow_instances || [];
+  // `198`: a unique near-miss is routed, non-blocking: keep it aside and still check the payload.
+  let nearMiss = null;
+  let activeRoutes;
   if (activeWorkflowName && searchList.length && searchList.every((w) => w.name === activeWorkflowName)) {
-    issue = checkRoute(message, routesFrom(handoffRoutes(searchList, instances), stop.agent), activeWorkflowName);
+    activeRoutes = routesFrom(handoffRoutes(searchList, instances), stop.agent);
+    issue = checkRoute(message, activeRoutes, activeWorkflowName);
+    if (issue && issue.kind === "near_miss") {
+      nearMiss = issue;
+      issue = null;
+    }
     if (issue) return issue;
   }
   const cwd = stop.cwd || projectDir;
   const scope = stop.scope;
-  if (!scope) return null;
+  if (!scope) return nearMiss;
   const sess = resolveSessionPaths(claudeDir);
   let since = null;
   try {
@@ -2338,11 +2778,16 @@ function judgeLandedHandback(stop, message, transcript, runSince, state) {
     since = null;
   }
   const prof = runProfile(transcript, runSince);
-  if (prof.resumed && !prof.wroteFiles) return null;
+  if (prof.resumed && !prof.wroteFiles) return nearMiss;
   const routes = routesFrom(handoffRoutes(searchList, instances), stop.agent);
   const hints = routesFrom(testHintRoutes(searchList, instances), stop.agent);
-  return checkPayload(message, payloadRoutes(cwd, scope, [...routes, ...hints], readGlobalHandoff), (r) =>
-    payloadWrittenSince(cwd, r, since)
+  return (
+    checkPayload(
+      message,
+      payloadRoutes(cwd, scope, [...routes, ...hints], readGlobalHandoff),
+      (r) => payloadWrittenSince(cwd, r, since),
+      activeRoutes
+    ) || nearMiss
   );
 }
 
@@ -2355,7 +2800,7 @@ function readJsonFile(file) {
 }
 
 // Read-and-clear the handoff problems the SubagentStop hook recorded since the orchestrator last asked.
-function handoffIssuesCommand() {
+function handoffIssuesCommand(final = false) {
   const file = sessionStateFile();
   const state = file ? readSessionState(file) : {};
   // A `missing_payload` whose files are all in their lane now, stamped with THIS run's id, is
@@ -2367,18 +2812,23 @@ function handoffIssuesCommand() {
   // A hand-back that reached the transcript after the stop's bounded wait settles the marker instead,
   // judged like an on-time one: HANDOFF line, route in the active workflow, payload from the whole run.
   const settledAt = new Date().toISOString();
-  const settled = settleInterimStops(state.pending_interim, settledAt, (stop) => {
-    if (!stop.transcript_path) return null;
-    try {
-      const text = fs.readFileSync(stop.transcript_path, "utf8");
-      const runSince = typeof stop.run_since === "number" ? stop.run_since : null;
-      const landed = landedHandback(text, runSince);
-      if (!landed) return null;
-      return { issue: judgeLandedHandback(stop, landed.message, text, runSince, state), message: landed.message };
-    } catch {
-      return null;
-    }
-  });
+  const settled = settleInterimStops(
+    state.pending_interim,
+    settledAt,
+    (stop) => {
+      if (!stop.transcript_path) return null;
+      try {
+        const text = fs.readFileSync(stop.transcript_path, "utf8");
+        const runSince = typeof stop.run_since === "number" ? stop.run_since : null;
+        const landed = landedHandback(text, runSince);
+        if (!landed) return null;
+        return { issue: judgeLandedHandback(stop, landed.message, text, runSince, state), message: landed.message };
+      } catch {
+        return null;
+      }
+    },
+    final
+  );
   // `169`: session state drops a settled marker (and the printed issue below), so the session log
   // gets one durable `interim_settled` line per settlement, appended once the state write that
   // removes the marker has happened (a marker is settled, and recorded, exactly once).
@@ -2448,10 +2898,12 @@ function handoffIssuesCommand() {
       : i.kind === "missing_payload"
         ? `NO PAYLOAD written for HANDOFF: ${i.label}${i.agent_id ? ` (agent_id ${i.agent_id})` : ""}`
         : i.kind === "unrouted"
-          ? `NO ROUTE for HANDOFF: ${i.label}`
-          : i.kind === "blocked"
-            ? "BLOCKED on the user (setup or environment)"
-            : "verdict FAIL but HANDOFF: success";
+          ? `NO ROUTE for HANDOFF: ${i.label}${Array.isArray(i.candidates) && i.candidates.length ? ` (could be: ${i.candidates.join("; ")})` : ""}`
+          : i.kind === "near_miss"
+            ? `routed ${i.label} -> ${i.edge}`
+            : i.kind === "blocked"
+              ? "BLOCKED on the user (setup or environment)"
+              : "verdict FAIL but HANDOFF: success";
   const lines = issues.map(
     (i) => `  - ${i.agent}: ${what(i)}` + `${i.verdict ? ` (verdict ${i.verdict})` : ""}. ${i.message}`
   );
@@ -2504,18 +2956,21 @@ function summary(map) {
   return `${Object.keys(map).length} task(s): ${c.done} done, ${c.ready} ready, ${c.blocked} blocked`;
 }
 
-// `191`: git (a merge, a switch) and the tracker restore rewrite status.json without a stamp. Those
+// `191`: git (a merge, a switch) and the tracker restore rewrite status.json without a stamp; `200`: an
+// epic's state.json and the task files too. Those
 // commands run on the host only, so stamp whatever the file holds when they finish, or a running
 // container would see its (stale) view as current, and a new one would refuse a current file.
 if (["merge", "switch-back", "rebase", "mark-merged", "land-result"].includes(command)) {
   process.on("exit", () => {
     try {
-      if (!containerWorkerReason()) stampExisting(statusPath(projectDir));
+      if (!containerWorkerReason()) stampSharedFiles(projectDir);
     } catch {
       // best effort
     }
   });
 }
+
+if (command !== "worker-worktree") bindStartedInWorktree(); // `204`
 
 try {
   if (command === "sync") {
@@ -2541,6 +2996,17 @@ try {
         `Maestro tasks: done REFUSED — the recorded plan still has ${pending.length} unfinished step(s) ` +
           `(${pending.map((s) => `"${s.label}"`).join(", ")}). Nothing was marked done. Finish them — a human review stops for the user's approval — ` +
           'and mark each one with `plan-step "<label>" done`, then run `done` again.\n'
+      );
+      process.exit(1);
+    }
+    // `203`: a workflow agent's stop with no HANDOFF line that was never judged is flagged, not skipped.
+    const unflagged = readSessionState(sessionStateFile() || "").pending_interim || {};
+    if (Object.keys(unflagged).length) {
+      process.stdout.write(
+        `Maestro tasks: done REFUSED — ${Object.values(unflagged)
+          .map((p) => p.agent)
+          .join(", ")} stopped without a HANDOFF line and was not flagged. ` +
+          "Run `node .claude/scripts/maestro-task-status.cjs handoff-issues --final`, tell the user which step ended with no HANDOFF, then run `done` again.\n"
       );
       process.exit(1);
     }
@@ -2624,7 +3090,8 @@ try {
   }
 
   if (command === "handoff-issues") {
-    handoffIssuesCommand();
+    // `203`: `--final` after the path's last agent step, where no later check would flag a stop with no HANDOFF.
+    handoffIssuesCommand(process.argv.includes("--final"));
     process.exit(0);
   }
 
@@ -2650,6 +3117,15 @@ try {
         recordActiveTask(projectDir, sessionId, filename);
       } catch {
         // The orchestrator's set-session-workflow --task still records it.
+      }
+      // `210`: the first claim of an epic's task records the epic's base, even with no boundary skills
+      // configured, so a later-configured end list has a real base. Never moves one; best effort.
+      try {
+        const { epicOfTask, recordEpicBase } = require("./lib/maestro-epic.cjs");
+        const slug = epicOfTask(projectDir, filename);
+        if (slug) recordEpicBase(projectDir, slug);
+      } catch {
+        // the end scope then falls back to the tasks' landing commits
       }
       process.stdout.write(
         `Maestro tasks: claimed "${filename}" for session ${sessionId}` +
@@ -2691,6 +3167,17 @@ try {
     process.exit(0);
   }
 
+  if (command === "worker-worktree") {
+    if (!arg) {
+      process.stderr.write(
+        'maestro-task-status: "worker-worktree" needs a task filename (e.g. worker-worktree 002-add-login.md)\n'
+      );
+      process.exit(1);
+    }
+    setupWorkerWorktree(path.basename(arg));
+    process.exit(0);
+  }
+
   // `189`: before anything that runs git.
   if ((command === "merge" || command === "switch-back" || command === "rebase") && containerWorkerReason()) {
     process.exit(refuseInContainer(command, arg));
@@ -2708,6 +3195,10 @@ try {
 
   if (command === "land-result") {
     process.exit(landResult(process.argv.slice(3)));
+  }
+
+  if (command === "pr-plan") {
+    process.exit(prPlan());
   }
 
   if (command === "merge") {
@@ -2732,6 +3223,34 @@ try {
       process.exit(1);
     }
     process.exit(markMergedCommand(arg));
+  }
+
+  // `200`: `post-mortem <task> --file <bullets.md>` appends the file's bullets to the task's
+  // `## Post-Mortem` section and re-stamps the task file, so a containerized worker's own write does not
+  // lock it out of its next command (an `Edit` of the task file in a container is refused until the host syncs).
+  if (command === "post-mortem") {
+    const argv = process.argv.slice(3);
+    const at = argv.indexOf("--file");
+    const bodyPath = at === -1 ? "" : argv[at + 1] || "";
+    const named = argv.filter((a, i) => !a.startsWith("--") && i !== at + 1)[0] || activeTaskFromSession();
+    if (!named || !bodyPath) {
+      process.stderr.write("maestro-task-status: usage: post-mortem [<task filename>] --file <bullets.md>\n");
+      process.exit(1);
+    }
+    let bullets;
+    try {
+      bullets = fs.readFileSync(bodyPath, "utf8");
+    } catch (err) {
+      process.stderr.write(`maestro-task-status: cannot read ${bodyPath}: ${err.message}\n`);
+      process.exit(1);
+    }
+    const filename = path.basename(named);
+    if (!appendPostMortem(projectDir, filename, bullets)) {
+      process.stderr.write(`maestro-task-status: no task file ${filename}\n`);
+      process.exit(1);
+    }
+    process.stdout.write(`Maestro tasks: Post-Mortem appended to ${filename}\n`);
+    process.exit(0);
   }
 
   if (command === "release") {
@@ -2765,7 +3284,7 @@ try {
   }
 
   process.stderr.write(
-    "maestro-task-status: unknown command. Usage:\n  maestro-task-status.cjs sync\n  maestro-task-status.cjs done <filename>\n  maestro-task-status.cjs claim <filename>\n  maestro-task-status.cjs release <filename>\n  maestro-task-status.cjs worktree <filename>\n  maestro-task-status.cjs rebase <filename|NNN>\n  maestro-task-status.cjs merge <filename|NNN>\n  maestro-task-status.cjs land-result <filename|NNN> pr-opened <url> --head <sha>\n  maestro-task-status.cjs mark-merged <filename|NNN> [--merged-as <sha>]\n  maestro-task-status.cjs switch-back\n  maestro-task-status.cjs plan <step>...\n  maestro-task-status.cjs plan-step <step> <done|pending>\n  maestro-task-status.cjs plan-show\n  maestro-task-status.cjs handoff-issues\n"
+    "maestro-task-status: unknown command. Usage:\n  maestro-task-status.cjs sync\n  maestro-task-status.cjs done <filename>\n  maestro-task-status.cjs claim <filename>\n  maestro-task-status.cjs release <filename>\n  maestro-task-status.cjs worktree <filename>\n  maestro-task-status.cjs rebase <filename|NNN>\n  maestro-task-status.cjs merge <filename|NNN>\n  maestro-task-status.cjs land-result <filename|NNN> pr-opened <url> --head <sha> [--commit-record]\n  maestro-task-status.cjs pr-plan\n  maestro-task-status.cjs mark-merged <filename|NNN> [--merged-as <sha>]\n  maestro-task-status.cjs switch-back\n  maestro-task-status.cjs plan <step>...\n  maestro-task-status.cjs plan-step <step> <done|pending>\n  maestro-task-status.cjs plan-show\n  maestro-task-status.cjs handoff-issues\n"
   );
   process.exit(1);
 } catch (err) {

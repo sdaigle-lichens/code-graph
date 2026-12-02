@@ -134,6 +134,19 @@ function isManagerSession(p, epics) {
       reason = `Maestro approval guard: the check failed (${err && err.message}). /maestro-update refreshes the scripts.`;
   }
 
+  // `200`: the epic bundle did not load (a stale or partial copy), so the landing gate cannot run. A
+  // `git commit` or `git merge` is then asked about, never allowed: a gate that cannot check must not open.
+  if (
+    !reason &&
+    !epics &&
+    SHELL_TOOLS.includes(p.tool_name) &&
+    /\bgit\b[\s\S]*\b(commit|merge)\b/.test(JSON.stringify(p.tool_input ?? {}))
+  ) {
+    askReason =
+      "Maestro landing gate: the approval library could not be loaded, so this landing stop was not checked. " +
+      "Confirm only if the user approved it. /maestro-update refreshes the scripts.";
+  }
+
   if (!reason && epics) {
     try {
       const landing = landingVerdict(p, epics);

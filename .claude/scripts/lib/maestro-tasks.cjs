@@ -136,6 +136,7 @@ function writeStatus(projectDir, statusMap) {
   }
   // `191`: stamped, so a container can tell its view of the file is stale
   writeStamped(statusPath(projectDir), JSON.stringify(ordered, null, 2) + "\n");
+  if (!inContainerWorker()) stampTaskBodies(projectDir); // `200`: hand edits are current in the stamp list
   return ordered;
 }
 
@@ -196,10 +197,57 @@ function stampExisting(file) {
   } catch {
     return;
   }
-  const dir = stampDirFor(file);
   const mine = stampName(file, text);
+  const have = stampsOf(file);
+  if (have.length === 1 && have[0] === mine) return; // already current: no write
+  const dir = stampDirFor(file);
   fs.writeFileSync(path.join(dir, mine), "");
   for (const n of stampsOf(file)) if (n !== mine) fs.rmSync(path.join(dir, n), { force: true });
+}
+
+// `200`: the task files (`NNN-*.md` with an `## Acceptance criteria` section; review files and a
+// worker's side files are not tasks and are never stamped). Twin of taskBodyFiles in shared-stamp.ts.
+function taskBodyFiles(tasksDirPath) {
+  let names;
+  try {
+    names = fs.readdirSync(tasksDirPath);
+  } catch {
+    return [];
+  }
+  return names
+    .filter((n) => /^\d+-.+\.md$/.test(n) && !/\.review(-\d+)?\.md$/.test(n))
+    .sort((a, b) => a.localeCompare(b))
+    .filter((n) => {
+      try {
+        return /^##\s+Acceptance criteria/im.test(fs.readFileSync(path.join(tasksDirPath, n), "utf8"));
+      } catch {
+        return false;
+      }
+    })
+    .map((n) => path.join(tasksDirPath, n));
+}
+
+// `200`: a task file is edited by hand (a manager's `## Manager direction`) as often as by a writer,
+// so the host stamps every task body whenever it writes the tracker, when a git command finishes and
+// when a container is launched. Host only: a container never stamps.
+function stampTaskBodies(projectDir) {
+  for (const f of taskBodyFiles(tasksDir(projectDir))) stampExisting(f);
+}
+
+// `200`: stamps the tracker, every task body and every epic's state.json as they are now. Twin of
+// stampSharedFiles in shared-stamp.ts. Called after a host git command (merge, switch-back, rebase),
+// which rewrites status.json and an epic's state.json without a stamp.
+function stampSharedFiles(projectDir) {
+  stampExisting(statusPath(projectDir));
+  stampTaskBodies(projectDir);
+  const epics = path.join(mainCheckoutRoot(projectDir), ".claude", "epics");
+  let slugs = [];
+  try {
+    slugs = fs.readdirSync(epics);
+  } catch {
+    // no epics folder
+  }
+  for (const e of slugs) stampExisting(path.join(epics, e, "state.json"));
 }
 
 function inContainerWorker() {
@@ -227,6 +275,8 @@ function assertFreshShared(file, what) {
 function assertFreshStatus(projectDir) {
   if (!inContainerWorker()) return;
   assertFreshShared(statusPath(projectDir), "the task tracker (status.json)");
+  // `200`: any task body that differs from what the host last stamped, not only its `## Blocked by`
+  for (const f of taskBodyFiles(tasksDir(projectDir))) assertFreshShared(f, `the task file ${path.basename(f)}`);
   const previous = readStatus(projectDir);
   for (const filename of listTaskFiles(projectDir)) {
     const entry = previous[filename];
@@ -246,6 +296,29 @@ function assertFreshStatus(projectDir) {
       );
     }
   }
+}
+
+// `200`: appends `text` (bullets) to a task file's `## Post-Mortem` section, creating the section when
+// absent, and re-stamps the file it wrote, so a container's own Maestro write never locks it out of its
+// next command. Any other edit made in a container stays refused until the host syncs. A stale view is
+// refused first (assertFreshStatus). Returns false for an unknown task. Twin of appendPostMortem in tasks.ts.
+function appendPostMortem(projectDir, filename, text) {
+  assertFreshStatus(projectDir);
+  if (!listTaskFiles(projectDir).includes(filename)) return false;
+  const file = path.join(tasksDir(projectDir), filename);
+  const content = fs.readFileSync(file, "utf8");
+  const bullets = String(text).trim();
+  const section = sectionOf(content, /^##\s+Post-Mortem\s*$/m);
+  let next;
+  if (section === null) {
+    next = `${content.replace(/\s*$/, "\n")}\n## Post-Mortem\n\n${bullets}\n`;
+  } else {
+    const at = content.indexOf(section);
+    const after = content.slice(at + section.length);
+    next = `${content.slice(0, at)}${section.replace(/\s*$/, "\n")}${bullets}\n${after ? `\n${after}` : ""}`;
+  }
+  writeStamped(file, next);
+  return true;
 }
 
 // `146`: whether every blocker of a task is satisfied. A blocker is satisfied when its file is gone
@@ -405,6 +478,9 @@ module.exports = {
   assertFreshShared,
   stampName,
   stampExisting,
+  stampTaskBodies,
+  stampSharedFiles,
+  taskBodyFiles,
   writeStamped,
   isFreshShared,
   buildStatusMap,
@@ -413,4 +489,5 @@ module.exports = {
   markDone,
   markMerged,
   recordLanding,
+  appendPostMortem,
 };

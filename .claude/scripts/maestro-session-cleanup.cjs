@@ -39,6 +39,8 @@ const {
   resolveSessionId,
   endSessionState,
   recordSessionRun,
+  hookProjectDir,
+  enclosingProjectRoot,
 } = require("./lib/maestro-session.cjs");
 
 async function main() {
@@ -48,8 +50,12 @@ async function main() {
   } catch {
     return;
   }
-  const cwd = payload.cwd;
-  if (!cwd) return;
+  if (!payload.cwd) return;
+  // `202`: the payload's `cwd` may be any folder below the project or a task worktree; the state,
+  // the metrics and the channels all live at the project root. A checkout with no `maestro.json` of
+  // its own (a task worktree of an untracked config) acts on its checkout root, never above it.
+  const cwd =
+    hookProjectDir(payload.cwd, process.env.CLAUDE_PROJECT_DIR) ?? enclosingProjectRoot(payload.cwd) ?? payload.cwd;
   try {
     // `080`: fold this session's finished run into the durable metrics file BEFORE its directory
     // can be removed below. Runs on every end (a resumable one too): a run id already recorded is

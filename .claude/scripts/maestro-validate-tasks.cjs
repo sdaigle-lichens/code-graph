@@ -22,6 +22,7 @@ const {
   successPathSteps,
   workflowNodeLabels,
   projectOwnsHook,
+  hookProjectDir,
   ensureSessionPaths,
 } = require("./lib/maestro-session.cjs");
 
@@ -88,9 +89,12 @@ function writeTasks(tasksFile, data) {
   // A no-op in the copy installed into the project. See src/core/hook-arbitration.ts.
   if (projectOwnsHook(__filename, cwd, p.hook_event_name)) process.exit(0);
 
-  const claudeDir = path.join(cwd, ".claude");
+  // `202`: `cwd` may be any folder below the project (or a task worktree), so the project is
+  // resolved, never assumed to be `cwd`. No Maestro config there: not a Maestro project.
+  const root = hookProjectDir(cwd, process.env.CLAUDE_PROJECT_DIR);
+  if (!root) process.exit(0);
+  const claudeDir = path.join(root, ".claude");
   const cfgPath = path.join(claudeDir, "maestro.json");
-  if (!fs.existsSync(cfgPath)) process.exit(0); // not a Maestro project
 
   // `064`: validate against THIS session's active workflow and THIS session's coverage ledger.
   // With no resolvable session id there is neither, and guessing from another session's would warn

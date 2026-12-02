@@ -67,6 +67,7 @@ const {
   acknowledgeGaps,
   channelScopeOf,
   resolveSessionId,
+  hookProjectDir,
   appendHandoffIssue,
   readGlobalHandoff,
 } = require("./lib/maestro-session.cjs");
@@ -151,16 +152,19 @@ function parseHandoff(msg) {
     process.exit(0);
   }
 
-  const cwd = p.cwd || process.env.CLAUDE_PROJECT_DIR || "";
-  if (!cwd) process.exit(0);
+  const payloadCwd = p.cwd || process.env.CLAUDE_PROJECT_DIR || "";
+  if (!payloadCwd) process.exit(0);
 
   // Both delivery paths can register this hook. When the project registers its own copy, THIS
   // copy — the plugin's, running from the marketplace cache — stands down, so nothing fires twice.
   // A no-op in the copy installed into the project. See src/core/hook-arbitration.ts.
-  if (projectOwnsHook(__filename, cwd, p.hook_event_name)) process.exit(0);
+  if (projectOwnsHook(__filename, payloadCwd, p.hook_event_name)) process.exit(0);
 
+  // `202`: the payload's cwd may be any folder below the project (or a task worktree). `cwd` below
+  // is the PROJECT ROOT it resolves to: the log, the channels and the stamps all live there.
+  const cwd = hookProjectDir(payloadCwd, process.env.CLAUDE_PROJECT_DIR);
+  if (!cwd) process.exit(0);
   const claudeDir = path.join(cwd, ".claude");
-  if (!fs.existsSync(path.join(claudeDir, "maestro.json"))) process.exit(0);
 
   // `064`: which session's directory does this dispatch/handoff belong in? The payload's own
   // `session_id` (a subagent's payload carries the MAIN session's id, so one workflow run is one
@@ -304,12 +308,21 @@ function parseHandoff(msg) {
         // (`maestro-task-status.cjs handoff-issues`). Only agents that map to a workflow instance
         // are judged: a generic Explore/general-purpose subagent never carries a HANDOFF line.
         let issue = null;
+        // `198`: a label that fits exactly one edge is routed there, non-blocking. It is kept aside so the
+        // payload check below still runs, against the edge's own label, and only reported when nothing worse is.
+        let nearMiss = null;
+        let activeRoutes;
         if (!inMeeting && !inOwnerRun && !interim && offeredSkills(claudeDir, agentType, sess.state)) {
           issue = checkHandoff(handoffMsg);
           // `108`: a condition label the active workflow has no edge for — stop and ask, never improvise.
           if (!issue) {
             const active = activeWorkflowRoutes(claudeDir, agentType, sess.state);
-            if (active) issue = checkRoute(handoffMsg, active.routes, active.workflow);
+            if (active) {
+              activeRoutes = active.routes;
+              const routeIssue = checkRoute(handoffMsg, active.routes, active.workflow);
+              if (routeIssue && routeIssue.kind === "near_miss") nearMiss = routeIssue;
+              else issue = routeIssue;
+            }
           }
           // `087`: the third issue — the route taken expects a payload and this run wrote none.
           // Checked BEFORE the stamping below; measured from this run's own dispatch entry, so a
@@ -332,12 +345,14 @@ function parseHandoff(msg) {
                 issue = checkPayload(
                   handoffMsg,
                   agentPayloadRoutes(cwd, scope, claudeDir, agentType, sess.state),
-                  (r) => payloadWrittenSince(cwd, r, since)
+                  (r) => payloadWrittenSince(cwd, r, since),
+                  activeRoutes
                 );
             } catch {
               // Best-effort — never fail the agent on a payload check.
             }
           }
+          if (!issue && nearMiss) issue = nearMiss;
         }
         // `088`: a RESUMED run was handed its current-run channel files by path, in the
         // orchestrator's SendMessage (`maestro-resume-target.cjs` recorded them), because a resume
@@ -428,6 +443,8 @@ function parseHandoff(msg) {
                     label: issue.label,
                     message: issue.message,
                     ...(issue.files ? { files: issue.files } : {}),
+                    ...(issue.edge ? { edge: issue.edge } : {}),
+                    ...(issue.candidates ? { candidates: issue.candidates } : {}),
                   },
                 }
               : {}),
@@ -482,6 +499,8 @@ function parseHandoff(msg) {
               label: issue.label,
               message: issue.message,
               ...(issue.files ? { files: issue.files } : {}),
+              ...(issue.edge ? { edge: issue.edge } : {}),
+              ...(issue.candidates ? { candidates: issue.candidates } : {}),
             });
             writeSession(sess.state, { ...session, handoff_issues: pending });
           } catch {
