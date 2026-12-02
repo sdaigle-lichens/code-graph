@@ -116,8 +116,18 @@
     {
       "name": "concept-skills-auto-update-091",
       "task": "091-commit-each-stamped-concept-s-ast-json-re-extracted-after-the-stamp.md",
-      "pane": "w2:p15",
       "added_at": "2026-12-02T00:47:54.027Z",
+      "runtime": "host",
+      "manager_approval": false,
+      "approvals_in_manager": false,
+      "code_mode": false,
+      "finished_at": "2026-12-02T01:53:53.034Z"
+    },
+    {
+      "name": "concept-skills-auto-update-092",
+      "task": "092-offer-a-local-install-of-code-graph-that-commits-nothing.md",
+      "pane": "w2:p16",
+      "added_at": "2026-12-02T01:55:56.778Z",
       "runtime": "host",
       "manager_approval": false,
       "approvals_in_manager": false,
@@ -564,6 +574,39 @@
       "id": "r015",
       "file": "inbox/r015-091-commit-each-stamped-concept-s-ast-json-re-extracted-after-the-stamp.md",
       "at": "2026-12-02T01:36:37.959Z",
+      "by": "maestro-mgr-0f75354b"
+    },
+    {
+      "kind": "review",
+      "id": "m014",
+      "task": "092-offer-a-local-install-of-code-graph-that-commits-nothing.md",
+      "round": 1,
+      "file": "/home/superadmin/gits/code-graph-task-092/.claude/maestro-tasks/092-offer-a-local-install-of-code-graph-that-commits-nothing.review.md",
+      "at": "2026-12-02T02:09:20.380Z",
+      "from": "concept-skills-auto-update-092"
+    },
+    {
+      "kind": "verdict",
+      "id": "m014",
+      "task": "092-offer-a-local-install-of-code-graph-that-commits-nothing.md",
+      "verdict": "on-track",
+      "effective": "on-track",
+      "at": "2026-12-02T02:11:07.409Z",
+      "by": "maestro-mgr-0f75354b"
+    },
+    {
+      "kind": "report",
+      "id": "r016",
+      "task": "092-offer-a-local-install-of-code-graph-that-commits-nothing.md",
+      "file": "inbox/r016-092-offer-a-local-install-of-code-graph-that-commits-nothing.md",
+      "at": "2026-12-02T02:26:21.824Z",
+      "from": "concept-skills-auto-update-092"
+    },
+    {
+      "kind": "ack",
+      "id": "r016",
+      "file": "inbox/r016-092-offer-a-local-install-of-code-graph-that-commits-nothing.md",
+      "at": "2026-12-02T02:26:48.846Z",
       "by": "maestro-mgr-0f75354b"
     }
   ],
