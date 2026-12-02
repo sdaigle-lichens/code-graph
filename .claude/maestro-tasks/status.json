@@ -591,8 +591,21 @@
     }
   },
   "091-commit-each-stamped-concept-s-ast-json-re-extracted-after-the-stamp.md": {
-    "status": "ready",
+    "status": "done",
     "blockedBy": [],
+    "epic": "concept-skills-auto-update",
+    "unmerged": true,
+    "landing": {
+      "result": "refused",
+      "reason": "2 untracked file(s) in the main checkout (/home/superadmin/gits/code-graph) would be overwritten by the merge",
+      "at": "2026-12-02T01:41:27.913Z"
+    }
+  },
+  "092-offer-a-local-install-of-code-graph-that-commits-nothing.md": {
+    "status": "blocked",
+    "blockedBy": [
+      "091-commit-each-stamped-concept-s-ast-json-re-extracted-after-the-stamp.md"
+    ],
     "epic": "concept-skills-auto-update"
   }
 }

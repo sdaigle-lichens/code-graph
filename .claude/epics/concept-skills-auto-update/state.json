@@ -2,8 +2,8 @@
   "slug": "concept-skills-auto-update",
   "created_at": "2026-11-19T01:10:52.587Z",
   "manager": {
-    "name": "maestro-mgr-d285e050",
-    "set_at": "2026-12-01T00:58:47.437Z"
+    "name": "maestro-mgr-0f75354b",
+    "set_at": "2026-12-02T00:41:17.118Z"
   },
   "workers": [
     {
@@ -96,18 +96,28 @@
     {
       "name": "concept-skills-auto-update-089",
       "task": "089-make-the-full-test-suite-green-on-macos-inside-the-claude-code-sandbox.md",
-      "pane": "wS:p5",
       "added_at": "2026-12-01T02:49:44.231Z",
       "runtime": "host",
       "manager_approval": false,
       "approvals_in_manager": false,
-      "code_mode": false
+      "code_mode": false,
+      "finished_at": "2026-12-02T00:42:02.212Z"
     },
     {
       "name": "concept-skills-auto-update-090",
       "task": "090-skip-the-unattended-update-when-claude-is-not-logged-in.md",
-      "pane": "wS:p6",
       "added_at": "2026-12-01T13:23:04.183Z",
+      "runtime": "host",
+      "manager_approval": false,
+      "approvals_in_manager": false,
+      "code_mode": false,
+      "finished_at": "2026-12-02T00:42:03.390Z"
+    },
+    {
+      "name": "concept-skills-auto-update-091",
+      "task": "091-commit-each-stamped-concept-s-ast-json-re-extracted-after-the-stamp.md",
+      "pane": "w2:p15",
+      "added_at": "2026-12-02T00:47:54.027Z",
       "runtime": "host",
       "manager_approval": false,
       "approvals_in_manager": false,
@@ -522,6 +532,42 @@
       "file": "inbox/r014-090-skip-the-unattended-update-when-claude-is-not-logged-in.md",
       "at": "2026-12-01T13:51:04.101Z",
       "by": "maestro-mgr-d285e050"
+    },
+    {
+      "kind": "review",
+      "id": "m013",
+      "task": "091-commit-each-stamped-concept-s-ast-json-re-extracted-after-the-stamp.md",
+      "round": 1,
+      "file": "/home/superadmin/gits/code-graph-task-091/.claude/maestro-tasks/091-commit-each-stamped-concept-s-ast-json-re-extracted-after-the-stamp.review.md",
+      "at": "2026-12-02T00:54:30.388Z",
+      "from": "concept-skills-auto-update-091"
+    },
+    {
+      "kind": "verdict",
+      "id": "m013",
+      "task": "091-commit-each-stamped-concept-s-ast-json-re-extracted-after-the-stamp.md",
+      "verdict": "on-track",
+      "effective": "on-track",
+      "at": "2026-12-02T00:56:19.023Z",
+      "by": "maestro-mgr-0f75354b"
+    },
+    {
+      "kind": "report",
+      "id": "r015",
+      "task": "091-commit-each-stamped-concept-s-ast-json-re-extracted-after-the-stamp.md",
+      "file": "inbox/r015-091-commit-each-stamped-concept-s-ast-json-re-extracted-after-the-stamp.md",
+      "at": "2026-12-02T01:36:18.365Z",
+      "from": "concept-skills-auto-update-091"
+    },
+    {
+      "kind": "ack",
+      "id": "r015",
+      "file": "inbox/r015-091-commit-each-stamped-concept-s-ast-json-re-extracted-after-the-stamp.md",
+      "at": "2026-12-02T01:36:37.959Z",
+      "by": "maestro-mgr-0f75354b"
     }
-  ]
+  ],
+  "boundaries": {
+    "base": "700882e3684a181041c3a8b23dad8d93067c1012"
+  }
 }
