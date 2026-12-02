@@ -360,6 +360,20 @@ export async function installStaged(o: {
   // Concepts the runner stamps itself: remember each SKILL.md's bytes so a failed graph refresh puts it back.
   const selfIds: string[] = [];
   const selfLines: string[] = [];
+  // A stamp-only concept's SKILL.md changes only by its stamp, but its committed .ast.json holds the SKILL.md
+  // body and hash: it is extracted and applied after the stamp like every other stamped concept (task 091).
+  const stampOnlyIds: string[] = [];
+  for (const id of stampOnly) {
+    const concept = o.config.concepts[id];
+    const rel = concept ? await resolveConceptSkillPath(root, id, concept.skill, o.config.skillsDir) : null;
+    if (!rel) continue; // the stamp itself reports it
+    try {
+      before.set(id, { rel, bytes: readFileSync(join(root, rel)) });
+      stampOnlyIds.push(id);
+    } catch {
+      // unreadable: the stamp fails and reports it
+    }
+  }
   for (const s of o.selfStamped ?? []) {
     const concept = o.config.concepts[s.id];
     const rel = concept ? await resolveConceptSkillPath(root, s.id, concept.skill, o.config.skillsDir) : null;
@@ -452,7 +466,8 @@ export async function installStaged(o: {
   await stamp(created, ["--bump", "initial"], "stamp");
   await stamp(stampOnly, ["--bump", "minor", "--reviewed"], "reviewed");
   await stamp(selfIds, ["--bump", "minor", "--reviewed"], "reviewed");
-  const installed = [...revised, ...created, ...selfIds];
+  // Every concept stamped above, extracted after its stamp so its .ast.json matches the stamped SKILL.md.
+  const installed = [...revised, ...created, ...stampOnlyIds, ...selfIds];
   if (installed.length > 0 && existsSync(o.dbPath)) {
     const refreshed =
       (await step(`extract ${installed.join(" ")}`, ["extract", ...installed])) &&
@@ -465,7 +480,7 @@ export async function installStaged(o: {
         unfinished.delete(id); // the restore changed what is left: this reason replaces a stamp failure
         // A self-stamped SKILL.md that could not be put back keeps its stamp. (A revision is copied over
         // from staging again, which replaces any stamp.)
-        const self = selfIds.includes(id);
+        const self = selfIds.includes(id) || stampOnlyIds.includes(id);
         const kept = self && changedSinceInstall(id);
         leave(id, kept ? "refresh" : self ? "reviewed" : "install", "the graph refresh (extract, apply) failed");
       }

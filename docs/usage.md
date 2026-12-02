@@ -322,7 +322,7 @@ writes each revised or created SKILL.md there as `<concept>/SKILL.md`, plus a `m
 
 - copies the staged files into place, except over a SKILL.md edited during the run (below, **A stale draft**);
 - stamps them (`--bump minor`; `--bump initial` for a created one; `stamp-only` with `--reviewed`);
-- runs `extract` + `apply --approve-unambiguous-renames` on them when a store exists;
+- runs `extract` + `apply --approve-unambiguous-renames` on every concept it stamped (revised, created, `stamp-only` and the runner's own stamps) when a store exists, after the stamps, so the `scribe-output/<concept>.ast.json` the run commits holds the stamped SKILL.md (body, hash) and a later stop leaves it unmodified; apply follows extract so the store ingests the same stamped file;
 - runs the repo-level `skills stamp --bump minor` only when nothing failed.
 
 The prompt also carries `claimed: by the runner; do not run --claim-update or --finish-update`. The
