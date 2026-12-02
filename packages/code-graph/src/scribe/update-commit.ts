@@ -16,6 +16,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import type { ScribeConfig } from "../config.js";
 import { findConceptSkill, resolveConceptSkillPath, SUB_CONCEPTS_DIR } from "../skills/concept-skills.js";
+import { LOCAL_NO_COMMIT_REASON, readInstallMode } from "../install-mode.js";
 import { isStateFile, patternsFor, realish, STATE_IGNORE_HEADER } from "./state-ignore.js";
 
 /** `0`, `false`, `off` or `no` leave a complete run's files uncommitted. */
@@ -181,6 +182,7 @@ export async function snapshotBeforeRun(config: ScribeConfig | null, env: NodeJS
     return { blocked: `${AUTO_COMMIT_ENV}=${env[AUTO_COMMIT_ENV]} turns the automatic commit off` };
   }
   if (!config) return { blocked: "scribe.config.json could not be loaded before the run" };
+  if (readInstallMode(config.configRoot) === "local") return { blocked: LOCAL_NO_COMMIT_REASON };
   try {
     const found = await runGit(config.configRoot, ["rev-parse", "--show-toplevel"], env);
     if (found.code !== 0) return { blocked: gitFailure("git rev-parse --show-toplevel", found) };

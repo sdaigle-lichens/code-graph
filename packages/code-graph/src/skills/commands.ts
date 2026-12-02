@@ -30,7 +30,16 @@ import {
   headSha,
   mappedFiles,
   summarizeStatus,
+  trackedByGit,
 } from "./report.js";
+import {
+  INSTALL_MODE_FILE,
+  readExcludeBlock,
+  readInstallMode,
+  removeExcludeBlock,
+  writeInstallMode,
+} from "../install-mode.js";
+import { refreshLocalExclude } from "./local-install.js";
 import {
   configPath,
   discoverProjectAgents,
@@ -79,6 +88,8 @@ interface PlannedStamp {
   version: string;
   plan: StampPlan;
   warning: BlindStampWarning | null;
+  /** The SKILL.md is not tracked by git, so the blind-stamp check could not run. */
+  untracked: boolean;
 }
 
 /** Resolves `target` and computes its stamp; throws (with the message `die` would print) when it can't. */
@@ -97,7 +108,17 @@ async function planSkillStamp(
   const plan = planStamp(skillPath, { version, lastUpdate: opts.lastUpdate });
   // A blind stamp (mapped files changed, SKILL.md untouched) is warned about, never refused.
   const warning = skill && !opts.reviewed ? blindStampWarning(projectRoot, skill) : null;
-  return { skillPath, version, plan, warning };
+  const untracked = trackedByGit(projectRoot, skillPath) === false;
+  return { skillPath, version, plan, warning, untracked };
+}
+
+/** The SKILL.md has no git history (a local install): what that check cannot tell, said plainly. */
+export const UNTRACKED_NOTE =
+  "SKILL.md is not tracked by git, so whether it changed with the mapped files cannot be told " +
+  "(the stamp-without-review check did not run); the commit window over the code is unaffected";
+
+function printUntrackedNote(skillPath: string): void {
+  process.stderr.write(`code-graph skills: note: ${relative(process.cwd(), skillPath)}: ${UNTRACKED_NOTE}\n`);
 }
 
 function printBlindStampWarning(skillPath: string, warning: BlindStampWarning): void {
@@ -174,8 +195,9 @@ export async function stampBatch(
     warning?: BlindStampWarning;
   }> = [];
   const failed: Array<{ path: string; error: string }> = [];
-  for (const { skillPath, version, plan, warning } of planned) {
+  for (const { skillPath, version, plan, warning, untracked } of planned) {
     if (warning) printBlindStampWarning(skillPath, warning);
+    else if (untracked && !opts.reviewed) printUntrackedNote(skillPath);
     const warn = warning ? { warning } : {};
     const block = (reason: string) =>
       blocked.push({
@@ -199,6 +221,7 @@ export async function stampBatch(
     }
   }
 
+  await refreshLocalExclude(projectRoot);
   if (opts.json) json({ stamped, blocked, failed });
   else {
     for (const s of stamped) out(`stamped ${s.path}  v${s.version}  ${s.written ? "written" : "unchanged"}`);
@@ -310,8 +333,9 @@ export function registerSkillsCommands(program: Command): void {
       } catch (err) {
         die((err as Error).message);
       }
-      const { skillPath, version, plan, warning } = one;
+      const { skillPath, version, plan, warning, untracked } = one;
       if (warning) printBlindStampWarning(skillPath, warning);
+      else if (untracked && !opts.reviewed) printUntrackedNote(skillPath);
       const warn = warning ? { warning } : {};
       // Reports a stamp that was computed but not written: the lines to apply by hand with Edit.
       const report = (reason: string, exitCode: number): never => {
@@ -330,9 +354,14 @@ export function registerSkillsCommands(program: Command): void {
       try {
         written = writeStamp(skillPath, plan);
       } catch (err) {
-        if (isWriteBlocked(err)) return report(err.message, EXIT_STAMP_NOT_WRITTEN);
+        if (isWriteBlocked(err)) {
+          // A local install excludes the declared SKILL.md even when the stamp is blocked (the hand-applied marker follows).
+          await refreshLocalExclude(projectRoot);
+          return report(err.message, EXIT_STAMP_NOT_WRITTEN);
+        }
         die((err as Error).message);
       }
+      await refreshLocalExclude(projectRoot);
       json({ stamped: skillPath, version, lastUpdate, written, ...warn });
     });
 
@@ -426,6 +455,7 @@ export function registerSkillsCommands(program: Command): void {
         out(
           `  ${name}  ${v}  ${since}${g}${u ?? ""}${c.path ? `  ${relative(process.cwd(), join(projectRoot, c.path))}` : ""}`
         );
+        if (c.skillUntracked) out(`    note: ${UNTRACKED_NOTE}`);
         const counts = c.filesChangedCounts ?? [];
         const show = unchangedFiles ? counts : counts.slice(0, MAX_LISTED_FILES);
         // A file edited since the last extract is listed in the unextracted section, not as plain "unchanged".
@@ -476,5 +506,43 @@ export function registerSkillsCommands(program: Command): void {
         die((err as Error).message);
       }
       json({ written, agents: readAgentsList(projectRoot) });
+    });
+
+  skills
+    .command("install-mode [mode]")
+    .description(
+      "the recorded install mode (local | shared; shared is the default): with a mode, record it " +
+        "(local also writes the .git/info/exclude lines); a local install commits nothing"
+    )
+    .option(rootOption, rootHelp)
+    .action(async (mode: string | undefined, opts: RootOpts) => {
+      const projectRoot = resolveProjectRoot(opts.root, process.env, "create");
+      if (mode === undefined) return json({ mode: readInstallMode(projectRoot), record: INSTALL_MODE_FILE });
+      if (mode !== "local" && mode !== "shared") die(`install mode must be local or shared, not "${mode}"`);
+      try {
+        writeInstallMode(projectRoot, mode);
+      } catch (err) {
+        die((err as Error).message);
+      }
+      const excluded = mode === "local" ? await refreshLocalExclude(projectRoot) : [];
+      json({ mode, ...(mode === "local" ? { excluded: readExcludeBlock(projectRoot).length, added: excluded } : {}) });
+    });
+
+  skills
+    .command("local-exclude")
+    .description(
+      "local install: add the missing code-graph lines to .git/info/exclude (default), list them (--show) " +
+        "or remove them (--remove, only code-graph's own block)"
+    )
+    .option("--show", "list the lines without changing anything")
+    .option("--remove", "remove code-graph's block from .git/info/exclude")
+    .option(rootOption, rootHelp)
+    .action(async (opts: RootOpts & { show?: boolean; remove?: boolean }) => {
+      const projectRoot = resolveProjectRoot(opts.root);
+      if (opts.show) return json({ mode: readInstallMode(projectRoot), lines: readExcludeBlock(projectRoot) });
+      if (opts.remove) return json({ removed: removeExcludeBlock(projectRoot) });
+      if (readInstallMode(projectRoot) !== "local")
+        die("this project is not a local install (skills install-mode local)");
+      json({ added: await refreshLocalExclude(projectRoot), lines: readExcludeBlock(projectRoot) });
     });
 }

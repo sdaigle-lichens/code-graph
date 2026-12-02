@@ -1,6 +1,6 @@
 ---
 name: code-graph-uninstall
-description: "Turns code-graph off for this project: disables code-graph@code-graph in .claude/settings.json, then names each artefact code-graph install and use added (the skills block, the .gitignore line, the sandbox allowRead entry, the deps cache, scribe gap files) and offers to remove each, one consent per item, default no. SKILL.md files, scribe.config.json concepts, scribe-output/ and tsconfig.code-graph.json are kept. Use when the user runs /code-graph-uninstall or asks to stop using the code-graph plugin in a project."
+description: "Turns code-graph off for this project: disables code-graph@code-graph in .claude/settings.json (settings.local.json for a local install), then names each artefact code-graph install and use added (the skills block, the .gitignore line or, for a local install, the .git/info/exclude lines, the sandbox allowRead entry, the deps cache, scribe gap files) and offers to remove each, one consent per item, default no. SKILL.md files, scribe.config.json concepts, scribe-output/ and tsconfig.code-graph.json are kept. Use when the user runs /code-graph-uninstall or asks to stop using the code-graph plugin in a project."
 disable-model-invocation: true
 ---
 
@@ -19,6 +19,10 @@ $ARGUMENTS
 
 ## Workflow
 
+0. **Local or shared?** Run `cg skills install-mode`. For `local`, the plugin entry is in
+   `.claude/settings.local.json` (read that file wherever this skill says settings.json), and item b
+   below is the `.git/info/exclude` block instead of a `.gitignore` line.
+
 1. **Disable the plugin.** Read `${CLAUDE_PROJECT_DIR:-.}/.claude/settings.json`. If it does not
    parse, stop and tell the user. Remove the `"code-graph@code-graph"` entry (or `@` whatever
    marketplace it was installed from) from `enabledPlugins`, or set it to `false` if the user prefers
@@ -34,6 +38,13 @@ $ARGUMENTS
       record of the list's history, and a later install picks up where this one stopped. On yes, edit
       `scribe.config.json` so every other key is untouched. A leftover `.claude/concept-skills.json` is a
       separate item with its own question.
+
+   b0. **Local install only: the `.git/info/exclude` lines** code-graph added (one delimited block
+      marked `# >>> code-graph (local install)`). Show them with `cg skills local-exclude --show`.
+      Removing them makes `scribe.config.json`, the concept skills and the store show up in `git
+      status` as untracked. On yes: `cg skills local-exclude --remove` (it removes only that block and
+      leaves the user's own lines), then `cg skills install-mode shared` so no later run treats the
+      project as local; on no, leave both. Default no.
 
    b. **The `.gitignore` line** from install step 6: `scribe-output/graph.db*` (or `<dbPath>*` when
       `scribe.config.json` sets `dbPath`) in `${CLAUDE_PROJECT_DIR:-.}/.gitignore`. Removing it makes
