@@ -3,6 +3,7 @@
 // file can appear (a concept skill is stamped, an update run ends); it does nothing in a shared project.
 
 import { basename, dirname, join, relative, resolve } from "node:path";
+import { dbPathFor } from "../config.js";
 import { addExcludePatterns, anchorPrefix, readInstallMode } from "../install-mode.js";
 import { localStatePatterns } from "../scribe/state-ignore.js";
 import { discoverConceptSkills, resolveConceptSkillPath } from "./concept-skills.js";
@@ -14,7 +15,7 @@ export async function localExcludePatterns(projectRoot: string): Promise<string[
   if (!prefix) return [];
   const raw = readRawConfig(projectRoot);
   const dbPath = typeof raw.dbPath === "string" ? raw.dbPath : null;
-  const stateDir = dbPath ? dirname(resolve(projectRoot, dbPath)) : join(projectRoot, "scribe-output");
+  const stateDir = dirname(dbPathFor({ configRoot: projectRoot, ...(dbPath ? { dbPath } : {}) }));
   const output = join(projectRoot, "scribe-output");
   const patterns = [`${prefix}${CONFIG_FILE}`];
   for (const dir of new Set([stateDir, output])) {

@@ -11,9 +11,9 @@
 //
 // Node builtins only: the hook path loads this.
 
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
+import { gitRead } from "./git-run.js";
 
 export type InstallMode = "local" | "shared";
 
@@ -26,18 +26,7 @@ export const LOCAL_NO_COMMIT_REASON =
   "this project is a local code-graph install (its files are excluded through .git/info/exclude, nothing is committed)";
 
 function git(cwd: string, args: string[]): string | null {
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  for (const k of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete env[k];
-  try {
-    return execFileSync("git", ["-C", cwd, ...args], {
-      env,
-      encoding: "utf-8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 10_000,
-    }).replace(/\r?\n$/, "");
-  } catch {
-    return null;
-  }
+  return gitRead(cwd, args)?.replace(/\r?\n$/, "") ?? null;
 }
 
 /** The repository's common git directory (shared by linked worktrees) for a directory, or null outside git. */

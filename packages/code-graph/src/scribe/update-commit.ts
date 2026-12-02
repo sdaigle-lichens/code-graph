@@ -12,6 +12,7 @@
 // The caller decides whether the run is complete. No store, ts-morph or typescript here.
 
 import { spawn } from "node:child_process";
+import { gitEnv } from "../git-run.js";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import type { ScribeConfig } from "../config.js";
@@ -54,14 +55,13 @@ type GitResult = { code: number | null; stdout: string; stderr: string; timedOut
 
 /** Runs git asynchronously (the runner's lock heartbeat must keep beating while hooks run). */
 function runGit(cwd: string, args: string[], env: NodeJS.ProcessEnv, input?: string): Promise<GitResult> {
-  const gitEnv: NodeJS.ProcessEnv = { ...env, GIT_TERMINAL_PROMPT: "0" };
-  for (const k of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete gitEnv[k];
+  const scrubbed: NodeJS.ProcessEnv = { ...gitEnv(env), GIT_TERMINAL_PROMPT: "0" };
   return new Promise((done) => {
     let stdout = "";
     let stderr = "";
     let timedOut = false;
     let settled = false;
-    const child = spawn("git", ["-C", cwd, ...args], { env: gitEnv, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn("git", ["-C", cwd, ...args], { env: scrubbed, stdio: ["pipe", "pipe", "pipe"] });
     const timer = setTimeout(() => {
       timedOut = true;
       child.kill("SIGTERM");

@@ -11,6 +11,7 @@
 // HEAD (`gitWindow`). No store, ts-morph or typescript here.
 
 import { spawnSync } from "node:child_process";
+import { gitEnv } from "../git-run.js";
 import { realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import type { ScribeConfig } from "../config.js";
@@ -32,10 +33,8 @@ export type HoldBack = {
 type Worktree = { path: string; head: string; branch: string | null; prunable: boolean };
 
 function runGit(cwd: string, args: string[]): { code: number | null; stdout: string; why: string } {
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  for (const k of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete env[k];
   const r = spawnSync("git", ["-C", cwd, ...args], {
-    env,
+    env: gitEnv(),
     encoding: "utf-8",
     stdio: ["ignore", "pipe", "pipe"],
     maxBuffer: 64 * 1024 * 1024,
