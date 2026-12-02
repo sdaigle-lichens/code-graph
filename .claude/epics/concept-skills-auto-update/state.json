@@ -126,12 +126,12 @@
     {
       "name": "concept-skills-auto-update-092",
       "task": "092-offer-a-local-install-of-code-graph-that-commits-nothing.md",
-      "pane": "w2:p16",
       "added_at": "2026-12-02T01:55:56.778Z",
       "runtime": "host",
       "manager_approval": false,
       "approvals_in_manager": false,
-      "code_mode": false
+      "code_mode": false,
+      "finished_at": "2026-12-02T02:35:56.174Z"
     }
   ],
   "log": [
@@ -611,6 +611,9 @@
     }
   ],
   "boundaries": {
-    "base": "700882e3684a181041c3a8b23dad8d93067c1012"
+    "base": "700882e3684a181041c3a8b23dad8d93067c1012",
+    "end": {
+      "at": "2026-12-02T02:28:45.920Z"
+    }
   }
 }
