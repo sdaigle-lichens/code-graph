@@ -589,5 +589,10 @@
       "sha": "5e66b1a2d11255ff28f925c80da86bcf8d60f3d4",
       "at": "2026-12-01T14:24:47.758Z"
     }
+  },
+  "091-commit-each-stamped-concept-s-ast-json-re-extracted-after-the-stamp.md": {
+    "status": "ready",
+    "blockedBy": [],
+    "epic": "concept-skills-auto-update"
   }
 }
