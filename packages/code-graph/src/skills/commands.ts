@@ -414,13 +414,9 @@ export function registerSkillsCommands(program: Command): void {
       // failure to read it leaves the git-only report untouched.
       try {
         const { existsSync } = await import("node:fs");
-        const { tryLoadConfig } = await import("../config.js");
+        const { dbPathFor, tryLoadConfig } = await import("../config.js");
         const config = tryLoadConfig(projectRoot);
-        const dbFile = config
-          ? config.dbPath
-            ? resolve(config.configRoot, config.dbPath)
-            : join(config.configRoot, "scribe-output", "graph.db")
-          : null;
+        const dbFile = config ? dbPathFor(config) : null;
         if (config && dbFile && existsSync(dbFile)) {
           const { graphFreshness } = await import("../scribe/freshness.js");
           const fresh = graphFreshness(

@@ -9,9 +9,9 @@
 // Layer 1: git is the only freshness source here. Nothing may load `node:sqlite`, `typescript` or
 // `ts-morph`.
 
-import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { basename, relative, resolve } from "node:path";
+import { gitRead } from "../git-run.js";
 import { discoverConceptSkills, type ConceptSkill } from "./concept-skills.js";
 import { readConcepts, readConceptSkillsState, type SkillsConcept } from "./state.js";
 // Graph-free on purpose (fs + hashing + minimatch): see the header and the layer-1 import guard test.
@@ -197,15 +197,7 @@ export function summarizeStatus(report: StatusReport): StatusSummary {
 
 /** Runs git in `projectRoot`; null when git fails (not a repository, unknown sha, no git). */
 export function git(projectRoot: string, args: string[]): string | null {
-  try {
-    return execFileSync("git", ["-C", projectRoot, ...args], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      maxBuffer: 64 * 1024 * 1024,
-    });
-  } catch {
-    return null;
-  }
+  return gitRead(projectRoot, args);
 }
 
 /** Whether git tracks `path`: null outside a repository, or when git cannot say. */

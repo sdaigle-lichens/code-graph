@@ -28,7 +28,9 @@ One target keeps the single-skill output shape.
 ## Freshness
 
 `skills status` counts commits and changed files since a skill's `last-update` over the concept's
-globs. An unknown or malformed sha reports unknown freshness instead of failing. When a graph
+globs. Its git calls go through `gitRead` (`src/git-run.ts`): the environment without `GIT_DIR`, `GIT_WORK_TREE` and
+`GIT_INDEX_FILE` (a git hook cannot redirect the report to another repository), and a 10 s timeout (`GIT_READ_TIMEOUT_MS`); a
+timeout or missing git reads as no output. An unknown or malformed sha reports unknown freshness instead of failing. When a graph
 store exists the report also carries per-concept graph freshness: changed and stale vertex counts
 and whether the concept was extracted and enriched. `changed` compares `<concept>.ast.json` with the
 store, so it reflects source edits only after `extract`; same for `drift --json`. A store written by a newer

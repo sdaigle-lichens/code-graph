@@ -33,7 +33,7 @@ export type ScribeConfig = z.infer<typeof ConfigSchema> & {
  * `scribe/db.ts`, so callers that must not load `node:sqlite` (the refresh-skills hook's update
  * trigger) share the rule; `resolveDbPath` in `db.ts` delegates to it.
  */
-export function dbPathFor(cfg: ScribeConfig): string {
+export function dbPathFor(cfg: Pick<ScribeConfig, "configRoot" | "dbPath">): string {
   if (cfg.dbPath) return resolve(cfg.configRoot, cfg.dbPath);
   return join(cfg.configRoot, "scribe-output", "graph.db");
 }
