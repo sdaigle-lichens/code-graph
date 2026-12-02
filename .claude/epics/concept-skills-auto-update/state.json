@@ -136,12 +136,12 @@
     {
       "name": "concept-skills-auto-update-093",
       "task": "093-share-one-git-runner-and-one-store-path-rule-across-the-update-install-mode-and-status-code.md",
-      "pane": "w2:p17",
       "added_at": "2026-12-02T02:36:51.910Z",
       "runtime": "host",
       "manager_approval": false,
       "approvals_in_manager": false,
-      "code_mode": false
+      "code_mode": false,
+      "finished_at": "2026-12-02T13:18:10.487Z"
     }
   ],
   "log": [
@@ -650,6 +650,21 @@
       "id": "r017",
       "file": "inbox/r017-093-share-one-git-runner-and-one-store-path-rule-across-the-update-install-mode-and-status-code.md",
       "at": "2026-12-02T13:02:15.047Z",
+      "by": "maestro-mgr-0f75354b"
+    },
+    {
+      "kind": "report",
+      "id": "r018",
+      "task": "093-share-one-git-runner-and-one-store-path-rule-across-the-update-install-mode-and-status-code.md",
+      "file": "inbox/r018-093-share-one-git-runner-and-one-store-path-rule-across-the-update-install-mode-and-status-code.md",
+      "at": "2026-12-02T13:15:25.094Z",
+      "from": "concept-skills-auto-update-093"
+    },
+    {
+      "kind": "ack",
+      "id": "r018",
+      "file": "inbox/r018-093-share-one-git-runner-and-one-store-path-rule-across-the-update-install-mode-and-status-code.md",
+      "at": "2026-12-02T13:16:26.432Z",
       "by": "maestro-mgr-0f75354b"
     }
   ],

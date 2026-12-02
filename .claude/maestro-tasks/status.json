@@ -618,11 +618,10 @@
       "092-offer-a-local-install-of-code-graph-that-commits-nothing.md"
     ],
     "epic": "concept-skills-auto-update",
-    "unmerged": true,
     "landing": {
-      "result": "refused",
-      "reason": "5 untracked file(s) in the main checkout (/home/superadmin/gits/code-graph) would be overwritten by the merge",
-      "at": "2026-12-02T13:14:19.140Z"
+      "result": "merged",
+      "sha": "cd75eaada7e8431e92b9b516d3980e5f7ea29675",
+      "at": "2026-12-02T13:15:00.996Z"
     }
   }
 }
