@@ -62,7 +62,7 @@ Out:
 | 11    | 088                                | main after 087 | 088 (0.3.56) | bundle, version files, chooseStartDir, skill-refresh/update-run, ast-output, cli.ts, docs/usage.md: merged                      |
 | 12    | 089                                | main after 088 | 089 (0.3.57) | test files, apps/desktop/test/graph.test.ts, remove-tree, skill-refresh (lock), bundle, version files: merged                   |
 | 13    | 090                                | main after 089 | 090 (0.3.58) | bundle, version files, update-run (+ tests, shared with 089), skill-refresh, update-concept-skills skill, docs/usage.md: merged |
-| 14    | 091                                | main after 090 | 091 (0.3.59) | bundle, version files, update-run (+ tests), update-concept-skills skill, docs/usage.md                                         |
+| 14    | 091                                | main after 090 | 091 (0.3.59) | bundle, version files, update-run (+ tests), update-concept-skills skill, docs/usage.md: merged (597815f, 0.3.59 in 261cf46)    |
 | 15    | 092                                | main after 091 | 092 (0.3.60) | bundle, version files, update-run/skill-refresh (+ tests), install/update/uninstall skills, docs/usage.md, docs/installation.md |
 
 Work lands directly on main and nothing is pushed until the user says so. 081-083 all change the runner, so they run one at a time, as the user asked. The user moved 084 ahead of 083 so 083's test runs are shorter; 083 starts only at the user's call.

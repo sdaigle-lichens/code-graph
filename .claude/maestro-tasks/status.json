@@ -594,15 +594,14 @@
     "status": "done",
     "blockedBy": [],
     "epic": "concept-skills-auto-update",
-    "unmerged": true,
     "landing": {
-      "result": "refused",
-      "reason": "2 untracked file(s) in the main checkout (/home/superadmin/gits/code-graph) would be overwritten by the merge",
-      "at": "2026-12-02T01:41:27.913Z"
+      "result": "merged",
+      "sha": "597815fc72ce4d8c3f16d411c39be79aaf0e5311",
+      "at": "2026-12-02T01:42:01.093Z"
     }
   },
   "092-offer-a-local-install-of-code-graph-that-commits-nothing.md": {
-    "status": "blocked",
+    "status": "ready",
     "blockedBy": [
       "091-commit-each-stamped-concept-s-ast-json-re-extracted-after-the-stamp.md"
     ],
