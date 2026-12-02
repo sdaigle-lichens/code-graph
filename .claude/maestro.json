@@ -1393,7 +1393,10 @@
     ]
   },
   "end_skills": {
-    "maestro": []
+    "maestro": [],
+    "maestro_manager": [
+      "code-graph:refactor-scout"
+    ]
   },
   "worker_model": "sonnet"
 }
