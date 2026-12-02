@@ -3,8 +3,8 @@ name: scribe-pipeline
 description: How the code-graph write path works — extract a concept to an .ast.json, apply it into the SQLite store with drift detection, and ingest the concept's SKILL.md as a doc vertex. Read before changing packages/code-graph/src/scribe.
 metadata:
   type: concept-skill
-  version: "1.27"
-  last-update: 60eca5a53da7bd366f618c488a19f20e07d67843
+  version: "1.28"
+  last-update: c2e34bfe6d32db2a6be912a6be8767b62f0267e0
 ---
 
 # Scribe pipeline
