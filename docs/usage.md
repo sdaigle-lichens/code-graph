@@ -363,6 +363,8 @@ and the next stop's message say why, when:
   (`.git/SQUASH_MSG` exists, and any commit would delete it), HEAD is detached, or the checked-out branch
   changed during the run;
 - `CODE_GRAPH_AUTO_COMMIT=0` (also `false`, `off`, `no`);
+- the project is a local install (`code-graph skills install-mode` prints `local`): nothing is committed, and the
+  report's commit line says `local install: nothing was committed because ...`;
 - git refuses the commit (a hook, a locked index, a signing failure, 10 minutes without an answer). The
   files stay uncommitted; the commit is not retried and hooks are never bypassed (no `--no-verify`).
 
@@ -387,6 +389,9 @@ In the root, where any other name may be yours, only the runner's own file names
 `.refresh-skills.renames`, `.update-skills.held`, `.refresh-skills.lock`,
 `ambiguous-renames.json`, `update-skills-report.md`): no directory and not `graph.db*`, which you ignore
 yourself.
+
+In a local install (`skills install-mode` prints `local`) the same lines go to `.git/info/exclude`, anchored to the
+repository top, and no `.gitignore` is written. A local install commits nothing.
 
 An ignore line does nothing for a state file git already tracks. Each run's report then names the one command
 that untracks them, and so does the hook's message, once per HEAD:
@@ -543,6 +548,9 @@ The first `extract` after 0.3.5 rewrites each committed `.ast.json` once (droppi
 values); commit that rewrite. The first `extract` after 0.3.27 rewrites each `.ast.json` once more
 (cross-concept edges, below); commit that too.
 
+In a local install nothing here is committed, so `.ast.json` and `.enriched.json` are not shared through git; see
+`docs/installation.md`, "Local install".
+
 ### Cross-concept edges
 
 `extract` records a call into a file owned by another concept as an edge with `crosses_concept: true`,
@@ -653,6 +661,8 @@ the `skills` block of `scribe.config.json`. They work in any repo — no store, 
 | `code-graph skills agents`                 | The agents list agent notes may be written for (JSON array)                 |
 | `code-graph skills agents-discover`        | Agents the project has (`.claude/agents` + maestro.json), read-only         |
 | `code-graph skills agents-set [names...]`  | Replace the agents list (no names empties it)                               |
+| `code-graph skills install-mode [local\|shared]` | The recorded install mode (shared by default); with a mode, records it (`local` also writes the `.git/info/exclude` lines). Needs git for `local` |
+| `code-graph skills local-exclude [--show\|--remove]` | Local install: add the missing code-graph lines to `.git/info/exclude` (default), list them (`--show`) or remove code-graph's own block (`--remove`) |
 
 Versions are `major.minor`: `initial` writes 1.0, a list-wide update bumps the minor, a single-concept
 deep pass bumps the major. **A repo-level `skills stamp` without `--bump` refuses (exit 1, nothing
@@ -680,6 +690,12 @@ globs) or an unknown or malformed previous sha. A blocked write still exits 9 an
 warning. It never refuses a stamp. Known limit: the first re-stamp after a skill is created gives no
 warning, because the commit that added the SKILL.md counts as an edit.
 
+**Untracked SKILL.md (local install).** When a concept's SKILL.md exists but git does not track it, `skills status`
+sets `skillUntracked: true` on that concept (`--json`) and prints a `note:` line under it. The commit window over the
+concept's code globs is still right. Whether the SKILL.md changed with the code cannot be told, so the blind-stamp check
+and the stamp-without-session check are skipped and no stale or fresh verdict is given for that part. `skills stamp`
+prints the same note on stderr (a `--reviewed` stamp prints none).
+
 **Several skills.** `skills stamp a b c --bump minor` resolves and computes every stamp first; any target
 that fails there exits 1 with nothing written (`nothing stamped, N of M skill(s) failed:` and one line
 each). Then each is written in turn, and a blocked write does not stop the rest. Text prints
@@ -706,7 +722,7 @@ window of `skills status` and the graph steps are skipped.
 | `cleanup-skill`, `load-concept-skills`, `explore-concept-skills` | Building blocks the flows call | none |
 | `code-architecture-design`, `use-code-architecture-design-check` | Design gate and brief; explore uses `query cross` / `impact` | none |
 | `refactor-scout` | Advisory `PROPOSALS:` block for a scope file, from its own Haiku agents; needs an index and a `tsconfig` key in `scribe.config.json`, else it says so in one line and stops. A person triages the output; it changes no code | none |
-| `code-graph-install` / `-update` / `-uninstall` | Enable/check/disable the plugin per project; install migrates `.claude/concept-skills.json` into `scribe.config.json` keeping its version | none |
+| `code-graph-install` / `-update` / `-uninstall` | Enable/check/disable the plugin per project; install first asks local (nothing committed) or shared (default), and migrates `.claude/concept-skills.json` into `scribe.config.json` keeping its version; update suggests `code-graph:scribe` in a Maestro scribe agent that lacks it; uninstall offers to remove the local exclude block | none |
 | `add-concept` | Add one concept to an existing config via seed-driven expansion (`/add-concept [seed]`) | none (hands off to `update-single-concept-skill` for the SKILL.md) |
 
 `skills status --summary` is the compact form (implies JSON; about 2 KB for 16 concepts against 30+ KB

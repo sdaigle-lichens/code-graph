@@ -124,6 +124,12 @@ export interface ConceptStatus extends GitWindow {
   globs: string[];
   /** `globs` when counted over the concept's globs; `repo` for a docs-only skill (whole repository). */
   scope: "globs" | "repo";
+  /**
+   * True when the SKILL.md exists but git does not track it (a local install). The commit window above is
+   * over the code globs and unaffected; what needs the SKILL.md's own history (the blind-stamp check,
+   * stamping without a session) cannot be decided and is skipped.
+   */
+  skillUntracked?: true;
   /** Graph freshness (see `scribe/freshness.ts`); present only when a store holds this concept. */
   graph?: import("../scribe/freshness.js").GraphFreshness;
   /**
@@ -200,6 +206,12 @@ export function git(projectRoot: string, args: string[]): string | null {
   } catch {
     return null;
   }
+}
+
+/** Whether git tracks `path`: null outside a repository, or when git cannot say. */
+export function trackedByGit(projectRoot: string, path: string): boolean | null {
+  if (git(projectRoot, ["rev-parse", "--git-dir"]) === null) return null;
+  return git(projectRoot, ["ls-files", "--error-unmatch", "--", path]) !== null;
 }
 
 /** HEAD of the project's repository, or `""` outside one. */
@@ -417,6 +429,7 @@ export async function conceptSkillsStatus(projectRoot: string): Promise<StatusRe
       globs: m.config.globs,
       scope: "globs",
       ...gitWindow(projectRoot, skill?.lastUpdate, m.config.globs),
+      ...(skill && trackedByGit(projectRoot, skill.skillPath) === false && { skillUntracked: true as const }),
       ...(unextracted && { unextracted }),
     });
   }
@@ -431,6 +444,7 @@ export async function conceptSkillsStatus(projectRoot: string): Promise<StatusRe
       globs: [],
       scope: "repo",
       ...gitWindow(projectRoot, s.lastUpdate, []),
+      ...(trackedByGit(projectRoot, s.skillPath) === false && { skillUntracked: true as const }),
     });
   }
 

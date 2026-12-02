@@ -3,8 +3,8 @@ name: scribe-pipeline
 description: How the code-graph write path works — extract a concept to an .ast.json, apply it into the SQLite store with drift detection, and ingest the concept's SKILL.md as a doc vertex. Read before changing packages/code-graph/src/scribe.
 metadata:
   type: concept-skill
-  version: "1.26"
-  last-update: 261cf462776a0914b32a1f226642a4808acc87e6
+  version: "1.27"
+  last-update: 60eca5a53da7bd366f618c488a19f20e07d67843
 ---
 
 # Scribe pipeline
@@ -181,6 +181,9 @@ The read path (`src/query/`) is the `code-graph-search` skill's concern.
   (`MERGE_HEAD`), pending squash merge (`SQUASH_MSG`), cherry-pick or revert is in progress; HEAD is detached or the branch
   changed; a file the run may write (not its `.ast.json`) was uncommitted before the run; the run changed none of its files;
   or git refuses (a hook, a locked index).
+- **Local install (task 092).** `snapshotBeforeRun` returns `blocked: LOCAL_NO_COMMIT_REASON` when `readInstallMode(configRoot)`
+  is `local` (`src/install-mode.ts`, the record in the git common dir), so a local project's run never commits; the report
+  and the hook message say why. A session's update never reaches that check.
 - The commit is one pathspec commit (`git commit -- <files>`) of the run's changed files. New ones are `git add`ed first and
   unstaged again when the commit is refused. Never `git add -A`, never `--no-verify`, never retried.
 - A dirty `<concept>.ast.json` never blocks: it is generated, so it goes into the commit. A staged removal of it, and any
@@ -191,7 +194,9 @@ The read path (`src/query/`) is the `code-graph-search` skill's concern.
 - **State ignore (task 082).** The update run, `refresh-skills` and pending renames call `ensureStateIgnore` for the directory
   holding the state (`.gitignore` beside `graph.db`, `scribe-output/` by default). It appends and never rewrites. A new runner
   state file goes into both `stateIgnorePatterns` and `ROOT_STATE_PATTERNS`; a directory holding `scribe.config.json` (where
-  `dbPath` can put the store) takes the narrower root list.
+  `dbPath` can put the store) takes the narrower root list. In a local install `ensureStateIgnore` returns early through
+  `ensureLocalStateExclude` (`readInstallMode` is `local`): the same patterns, anchored to the repository top, go to
+  `.git/info/exclude` via `addExcludePatterns`, and no `.gitignore` is written.
 - **Tracked state files (task 082).** An ignore line does not untrack a file git already tracks. `takeUntrackNotice` prints
   `git rm --cached <files> && git commit -m 'stop tracking code-graph state files'` once per HEAD (recorded in
   `.update-skills.tracked`); the run's report names it on every run. It shares the rename question's gate (`hook-notice.ts`):

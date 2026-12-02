@@ -1,6 +1,6 @@
 ---
 name: code-graph-update
-description: "Checks that this project's code-graph setup is current: the plugin is enabled, any legacy .claude/concept-skills.json is migrated into scribe.config.json, the agents list is up to date, the ts-morph deps dir is readable from the session, and the concept-skill list is not behind HEAD; in a Maestro project, suggests the experimental refactor-scout end_skills.maestro_manager entry. Repairs the setup and points at update-concept-skills for the content. Use when the user runs /code-graph-update or after updating the code-graph plugin."
+description: "Checks that this project's code-graph setup is current: the plugin is enabled, any legacy .claude/concept-skills.json is migrated into scribe.config.json, the agents list is up to date, the ts-morph deps dir is readable from the session, and the concept-skill list is not behind HEAD; in a Maestro project, suggests loading code-graph:scribe in the scribe agent and the experimental refactor-scout end_skills.maestro_manager entry. Repairs the setup and points at update-concept-skills for the content. Use when the user runs /code-graph-update or after updating the code-graph plugin."
 disable-model-invocation: true
 ---
 
@@ -17,6 +17,12 @@ in its own Bash call.
 $ARGUMENTS
 
 ## Workflow
+
+0. **Local or shared?** Run `cg skills install-mode`. `local` means nothing of code-graph is
+   committed: the plugin entry lives in `.claude/settings.local.json` (use it wherever this skill says
+   settings.json), and nothing below may touch a tracked file or `.gitignore`; run
+   `cg skills local-exclude` to refresh the `.git/info/exclude` lines. `shared` is today's behaviour.
+   Say which one the project is in the report.
 
 1. **Plugin enabled?** Read `${CLAUDE_PROJECT_DIR:-.}/.claude/settings.json`. If `enabledPlugins`
    lacks `"code-graph@code-graph": true` (or the marketplace name the plugin was installed from), say
@@ -45,7 +51,10 @@ $ARGUMENTS
 
 5. **Freshness.** Run `cg skills status --summary`. `list.commits` is how far the list trails HEAD;
    each concept row shows its own `commits` and `files` count. This is a git-diff window over
-   the concept globs, so it works with no tsconfig and no graph. Offer `update-concept-skills` when
+   the concept globs, so it works with no tsconfig and no graph. In a local project the SKILL.md files
+   are untracked, so a concept row may carry `skillUntracked`/a "not tracked by git" note: the commit
+   count is still right, only what needs the SKILL.md's own history (the stamp-without-review check)
+   cannot be told; pass that on, never read it as stale or fresh. Offer `update-concept-skills` when
    anything trails. Run `cg skills check --json` and mention concepts with no SKILL.md, path
    mismatches or unmarked skills.
 
@@ -62,4 +71,16 @@ $ARGUMENTS
    yourself: the user adds the entry, or the Maestro desktop app does. Record nothing when the user
    declines; the next run suggests it again. Already listed, or no `maestro.json`: say nothing.
 
-7. **Report** what was checked, what was changed, and what is left for the user to decide.
+7. **Scribe skill in Maestro?** Only when `${CLAUDE_PROJECT_DIR:-.}/.claude/maestro.json` exists
+   (local and shared projects alike). Find the scribe agent's instance in `workflow_instances`
+   (`agent` or `name` equal to `scribe`) and look at its `loaded_skills` (and `referenced_skills`).
+   Maestro lists a plugin skill by its bare name (`scribe`) or its plugin-prefixed name
+   (`code-graph:scribe`): either means it is already loaded. If neither is there, suggest adding
+   `code-graph:scribe`: it brings the rule for where documentation goes (concept skills, `docs/`, or a
+   referenced file), the `extract` + `apply` that must follow every SKILL.md write, and the gap channel
+   working agents report skill gaps through. Say where: in the Maestro desktop app, open the workflow
+   view, select the scribe instance and add the skill. **Never edit `maestro.json`.** Record nothing
+   when the user declines; the next run suggests it again. Already loaded, no scribe agent or no
+   `maestro.json`: say nothing.
+
+8. **Report** what was checked, what was changed, and what is left for the user to decide.

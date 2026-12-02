@@ -3,8 +3,8 @@ name: concept-skills-layer
 description: How the code-graph skills command group (layer 1) stamps versioned concept-skill markers, tracks git freshness, and resolves a concept's SKILL.md. Read before changing packages/code-graph/src/skills.
 metadata:
   type: concept-skill
-  version: "1.4"
-  last-update: 4e8cebcf8c88495b208e6ae8491bf00b6f67cc8b
+  version: "1.5"
+  last-update: 60eca5a53da7bd366f618c488a19f20e07d67843
 ---
 
 # Concept skills layer
@@ -39,6 +39,23 @@ changed, N new, N removed file(s)`): `scribe/unextracted.ts` rescans the globs a
 `.ast.json` `meta.files`. Null for an ast.json without `meta.files` (written before 0.3.17). It must
 stay layer-1 safe (fs/crypto/minimatch only; `skills/unextracted-imports.test.ts` guards it). A malformed or
 unknown sha sets `unknownFreshness` (reasons `malformed-sha`, `unknown-commit`).
+
+Untracked SKILL.md (local install, task 092): `conceptSkillsStatus` sets `skillUntracked: true` on a concept row (and on a
+repo-level skill) when `trackedByGit` (`skills/report.ts`, `git ls-files --error-unmatch`) says git does not track the SKILL.md.
+The commit window over the globs is unaffected. The blind-stamp check and the stamp-without-session check need the SKILL.md's
+own history, so they are skipped; the text view prints `UNTRACKED_NOTE` (`skills/commands.ts`) under the row, and `skills stamp`
+prints the same note on stderr unless `--reviewed`. Never read that row as stale or fresh.
+
+## Install mode (local install, task 092)
+
+| File | Role |
+| --- | --- |
+| `src/install-mode.ts` | the recorded mode (`local` or `shared`) in `<git common dir>/code-graph-install.json` (`readInstallMode`, `writeInstallMode`, missing = shared); the `.git/info/exclude` block between `EXCLUDE_BEGIN` and `EXCLUDE_END` (`addExcludePatterns`, `readExcludeBlock`, `removeExcludeBlock`, `anchorPrefix`); Node builtins only |
+| `src/skills/local-install.ts` | `localExcludePatterns` (config, store and output state, `*.ast.json`, `*.enriched.json`, every concept skill directory and declared SKILL.md) and `refreshLocalExclude` (idempotent; no-op when shared) |
+| `skills/commands.ts` | `skills install-mode [local\|shared]` and `skills local-exclude [--show\|--remove]`; `stampBatch` and `stamp` call `refreshLocalExclude` after a write |
+
+A local install is recorded there, not in `scribe.config.json`. The runner and the hook read the same record, so
+`ensureStateIgnore` and `snapshotBeforeRun` (scribe-pipeline) follow it without a flag.
 
 `skills status <skill>` (resolved like `stamp`) shows one concept with per-file commit counts
 (`filesChangedCounts`, from one `git log --name-only` pass in `gitWindow`) and the unchanged mapped files

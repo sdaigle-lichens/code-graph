@@ -9,6 +9,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
+import { addExcludePatterns, anchorPrefix, readInstallMode } from "../install-mode.js";
 
 export const STATE_IGNORE_FILE = ".gitignore";
 
@@ -79,6 +80,7 @@ export function patternsFor(dir: string, dbName?: string): string[] {
  * cannot be written keeps what it has, and the caller's own write reports the refusal.
  */
 export function ensureStateIgnore(dir: string, dbName?: string): void {
+  if (ensureLocalStateExclude(dir, dbName)) return;
   const path = join(dir, STATE_IGNORE_FILE);
   try {
     let current = "";
@@ -97,6 +99,26 @@ export function ensureStateIgnore(dir: string, dbName?: string): void {
   } catch {
     // read-only or missing directory
   }
+}
+
+/**
+ * In a local install (task 092) the state patterns go to `.git/info/exclude`, anchored to the repository
+ * top, and no `.gitignore` is written. Returns true when the project is local (handled, even on failure).
+ */
+export function ensureLocalStateExclude(dir: string, dbName?: string): boolean {
+  if (!existsSync(dir) || readInstallMode(dir) !== "local") return false;
+  try {
+    const prefix = anchorPrefix(dir);
+    if (prefix) addExcludePatterns(dir, localStatePatterns(dir, prefix, dbName));
+  } catch {
+    // an exclude file that cannot be written: the run goes on, the files show in git status
+  }
+  return true;
+}
+
+/** `patternsFor(dir)` anchored under `prefix` (the directory's path from the repository top, with slashes). */
+export function localStatePatterns(dir: string, prefix: string, dbName?: string): string[] {
+  return patternsFor(dir, dbName).map((p) => prefix + p.slice(1));
 }
 
 /** `p` with the symlinks of its existing part resolved (the path may not exist, or no longer). */

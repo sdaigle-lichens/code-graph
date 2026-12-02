@@ -146,6 +146,8 @@ cg skills stamp --bump initial
 ```
 
 First every skill written, in one call, then the repo-level `skills` block. Both default to `HEAD`.
+In a local install (`cg skills install-mode` prints `local`), run `cg skills local-exclude` once the
+stamps are written so the new SKILL.md files stay out of `git status`.
 **Before stamping, warn the user** that the sandbox often blocks writes under the project's own
 `.claude/skills`, so some stamps may come back unwritten and you will offer to apply their lines with
 Edit. A blocked write does not stop the rest of the batch; it exits 9 and lists every blocked

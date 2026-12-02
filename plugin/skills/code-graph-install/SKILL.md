@@ -1,6 +1,6 @@
 ---
 name: code-graph-install
-description: "Sets up code-graph concept skills for this project: enables code-graph@code-graph in .claude/settings.json, migrates a legacy .claude/concept-skills.json into the skills block of scribe.config.json (version carried over unchanged), records the agents that get per-agent notes, and offers create-concept-skills. Use when the user runs /code-graph-install or asks to turn on / set up code-graph or concept skills for a project."
+description: "Sets up code-graph concept skills for this project, shared (committed, the default) or local (nothing committed: asked first): enables code-graph@code-graph in .claude/settings.json (settings.local.json for a local install), migrates a legacy .claude/concept-skills.json into the skills block of scribe.config.json (version carried over unchanged), records the agents that get per-agent notes, and offers create-concept-skills. Use when the user runs /code-graph-install or asks to turn on / set up code-graph or concept skills for a project."
 disable-model-invocation: true
 ---
 
@@ -18,8 +18,25 @@ $ARGUMENTS
 
 ## Workflow
 
+0. **Local or shared? Ask before anything is written.** Ask: install code-graph **locally** (nothing
+   is committed: no tracked file is touched) or **shared** (the default: the config, the concept
+   skills and the settings entry are committed with the project)? Take `$ARGUMENTS` that already say
+   "local" or "shared" as the answer; with no answer, shared. Run `cg skills install-mode` first: a
+   project already recorded as `local` stays local unless the user says otherwise. Record the answer:
+
+   ```bash
+   cg skills install-mode local    # or: cg skills install-mode shared
+   ```
+
+   `local` needs a git repository (it fails with exit 1 otherwise: say so and offer shared). The
+   record lives in `.git/` and is the one place every later run reads: `code-graph-update`,
+   `code-graph-uninstall`, the unattended update run and the CLI. Switching an existing project
+   between the modes is not migrated: re-running this skill with the other answer records it and
+   moves nothing.
+
 1. **Enable the plugin for the project.** Read `${CLAUDE_PROJECT_DIR:-.}/.claude/settings.json`
-   (a missing file is `{}`; one that exists but does not parse as JSON: stop and tell the user rather
+   (**local: `.claude/settings.local.json`, which Claude Code keeps out of git; every later mention of
+   settings.json in this skill means that file**) (a missing file is `{}`; one that exists but does not parse as JSON: stop and tell the user rather
    than overwrite it). Make sure `enabledPlugins` has `"code-graph@code-graph": true`, keeping every
    other key exactly as it is. If the marketplace the plugin was installed from is not named
    `code-graph`, use that name after the `@`.
@@ -72,7 +89,12 @@ $ARGUMENTS
    any time. A list already recorded → point at `update-concept-skills`. A repo with no `tsconfig` is
    fine: concept skills and their staleness tracking work without a graph.
 
-6. **Keep the store out of git.** The graph store is `scribe-output/graph.db` (plus `-shm`/`-wal`),
+6. **Keep the store out of git.** **Local install: skip the `.gitignore` edit.** `cg skills
+   local-exclude` lists the store, `scribe.config.json`, every concept skill directory (SKILL.md and
+   sub-files), `scribe-output/*.ast.json`, `*.enriched.json` and the runner's state files in
+   `.git/info/exclude` (one delimited block; idempotent). Run it now, and again after
+   `create-concept-skills` (stamping a concept skill refreshes it too). Never edit a tracked
+   `.gitignore` in a local install. Shared install: the graph store is `scribe-output/graph.db` (plus `-shm`/`-wal`),
    or the `dbPath` in `scribe.config.json` when set. Ignore the database files only, never the whole
    `scribe-output/` directory: the `.ast.json` / `.enriched.json` beside it are how a graph is shared.
    Read `${CLAUDE_PROJECT_DIR:-.}/.gitignore` (missing is empty) and, per pattern not already covered
@@ -103,6 +125,9 @@ $ARGUMENTS
    alternative. Edit the JSON with Edit, merging into an existing `allowRead` array, and skip it when the
    path is already there (a re-run adds nothing). Skip this when the sandbox is not enabled.
 
-8. **Report** in a few lines: whether the plugin was newly enabled, whether a legacy file was migrated
-   (and the version it carried), the agents recorded, and the next command. Tell the user to restart
+8. **Report** in a few lines: local or shared, whether the plugin was newly enabled, whether a legacy file was migrated
+   (and the version it carried), the agents recorded, and the next command. **For a local install, always warn**: new git worktrees (including Maestro
+   task worktrees) and teammates will not see `scribe.config.json`, the concept skills or the graph,
+   because none of it is committed; the unattended update run never commits and says so in its
+   report. Tell the user to restart
    Claude Code (or run `/reload-plugins`) if the plugin's skills do not show up straight away.

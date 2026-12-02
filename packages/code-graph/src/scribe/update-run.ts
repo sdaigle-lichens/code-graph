@@ -33,6 +33,8 @@ import { dbPathFor, tryLoadConfig } from "../config.js";
 import { pendingRenamesSection } from "./pending-renames.js";
 import { isWriteBlocked } from "../skills/concept-skills.js";
 import { checkoutOf } from "../skills/state.js";
+import { refreshLocalExclude } from "../skills/local-install.js";
+import { LOCAL_NO_COMMIT_REASON, readInstallMode } from "../install-mode.js";
 import type { JustifyingCommit } from "../skills/report.js";
 import {
   type CliRun,
@@ -307,6 +309,8 @@ export type UpdateLaunch = {
 
 export type UpdateTrigger = {
   started: boolean;
+  /** A local install (task 092): the started run commits nothing. */
+  local?: true;
   /** Why nothing started (silent for the hook). */
   reason?: string;
   concepts: string[];
@@ -716,6 +720,7 @@ export async function maybeStartUpdate(cwd: string, deps: TriggerDeps = {}): Pro
     started: true,
     concepts,
     reportPath: relative(root, join(stateDir, UPDATE_REPORT_FILE)),
+    ...(readInstallMode(root) === "local" ? { local: true as const } : {}),
     ...extra,
     ...held,
   };
@@ -728,9 +733,11 @@ export function updateHookMessage(t: UpdateTrigger, env: NodeJS.ProcessEnv = pro
     const { commit, uncommitted } = t.finished;
     const result = commit
       ? `Its changes are committed as ${commit}.`
-      : uncommitted
-        ? `Its changes are left uncommitted (review them with git diff) because ${uncommitted}.`
-        : "Its changes are uncommitted: review them with git diff.";
+      : uncommitted === LOCAL_NO_COMMIT_REASON
+        ? `Nothing was committed because ${uncommitted}.`
+        : uncommitted
+          ? `Its changes are left uncommitted (review them with git diff) because ${uncommitted}.`
+          : "Its changes are uncommitted: review them with git diff.";
     lines.push(
       `code-graph: the unattended update-concept-skills run finished (exit ${t.finished.exitCode ?? "unknown"}` +
         `${t.finished.complete === false ? ", incomplete: some concept skills were not updated" : ""}); ` +
@@ -742,7 +749,9 @@ export function updateHookMessage(t: UpdateTrigger, env: NodeJS.ProcessEnv = pro
     lines.push(
       `code-graph: ${t.concepts.length} concept skill(s) behind HEAD (${t.concepts.join(", ")}); ` +
         `started an unattended update-concept-skills run in the background. ` +
-        `A complete run commits its own files (${AUTO_COMMIT_ENV}=0 leaves them uncommitted); ` +
+        (t.local
+          ? "This is a local install: the run commits nothing and writes no tracked file; "
+          : `A complete run commits its own files (${AUTO_COMMIT_ENV}=0 leaves them uncommitted); `) +
         `report in ${t.reportPath} when it ends. ` +
         `Model: ${updateModelLabel(env)}; ${AUTO_UPDATE_OFF_HINT}.`
     );
@@ -1043,6 +1052,8 @@ export async function runUpdate(
       runFailure = refusedText(err, stateDir);
       install = notInstalled(runFailure);
     }
+    // A local install: new concept skills and runner files are excluded, never tracked or committed.
+    await refreshLocalExclude(configRoot);
     if (isComplete()) {
       const after = tryLoadConfig(root);
       // An unattended removal keeps the enriched file under scribe-output/, wherever graph.db is.
@@ -1087,9 +1098,11 @@ export async function runUpdate(
       ...(skipped
         ? []
         : [
-            "sha" in committed
-              ? `- commit: ${committed.sha} ${committed.subject} (${committed.files.length} file(s))`
-              : `- changes are left uncommitted (review with git diff) because ${committed.reason}`,
+            readInstallMode(configRoot) === "local"
+              ? `- local install: nothing was committed because ${LOCAL_NO_COMMIT_REASON}; the files stay on disk, excluded from git`
+              : "sha" in committed
+                ? `- commit: ${committed.sha} ${committed.subject} (${committed.files.length} file(s))`
+                : `- changes are left uncommitted (review with git diff) because ${committed.reason}`,
           ]),
       ...untrackReportLines(configRoot, stateDir, config ? basename(dbPathFor(config)) : undefined),
       ``,
