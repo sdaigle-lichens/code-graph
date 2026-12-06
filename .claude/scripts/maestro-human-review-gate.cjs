@@ -160,30 +160,92 @@ function isManagerEscalation(p, startDirs) {
 }
 
 // `177`: PostToolUse on AskUserQuestion in the epic's manager session: record the user's answer.
-function recordEscalationAnswer(p, startDirs) {
+// `219`: what the manager session is told. null means the question was not an escalation question,
+// so there is nothing to say. Every other outcome, recorded or not, is stated: `ok: false` says why
+// nothing was recorded, and `ok: true` is returned only after the written record passed the same
+// check the worker's approval-check runs.
+function describeResponse(r) {
+  if (r === undefined || r === null) return "no tool_response";
+  if (typeof r === "string") return `a text response (${JSON.stringify(r.slice(0, 120))})`;
+  return `a ${Array.isArray(r) ? "list" : "object"} response${
+    r && typeof r === "object" && !Array.isArray(r) ? ` with keys ${Object.keys(r).join(", ") || "(none)"}` : ""
+  }`;
+}
+
+function recordOneEscalationAnswer(p, startDirs, answer) {
+  const fail = (why) => ({ ok: false, text: why });
   try {
     const epics = epicsLib();
-    if (!epics) return;
-    const answer = epics.parseEscalationAnswer(p.tool_input, p.tool_response);
-    if (!answer) return;
+    if (!epics) return fail("the epic bundle (lib/maestro-epic.cjs) is missing or stale in this install");
+    if (!answer.decision)
+      return fail(
+        `the answer was not read as a clear Approve or Reject (saw ${JSON.stringify(answer.answer.slice(0, 160))}, from ${describeResponse(p.tool_response)})`
+      );
     const found = managerSessionFor(p, startDirs, answer.task);
-    if (!found) return;
+    if (!found)
+      return fail(
+        `this session is not the recorded manager of the epic that holds ${answer.task} (or that task is in no epic), and only the manager session records the answer`
+      );
     const { root, epic } = found;
-    const cfg = projectConfig(root);
-    if (
-      !epics.managerApprovalForTask(root, answer.task, cfg, true) &&
-      !epics.approvalsInManagerForTask(root, answer.task, cfg)
-    )
-      return;
-    epics.recordUserAnswer(epics.approvalsDir(os.homedir()), {
-      project: epics.projectKeyFor(root),
+    const dir = epics.approvalsDir(os.homedir());
+    const project = epics.projectKeyFor(root);
+    const result = epics.recordUserAnswer(dir, {
+      project,
       epic,
       answer,
       keysDir: epics.keysDir(os.homedir()),
     });
-  } catch {
-    // Recording is best effort; an unrecorded answer leaves the stop waiting, never approved.
+    if (!result.ok) return fail(result.message);
+    const check = epics.findApproval(dir, { project, epic, task: answer.task, stop: answer.stop }, result.commit, {
+      userOnly: true,
+    });
+    // A signed Reject is a recorded answer: findApproval reports it as code "rejected", not ok.
+    if (!check.ok && check.code !== "rejected")
+      return fail(`the record was written but the worker's check would not accept it (${check.reason})`);
+    return {
+      ok: true,
+      text:
+        `Recorded the user's ${answer.decision} answer for ${answer.task}, stop "${answer.stop}", commit ${result.commit}, and the check accepts it. ` +
+        "Confirm with `maestro-epic.cjs approval-check` before telling the worker.",
+    };
+  } catch (err) {
+    return fail(`recording failed: ${err && err.message}`);
   }
+}
+
+// `221`: one question call can carry several marked questions (two stops escalated together). Each
+// marked question's answer is recorded on its own; the result is one outcome per question.
+function recordEscalationAnswers(p, startDirs) {
+  if (!JSON.stringify(p.tool_input ?? "").includes("approval-escalation:")) return [];
+  try {
+    const epics = epicsLib();
+    if (!epics)
+      return [{ ok: false, text: "the epic bundle (lib/maestro-epic.cjs) is missing or stale in this install" }];
+    const answers = epics.parseEscalationAnswers(p.tool_input, p.tool_response);
+    if (!answers.length) return [{ ok: false, text: "the question's approval-escalation marker could not be read" }];
+    return answers.map((answer) => recordOneEscalationAnswer(p, startDirs, answer));
+  } catch (err) {
+    return [{ ok: false, text: `recording failed: ${err && err.message}` }];
+  }
+}
+
+// The PostToolUse output for the recording outcomes: context for the manager, and a visible warning
+// for the user when something was not recorded.
+function emitRecording(outcomes) {
+  if (!outcomes.length) return;
+  const failed = outcomes.filter((o) => !o.ok);
+  const outcome = { ok: failed.length === 0, text: outcomes.map((o) => o.text).join(" ") };
+  const text = outcome.ok
+    ? outcome.text
+    : `Maestro: the user's answer to the approval escalation question was NOT recorded: ${outcome.text}. ` +
+      "The worker's approval-check will still print NOT APPROVED. Tell the user, do not tell the worker an answer is recorded, " +
+      "and offer the fallback: the user answers in the worker's pane (the worker runs approval-request --unreachable).";
+  process.stdout.write(
+    JSON.stringify({
+      ...(outcome.ok ? {} : { systemMessage: text }),
+      hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: text },
+    })
+  );
 }
 
 // The verdict for one session state. The review file may sit in the tasks directory of the checkout
@@ -284,12 +346,17 @@ function readStdin() {
     if (lib.projectOwnsHook(__filename, p.cwd || process.env.CLAUDE_PROJECT_DIR || "", p.hook_event_name))
       process.exit(0);
     if (p.hook_event_name === "PostToolUse") {
-      if (p.tool_name === "AskUserQuestion") recordEscalationAnswer(p, startDirs);
+      if (p.tool_name === "AskUserQuestion") emitRecording(recordEscalationAnswers(p, startDirs));
       process.exit(0);
     }
     const verdict = reviewVerdict(p, startDirs);
     if (!verdict.allow) emit(verdict.ask ? "ask" : "deny", verdict.reason);
   } catch (err) {
+    // `219`: the recording path failed before it could run (a stale or missing bundle): say so.
+    if (p.hook_event_name === "PostToolUse" && JSON.stringify(p.tool_input ?? "").includes("approval-escalation:"))
+      emitRecording([
+        { ok: false, text: `the hook failed (${err && err.message}); /maestro-update refreshes the scripts` },
+      ]);
     if (p.hook_event_name !== "PostToolUse" && inMaestroProject([p.cwd, process.env.CLAUDE_PROJECT_DIR]))
       emit(
         "ask",

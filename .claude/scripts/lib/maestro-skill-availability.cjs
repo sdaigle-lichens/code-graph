@@ -129,6 +129,21 @@ function readJson(file) {
     return null;
   }
 }
+function readJsonChecked(file, layer) {
+  let text;
+  try {
+    text = import_node_fs3.default.readFileSync(file, "utf8");
+  } catch (err) {
+    const code = err?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return { json: null, unreadable: null };
+    return { json: null, unreadable: { file, reason: code ?? "read error", layer } };
+  }
+  try {
+    return { json: JSON.parse(text), unreadable: null };
+  } catch {
+    return { json: null, unreadable: null };
+  }
+}
 function isObject(v) {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
@@ -144,18 +159,28 @@ function skillDirIds(skillsDir) {
   }
 }
 function readSkillSettings(projectRoot, homeDir = import_node_os.default.homedir()) {
-  const out = { plugins: /* @__PURE__ */ new Map(), skillOverrides: {}, disableBundledSkills: false };
+  const out = {
+    plugins: /* @__PURE__ */ new Map(),
+    skillOverrides: {},
+    disableBundledSkills: false,
+    unreadable: [],
+    pluginLayer: {}
+  };
   const files = [
     import_node_path3.default.join(homeDir, ".claude", "settings.json"),
     import_node_path3.default.join(projectRoot, ".claude", "settings.json"),
     import_node_path3.default.join(projectRoot, ".claude", "settings.local.json")
   ];
-  for (const file of files) {
-    const json = readJson(file);
+  for (const [layer, file] of files.entries()) {
+    const { json, unreadable } = readJsonChecked(file, layer);
+    if (unreadable) out.unreadable.push(unreadable);
     if (!isObject(json)) continue;
     if (isObject(json.enabledPlugins)) {
       for (const [key, value] of Object.entries(json.enabledPlugins)) {
-        if (typeof value === "boolean") out.plugins.set(pluginName(key), value);
+        if (typeof value === "boolean") {
+          out.plugins.set(pluginName(key), value);
+          out.pluginLayer[pluginName(key)] = layer;
+        }
       }
     }
     if (isObject(json.skillOverrides)) {
@@ -193,7 +218,9 @@ function readSkillSources(projectRoot, homeDir = import_node_os.default.homedir(
     installedPluginSkills: readInstalledPluginSkills(homeDir),
     disabledPlugins: namesWhere(settings.plugins, false),
     skillOverrides: settings.skillOverrides,
-    disableBundledSkills: settings.disableBundledSkills
+    disableBundledSkills: settings.disableBundledSkills,
+    unreadableSettings: settings.unreadable,
+    pluginSettingLayer: settings.pluginLayer
   };
 }
 var CLAUDE_CODE_BUNDLED_SKILLS = [
@@ -220,6 +247,17 @@ function skillDisabledReason(sources, name, plugin) {
   return null;
 }
 function whyUnavailable(sources, id) {
+  const reason = whyUnavailableRaw(sources, id);
+  return isUnconfirmed(sources, id, reason) ? null : reason;
+}
+function isUnconfirmed(sources, id, reason) {
+  if (reason !== "plugin-not-enabled" && reason !== "plugin-not-installed") return false;
+  const colon = id.indexOf(":");
+  if (colon <= 0) return false;
+  const setAt = sources.pluginSettingLayer[id.slice(0, colon)] ?? -1;
+  return sources.unreadableSettings.some((u) => u.layer > setAt);
+}
+function whyUnavailableRaw(sources, id) {
   const colon = id.indexOf(":");
   if (colon > 0) {
     const plugin = id.slice(0, colon);
@@ -247,13 +285,17 @@ function whyUnavailable(sources, id) {
   return "not-found";
 }
 function firstAvailableSkill(sources, candidates) {
-  return candidates.find((id) => whyUnavailable(sources, id) === null) ?? null;
+  return candidates.find((id) => whyUnavailableRaw(sources, id) === null) ?? null;
 }
 var DESIGN_CHECK_CANDIDATES = ["code-graph:use-code-architecture-design-check"];
 function seedSkillsFor(projectRoot, homeDir) {
   if (!projectRoot) return {};
   const found = firstAvailableSkill(readSkillSources(projectRoot, homeDir), DESIGN_CHECK_CANDIDATES);
   return found ? { designCheck: found } : {};
+}
+function unconfirmedNote(files, ids) {
+  const named = files.map((u) => `${u.file} (${u.reason})`).join(", ");
+  return `Cannot confirm, settings unreadable: ${named}. These plugin skills may be enabled there, so they are not reported as dangling: ${ids.join(", ")}.`;
 }
 function strings(v) {
   return Array.isArray(v) ? v.filter((x) => typeof x === "string" && x.trim() !== "").map((x) => x.trim()) : [];
@@ -321,9 +363,12 @@ function missingListsSuggestions(cfg) {
 function findStaleSkillRefs(projectRoot, cfg, homeDir) {
   const sources = readSkillSources(projectRoot, homeDir);
   const dangling = [];
+  const unconfirmed = [];
   for (const [id, where] of collectSkillRefs(cfg)) {
-    const reason = whyUnavailable(sources, id);
-    if (reason) dangling.push({ id, reason, where });
+    const reason = whyUnavailableRaw(sources, id);
+    if (!reason) continue;
+    if (isUnconfirmed(sources, id, reason)) unconfirmed.push({ id, where });
+    else dangling.push({ id, reason, where });
   }
   const suggestions = dangling.map((d) => {
     const used = d.where.join(", ");
@@ -342,10 +387,18 @@ function findStaleSkillRefs(projectRoot, cfg, homeDir) {
         return `"${d.id}" (${used}) is not a project, user or installed-plugin skill. Remove the reference in the Maestro app, or add the skill.`;
     }
   });
-  return {
+  const report = {
     dangling,
     suggestions: [...suggestions, ...missingListsSuggestions(cfg), ...pluginSuggestions(projectRoot, sources)]
   };
+  if (unconfirmed.length > 0) {
+    report.unconfirmed = unconfirmed;
+    report.unconfirmedNote = unconfirmedNote(
+      sources.unreadableSettings,
+      unconfirmed.map((u) => u.id)
+    );
+  }
+  return report;
 }
 
 // src/core/landing-guards.ts

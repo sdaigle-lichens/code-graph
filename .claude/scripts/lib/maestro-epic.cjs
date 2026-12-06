@@ -34,6 +34,7 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 var maestro_epic_exports = {};
 __export(maestro_epic_exports, {
   APPROVAL_STOPS: () => APPROVAL_STOPS,
+  CHANNELS_BLOCKED_FILE: () => CHANNELS_BLOCKED_FILE,
   DEFAULT_SPAWN_CAP: () => DEFAULT_SPAWN_CAP,
   EPICS_DIR: () => EPICS_DIR,
   ESCALATION_REASONS: () => ESCALATION_REASONS,
@@ -45,8 +46,11 @@ __export(maestro_epic_exports, {
   WATCH_DEFAULT_SECONDS: () => WATCH_DEFAULT_SECONDS,
   WATCH_MAX_SECONDS: () => WATCH_MAX_SECONDS,
   WORKER_BASE_ENV: () => WORKER_BASE_ENV,
+  acknowledgeMergeRequestReports: () => acknowledgeMergeRequestReports,
   acknowledgeReport: () => acknowledgeReport,
+  addOpenClosedManagerAlways: () => addOpenClosedManagerAlways,
   addWorker: () => addWorker,
+  answerMessage: () => answerMessage,
   approvalFile: () => approvalFile,
   approvalGuardHit: () => approvalGuardHit,
   approvalGuardReason: () => approvalGuardReason,
@@ -61,13 +65,18 @@ __export(maestro_epic_exports, {
   checkApproval: () => checkApproval,
   checkNoteRoute: () => checkNoteRoute,
   checkReportCommit: () => checkReportCommit,
+  checkWorkerQuestion: () => checkWorkerQuestion,
   classifyApprovalPrompt: () => classifyApprovalPrompt,
   classifyEscalation: () => classifyEscalation,
   classifyGitOperation: () => classifyGitOperation,
+  clearChannelsBlocked: () => clearChannelsBlocked,
   clearManagerUnreachable: () => clearManagerUnreachable,
+  containerProtections: () => containerProtections,
   createEpic: () => createEpic,
   currentLaunchSettings: () => currentLaunchSettings,
   declaresDone: () => declaresDone,
+  deliverToWorker: () => deliverToWorker,
+  deliveryReport: () => deliveryReport,
   deliveryWords: () => deliveryWords,
   ensureSigningKey: () => ensureSigningKey,
   epicDirFor: () => epicDirFor,
@@ -79,13 +88,17 @@ __export(maestro_epic_exports, {
   formatBoundary: () => formatBoundary,
   formatEpic: () => formatEpic,
   formatInboxEntry: () => formatInboxEntry,
+  formatOpenManagerPlan: () => formatOpenManagerPlan,
   formatReady: () => formatReady,
   gateManagerApproval: () => gateManagerApproval,
+  herdrPaneRunner: () => herdrPaneRunner,
   inboxPointer: () => inboxPointer,
   isConfigSurface: () => isConfigSurface,
   isContainerWorker: () => isContainerWorker,
   isEscalationQuestion: () => isEscalationQuestion,
   isEscalationReason: () => isEscalationReason,
+  isManagerSessionLive: () => isManagerSessionLive,
+  isMergeRequestReport: () => isMergeRequestReport,
   isReviewVerdict: () => isReviewVerdict,
   isValidEpicSlug: () => isValidEpicSlug,
   isValidPaneId: () => isValidPaneId,
@@ -97,17 +110,29 @@ __export(maestro_epic_exports, {
   listEpics: () => listEpics,
   managerApprovalApplies: () => managerApprovalApplies,
   managerApprovalForTask: () => managerApprovalForTask,
+  managerMessageLine: () => managerMessageLine,
   markManagerUnreachable: () => markManagerUnreachable,
+  mergeOutcomeMessage: () => mergeOutcomeMessage,
   newInboxAnnouncements: () => newInboxAnnouncements,
+  newInboxViews: () => newInboxViews,
   noStopCommitReason: () => noStopCommitReason,
   normalizeStop: () => normalizeStop,
+  openManagerPlan: () => openManagerPlan,
+  openPolicyFor: () => openPolicyFor,
   parseEscalationAnswer: () => parseEscalationAnswer,
+  parseEscalationAnswers: () => parseEscalationAnswers,
   prefilledMarkedAnswer: () => prefilledMarkedAnswer,
   projectKeyFor: () => projectKeyFor,
+  questionDeliveryWords: () => questionDeliveryWords,
   questionNamesCommit: () => questionNamesCommit,
+  questionStatus: () => questionStatus,
+  questionsGoToManager: () => questionsGoToManager,
+  readChannelsBlocked: () => readChannelsBlocked,
   readEpicState: () => readEpicState,
   readPendingEscalation: () => readPendingEscalation,
   readyTasks: () => readyTasks,
+  recordAnswer: () => recordAnswer,
+  recordChannelsBlocked: () => recordChannelsBlocked,
   recordEpicBase: () => recordEpicBase,
   recordReviewVerdict: () => recordReviewVerdict,
   recordUserAnswer: () => recordUserAnswer,
@@ -128,20 +153,27 @@ __export(maestro_epic_exports, {
   stopCommitFor: () => stopCommitFor,
   taskClaimName: () => taskClaimName,
   taskStatusOf: () => taskStatusOf,
+  textChecksNote: () => textChecksNote,
   unacknowledgedReports: () => unacknowledgedReports,
   unlinkTasks: () => unlinkTasks,
+  verdictMessage: () => verdictMessage,
   verifyApprovalSignature: () => verifyApprovalSignature,
+  waitingInboxCount: () => waitingInboxCount,
+  waitingInboxViews: () => waitingInboxViews,
+  watchEndLine: () => watchEndLine,
   workerNameFor: () => workerNameFor,
+  workerQuestionRefusal: () => workerQuestionRefusal,
   writeNote: () => writeNote,
+  writeQuestion: () => writeQuestion,
   writeReport: () => writeReport,
   writeReviewRequest: () => writeReviewRequest
 });
 module.exports = __toCommonJS(maestro_epic_exports);
 
 // src/core/epics.ts
-var import_node_fs15 = __toESM(require("node:fs"), 1);
-var import_node_os = __toESM(require("node:os"), 1);
-var import_node_path13 = __toESM(require("node:path"), 1);
+var import_node_fs17 = __toESM(require("node:fs"), 1);
+var import_node_os2 = __toESM(require("node:os"), 1);
+var import_node_path15 = __toESM(require("node:path"), 1);
 
 // src/core/worktree.ts
 var import_node_fs = __toESM(require("node:fs"), 1);
@@ -291,7 +323,7 @@ function resolveApprovalsInManager(cfg) {
   return v === true;
 }
 function approvalRoute(input) {
-  if (input.containerWorker && input.managerApproval) return "manager-judges";
+  if (input.containerWorker && input.managerApproval && !input.userFallback) return "manager-judges";
   const reachable = !!input.manager?.trim() && !input.unreachable && input.managerLive !== false;
   return input.approvalsInManager && reachable ? "ask-manager" : "ask-here";
 }
@@ -566,34 +598,91 @@ function escalationMarker(task, stop) {
   return `approval-escalation:${import_node_path3.default.basename(task)}:${stopSlug(stop)}`;
 }
 var MARKER_RE = /approval-escalation:([^\s:]+\.md):(human-review|commit|merge)/;
+function answerValue(v) {
+  if (typeof v === "string") return [v];
+  if (Array.isArray(v)) return v.flatMap(answerValue);
+  if (v && typeof v === "object") {
+    const o = v;
+    for (const k of ["answer", "label", "value", "text"]) if (typeof o[k] === "string") return [o[k]];
+  }
+  return [];
+}
+function quotedAnswers(text2) {
+  const out = [];
+  const re = /"(?:[^"\\]|\\.)*"\s*=\s*"((?:[^"\\]|\\.)*)"/g;
+  for (let m = re.exec(text2); m; m = re.exec(text2)) out.push(m[1].replace(/\\(.)/g, "$1"));
+  return out;
+}
 function answerTexts(toolResponse, question) {
-  if (typeof toolResponse === "string") return [toolResponse];
+  if (typeof toolResponse === "string") {
+    const quoted = quotedAnswers(toolResponse);
+    return quoted.length ? quoted : [toolResponse];
+  }
+  if (Array.isArray(toolResponse)) {
+    const texts = toolResponse.flatMap((b) => answerTexts(b, question));
+    return texts.length ? texts : [JSON.stringify(toolResponse)];
+  }
   if (!toolResponse || typeof toolResponse !== "object") return [];
-  const answers = toolResponse.answers;
+  const o = toolResponse;
+  const answers = o.answers;
   if (answers && typeof answers === "object" && !Array.isArray(answers)) {
     const map = answers;
-    if (typeof map[question] === "string") return [map[question]];
-    return Object.values(map).filter((v) => typeof v === "string");
+    const mine = answerValue(map[question]);
+    if (mine.length) return mine;
+    const all = Object.values(map).flatMap(answerValue);
+    if (all.length) return all;
+  }
+  for (const k of ["content", "text", "result", "output", "answer"]) {
+    if (typeof o[k] === "string" || Array.isArray(o[k])) {
+      const texts = answerTexts(o[k], question);
+      if (texts.length && texts[0] !== JSON.stringify(o[k])) return texts;
+    }
   }
   return [JSON.stringify(toolResponse)];
 }
+function quotedPairs(text2, into) {
+  const re = /"((?:[^"\\]|\\.)*)"\s*=\s*"((?:[^"\\]|\\.)*)"/g;
+  for (let m = re.exec(text2); m; m = re.exec(text2))
+    into.set(m[1].replace(/\\(.)/g, "$1"), [m[2].replace(/\\(.)/g, "$1")]);
+}
+function pairedAnswers(toolResponse, into = /* @__PURE__ */ new Map()) {
+  if (typeof toolResponse === "string") quotedPairs(toolResponse, into);
+  else if (Array.isArray(toolResponse)) for (const b of toolResponse) pairedAnswers(b, into);
+  else if (toolResponse && typeof toolResponse === "object") {
+    const o = toolResponse;
+    const answers = o.answers;
+    if (answers && typeof answers === "object" && !Array.isArray(answers))
+      for (const [k, v] of Object.entries(answers)) into.set(k, answerValue(v));
+    for (const k of ["content", "text", "result", "output"])
+      if (typeof o[k] === "string" || Array.isArray(o[k])) pairedAnswers(o[k], into);
+  }
+  return into;
+}
+function answersFor(toolResponse, question, marked) {
+  return marked.length > 1 ? pairedAnswers(toolResponse).get(question) ?? [] : answerTexts(toolResponse, question);
+}
 function parseEscalationAnswer(toolInput, toolResponse) {
+  return parseEscalationAnswers(toolInput, toolResponse)[0] ?? null;
+}
+function parseEscalationAnswers(toolInput, toolResponse) {
   const questions = toolInput?.questions;
-  if (!Array.isArray(questions)) return null;
-  for (const q of questions) {
+  if (!Array.isArray(questions)) return [];
+  const marked = questions.filter((q) => MARKER_RE.test(String(q?.question ?? "")));
+  const out = [];
+  for (const q of marked) {
     const text2 = typeof q?.question === "string" ? q.question : "";
     const m = MARKER_RE.exec(text2);
     if (!m) continue;
     const stop = normalizeStop(m[2].replace(/-/g, " "));
     if (!stop) continue;
-    const texts = answerTexts(toolResponse, text2).map((t) => t.trim());
+    const texts = answersFor(toolResponse, text2, marked).map((t) => t.trim());
     const decisions = new Set(
       texts.map((t) => /^approve\b/i.test(t) ? "approved" : /^reject\b/i.test(t) ? "rejected" : null)
     );
     const only = decisions.size === 1 ? [...decisions][0] : null;
-    return { task: m[1], stop, decision: only ?? null, answer: texts.join(" | "), question: text2 };
+    out.push({ task: m[1], stop, decision: only ?? null, answer: texts.join(" | "), question: text2 });
   }
-  return null;
+  return out;
 }
 function questionNamesCommit(question, commit) {
   if (typeof question !== "string") return false;
@@ -747,7 +836,7 @@ function recordUserAnswer(root, input) {
     answer: answer.answer,
     signWith: ensureSigningKey(input.keysDir, root)
   });
-  return { ok: true, file };
+  return { ok: true, file, commit: pending.commit };
 }
 
 // src/core/worker-runtime.ts
@@ -782,6 +871,7 @@ function dockerLaunchCommandFor(name, filename, model, resume = false) {
   return `node ${WORKER_RUNTIME_SCRIPT} run --name ${shellQuote(name)}${resume ? " --resume" : ""}${flag} ${shellQuote(rel)}`;
 }
 var WORKER_TRANSCRIPTS_REL = import_node_path4.default.join(".cache", "maestro", "workers");
+var WORKER_MODULES_REL = import_node_path4.default.join(".cache", "maestro", "worker-modules");
 function safeSegment(value) {
   return value.replace(/[^A-Za-z0-9_.-]/g, "-").replace(/^\.+/, "_") || "_";
 }
@@ -812,15 +902,51 @@ function removeWorkerTranscripts(home, projectRoot, workerName) {
   import_node_fs4.default.rmSync(dir, { recursive: true, force: true });
   return true;
 }
+function workerModulesDir(home, projectRoot, workerName) {
+  const project = `${safeSegment(import_node_path4.default.basename(projectRoot))}-${projectLabelFor(projectRoot).slice(0, 8)}`;
+  return import_node_path4.default.join(home, WORKER_MODULES_REL, project, safeSegment(workerName));
+}
+function removeWorkerModules(home, projectRoot, workerName) {
+  const dir = workerModulesDir(home, projectRoot, workerName);
+  if (!import_node_fs4.default.existsSync(dir)) return false;
+  import_node_fs4.default.rmSync(dir, { recursive: true, force: true });
+  return true;
+}
 var SCAN_MAX_BYTES = 8 * 1024 * 1024;
+var SECRET_FILE_PATTERNS = [
+  "**/.env",
+  ...["local", "development", "dev", "production", "prod", "staging", "stage", "test", "ci", "*.local"].map(
+    (n) => `**/.env.${n}`
+  ),
+  "**/.credentials.json",
+  "**/*.pem",
+  "**/id_rsa*",
+  "**/.npmrc"
+];
 function projectLabelFor(projectRoot) {
   return import_node_crypto3.default.createHash("sha256").update(projectRoot).digest("hex").slice(0, 12);
 }
 
 // src/core/human-review-gate.ts
+var HUMAN_REVIEW_LABEL = "human review";
+var MANAGER_REVIEW_LABEL = "manager review";
 var REVIEW_FILE_PATTERN = /\.review(-\d+)?\.md$/;
+function isReviewStop(label) {
+  return label === HUMAN_REVIEW_LABEL || label === MANAGER_REVIEW_LABEL;
+}
 function isReviewFile(filename) {
   return REVIEW_FILE_PATTERN.test(filename);
+}
+function currentReviewStop(plan) {
+  if (!plan || !Array.isArray(plan.steps)) return null;
+  const steps = plan.steps;
+  const next = steps.findIndex((s) => s && s.status !== "done");
+  if (next === -1) return null;
+  const label = steps[next].label;
+  if (!isReviewStop(label)) return null;
+  const doneReviews = steps.filter((s) => s && isReviewStop(s.label) && s.status === "done").length;
+  const loopbacks = typeof plan.loopbacks === "number" && plan.loopbacks > 0 ? Math.floor(plan.loopbacks) : 0;
+  return { label, round: 1 + loopbacks + doneReviews };
 }
 function gateManagerApproval(input) {
   if (!input.containerWorker) return false;
@@ -1163,31 +1289,178 @@ function readTaskTracker(projectRoot) {
   return out;
 }
 
-// src/core/gate-project.ts
+// src/core/landing-guards.ts
 var import_node_fs12 = __toESM(require("node:fs"), 1);
 var import_node_path10 = __toESM(require("node:path"), 1);
+function defaultBranch(git2, root) {
+  const remote = git2(root, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]);
+  if (remote.ok && remote.out.trim()) {
+    const name = remote.out.trim().replace(/^origin\//, "");
+    if (name) return name;
+  }
+  return null;
+}
+function originHeadUnsetMessage(root) {
+  return `origin/HEAD is not set in ${root}, so the default branch cannot be determined (Maestro never guesses main or master). Set it with \`git remote set-head origin --auto\`, or \`git remote set-head origin <branch>\` when your team integrates into a branch other than the remote's default`;
+}
+var SHA_CANDIDATE = /(?<![0-9A-Za-z_])[0-9a-fA-F]{7,40}(?![0-9A-Za-z_])/g;
+function shaCandidates(body) {
+  return [...new Set((body.match(SHA_CANDIDATE) ?? []).map((c) => c.toLowerCase()))];
+}
+var DONE_LINE = /^[\s>*_#-]*(?:outcome|status)[\s*_]*:[\s*_]*(?:done|complete|completed|finished)\b/im;
+function declaresDone(body) {
+  return DONE_LINE.test(body);
+}
+var MERGE_REQUEST_START = /^[\s>*_#-]*merge request[\s*_]*:/i;
+function isMergeRequestReport(body) {
+  return MERGE_REQUEST_START.test(body);
+}
+function isAncestor(git2, root, a, b) {
+  return git2(root, ["merge-base", "--is-ancestor", a, b]).ok;
+}
+function exclusionsFor(git2, root, def, branch, defaultRef) {
+  const resolves = (rev) => git2(root, ["rev-parse", "--verify", "--quiet", `${rev}^{commit}`]).ok;
+  const out = [];
+  if (defaultRef) {
+    if (!resolves(defaultRef)) return null;
+    out.push(defaultRef);
+  }
+  for (const rev of [`refs/heads/${def}`, `refs/remotes/origin/${def}`]) if (resolves(rev)) out.push(rev);
+  for (const onto of rebaseTargets(git2, root, branch)) if (resolves(onto)) out.push(onto);
+  for (const tip of mergedDefaultTips(git2, root, def, branch)) if (resolves(tip)) out.push(tip);
+  return out.length ? out : null;
+}
+function rebaseTargets(git2, root, branch) {
+  const r = git2(root, ["reflog", "show", "--format=%H	%gs", `refs/heads/${branch}`, "--"]);
+  if (!r.ok) return [];
+  const entries = r.out.split("\n").map((l) => l.split("	")).filter((p) => p.length >= 2 && p[0].trim() !== "");
+  const out = [];
+  entries.forEach(([, subject], i) => {
+    const m = /^rebase \(finish\): .* onto ([0-9a-f]{40})\s*$/.exec(subject.trim());
+    if (!m) return;
+    const before = entries[i + 1]?.[0]?.trim();
+    if (before && isAncestor(git2, root, m[1], before)) return;
+    out.push(m[1]);
+  });
+  return out;
+}
+function mergedDefaultTips(git2, root, def, branch) {
+  const r = git2(root, ["reflog", "show", "--format=%H	%gs", `refs/heads/${branch}`, "--"]);
+  if (!r.ok) return [];
+  const names2 = /* @__PURE__ */ new Set([
+    def,
+    `origin/${def}`,
+    `refs/heads/${def}`,
+    `refs/remotes/origin/${def}`,
+    `remotes/origin/${def}`
+  ]);
+  const out = [];
+  for (const line of r.out.split("\n")) {
+    const [sha, subject] = line.split("	");
+    const m = /^merge (\S+): /.exec((subject ?? "").trim());
+    if (!sha || !m || !names2.has(m[1])) continue;
+    const second = git2(root, ["rev-parse", "--verify", "--quiet", `${sha.trim()}^2`]);
+    out.push(second.ok ? second.out.trim() : sha.trim());
+  }
+  return out;
+}
+function ownCommitsOf(git2, root, exclude, branch) {
+  const r = git2(root, ["rev-list", branch, "--not", ...exclude, "--"]);
+  return r.ok ? r.out.split("\n").map((l) => l.trim()).filter(Boolean) : [];
+}
+function namesTask(git2, root, sha, branch, file) {
+  const r = git2(root, ["log", "-1", "--format=%B", sha]);
+  if (!r.ok) return false;
+  if (r.out.includes(file)) return true;
+  return branch !== null && new RegExp(`(?<![0-9A-Za-z_-])${branch}(?![0-9A-Za-z_])`).test(r.out);
+}
+function branchExists(git2, root, branch) {
+  return git2(root, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).ok;
+}
+function checkReportCommit(git2, root, input) {
+  const base = import_node_path10.default.basename(input.task);
+  const done = declaresDone(input.body);
+  if (!done && !isMergeRequestReport(input.body)) return { ok: true, checked: false };
+  const refuse = (missing, why) => ({
+    ok: false,
+    missing,
+    message: `report REFUSED \u2014 "${base}" ${done ? "is done" : "has a merge request"}, but ${why}. A done report and a merge request must name the commit holding the task's work. Commit it on the task branch first (the user approves the commit), put that commit's SHA in the report, then run this again. If this report is only a note, an interim or a post-mortem, leave out its \`Outcome: done\` line and its \`Merge request:\` start: it needs no commit. If the host already merged this task, the merge request is moot: wait for the host's outcome line instead. Nothing was written.`
+  });
+  const candidates = shaCandidates(input.body);
+  if (candidates.length === 0) return refuse("no-sha", "the report names no commit SHA");
+  const resolved = [];
+  for (const c of candidates) {
+    const r = git2(root, ["rev-parse", "--verify", "--quiet", `${c}^{commit}`]);
+    if (r.ok && r.out.trim()) resolved.push({ short: c, sha: r.out.trim() });
+  }
+  if (resolved.length === 0) {
+    const shown = candidates.slice(0, 3).join(", ");
+    return refuse("no-such-commit", `no commit named in it exists in this repository (checked: ${shown})`);
+  }
+  const branch = worktreeBranchFor(base);
+  const def = defaultBranch(git2, root);
+  const hasBranch = branch !== null && branchExists(git2, root, branch);
+  const exclude = def === null || !hasBranch ? null : exclusionsFor(git2, root, def, branch, input.defaultRef);
+  const own = exclude === null ? [] : ownCommitsOf(git2, root, exclude, branch);
+  const ownCommits = own.length > 0;
+  let onDefaultOnly = null;
+  for (const { short, sha } of resolved) {
+    if (ownCommits) {
+      if (!isAncestor(git2, root, sha, branch)) continue;
+      if (!own.includes(sha)) {
+        onDefaultOnly = onDefaultOnly ?? short;
+        continue;
+      }
+      return { ok: true, checked: true, sha, on: branch };
+    }
+    if (def !== null && isAncestor(git2, root, sha, def) && namesTask(git2, root, sha, branch, base))
+      return { ok: true, checked: true, sha, on: def };
+  }
+  const named = resolved.map((r) => r.short).join(", ");
+  if (onDefaultOnly)
+    return refuse(
+      "not-on-branch",
+      `commit ${onDefaultOnly} is already on ${def} (origin/HEAD), so it is what ${branch} started from, not a commit with the task's work`
+    );
+  if (ownCommits) return refuse("not-on-branch", `commit ${named} is not on the task branch ${branch}`);
+  if (def === null)
+    return refuse(
+      "not-on-branch",
+      hasBranch ? `the task branch ${branch} exists, but there is no default branch to measure it against: ${originHeadUnsetMessage(root)}` : `there is no task branch ${branch ?? "(the task has no number)"} and no default branch to look on: ${originHeadUnsetMessage(root)}`
+    );
+  const where = hasBranch ? `the task branch ${branch} has no commits of its own beyond ${def} (origin/HEAD)` : `there is no task branch ${branch ?? "(the task has no number)"}`;
+  const proof = branch ? `the \`Merge ${branch}\` commit or a commit whose message names ${branch} or ${base}` : `a commit whose message names ${base}`;
+  return refuse(
+    "not-on-branch",
+    `${where}, and commit ${named} is not ${proof} on ${def} (origin/HEAD; it could be the commit the task started from)`
+  );
+}
+
+// src/core/gate-project.ts
+var import_node_fs13 = __toESM(require("node:fs"), 1);
+var import_node_path11 = __toESM(require("node:path"), 1);
 function ancestorsOf(dir) {
   const out = [];
-  let cur = import_node_path10.default.resolve(dir);
+  let cur = import_node_path11.default.resolve(dir);
   for (; ; ) {
     out.push(cur);
-    const parent = import_node_path10.default.dirname(cur);
+    const parent = import_node_path11.default.dirname(cur);
     if (parent === cur) return out;
     cur = parent;
   }
 }
 function realOf(dir) {
   try {
-    return import_node_fs12.default.realpathSync(dir);
+    return import_node_fs13.default.realpathSync(dir);
   } catch {
-    return import_node_path10.default.resolve(dir);
+    return import_node_path11.default.resolve(dir);
   }
 }
 function projectRootCandidates(dirs) {
   const out = /* @__PURE__ */ new Set();
   for (const dir of dirs) {
     if (typeof dir !== "string" || !dir) continue;
-    for (const start of [import_node_path10.default.resolve(dir), realOf(dir)]) {
+    for (const start of [import_node_path11.default.resolve(dir), realOf(dir)]) {
       for (const ancestor of ancestorsOf(start)) {
         out.add(ancestor);
         out.add(mainCheckoutRoot(ancestor));
@@ -1198,8 +1471,8 @@ function projectRootCandidates(dirs) {
 }
 
 // src/core/session-name.ts
-var import_node_fs13 = __toESM(require("node:fs"), 1);
-var import_node_path11 = __toESM(require("node:path"), 1);
+var import_node_fs14 = __toESM(require("node:fs"), 1);
+var import_node_path12 = __toESM(require("node:path"), 1);
 function readState(statePath) {
   const data = readJson2(statePath);
   return data && typeof data === "object" && !Array.isArray(data) ? data : {};
@@ -1220,10 +1493,10 @@ function storedName(claudeDir, sessionId) {
 }
 
 // src/core/config.ts
-var import_node_fs14 = __toESM(require("node:fs"), 1);
-var import_node_path12 = __toESM(require("node:path"), 1);
+var import_node_fs15 = __toESM(require("node:fs"), 1);
+var import_node_path13 = __toESM(require("node:path"), 1);
 function maestroJsonPath(projectRoot) {
-  return import_node_path12.default.join(projectRoot, ".claude", "maestro.json");
+  return import_node_path13.default.join(projectRoot, ".claude", "maestro.json");
 }
 function blankConfig() {
   return {
@@ -1237,17 +1510,27 @@ function blankConfig() {
 }
 function readJsonSafe(p) {
   try {
-    return JSON.parse(import_node_fs14.default.readFileSync(p, "utf8"));
+    return JSON.parse(import_node_fs15.default.readFileSync(p, "utf8"));
   } catch {
     return null;
   }
 }
 function readConfig(projectRoot) {
   const p = maestroJsonPath(projectRoot);
-  if (!import_node_fs14.default.existsSync(p)) return null;
+  if (!import_node_fs15.default.existsSync(p)) return null;
   const parsed = readJsonSafe(p);
   if (!parsed) return blankConfig();
   return parsed.version === 3 ? parsed : blankConfig();
+}
+function serializeConfig(cfg) {
+  return JSON.stringify(cfg, null, 2);
+}
+function writeConfig(projectRoot, cfg) {
+  const claudeDir = import_node_path13.default.join(projectRoot, ".claude");
+  if (!import_node_fs15.default.existsSync(claudeDir)) import_node_fs15.default.mkdirSync(claudeDir, { recursive: true });
+  const p = maestroJsonPath(projectRoot);
+  import_node_fs15.default.writeFileSync(p, serializeConfig(cfg));
+  return p;
 }
 function resolveWorkerModel(cfg) {
   if (!cfg || cfg.version !== 3) return void 0;
@@ -1256,9 +1539,188 @@ function resolveWorkerModel(cfg) {
   const t = v.trim();
   return t === "" ? void 0 : t;
 }
+var DEFAULT_MAX_PARALLEL_WORKERS = 5;
+function resolveAutoSpawnWorkers(cfg) {
+  if (!cfg || cfg.version !== 3) return false;
+  const v = cfg.auto_spawn_workers;
+  return v === true;
+}
+function resolveManagerChannels(cfg) {
+  if (!cfg || cfg.version !== 3) return false;
+  const v = cfg.manager_channels;
+  return v === true;
+}
+function resolveMaxParallelWorkers(cfg) {
+  if (!cfg || cfg.version !== 3) return DEFAULT_MAX_PARALLEL_WORKERS;
+  const v = cfg.max_parallel_workers;
+  return typeof v === "number" && Number.isInteger(v) && v >= 1 ? v : DEFAULT_MAX_PARALLEL_WORKERS;
+}
+function resolveOpenClosedManagers(cfg) {
+  if (!cfg || cfg.version !== 3) return "ask";
+  const v = cfg.open_closed_managers;
+  if (typeof v !== "string") return "ask";
+  const t = v.trim().toLowerCase();
+  return t === "auto" || t === "never" ? t : "ask";
+}
+function resolveOpenClosedManagersAlways(cfg) {
+  if (!cfg || cfg.version !== 3 || !Array.isArray(cfg.open_closed_managers_always)) return [];
+  const out = [];
+  for (const v of cfg.open_closed_managers_always) {
+    if (typeof v !== "string") continue;
+    const t = v.trim();
+    if (t && !out.includes(t)) out.push(t);
+  }
+  return out;
+}
+function resolveOpenClosedManagerPolicy(cfg, slug) {
+  const mode = resolveOpenClosedManagers(cfg);
+  if (mode === "never") return "never";
+  if (mode === "auto" || resolveOpenClosedManagersAlways(cfg).includes(slug)) return "open";
+  return "ask";
+}
+function addOpenClosedManagerAlways(projectRoot, slug) {
+  const cfg = readConfig(projectRoot);
+  if (!cfg) throw new Error("this project has no .claude/maestro.json: install Maestro first");
+  const list = resolveOpenClosedManagersAlways(cfg);
+  if (list.includes(slug)) return false;
+  writeConfig(
+    projectRoot,
+    mergeSlice(cfg, {
+      sliceType: "open-closed-managers",
+      slice: { open_closed_managers: resolveOpenClosedManagers(cfg), open_closed_managers_always: [...list, slug] }
+    })
+  );
+  return true;
+}
+function mergeSlice(current, input) {
+  const next = { ...current, version: 3 };
+  if (input.sliceType === "workflows") {
+    next.agents_available = input.slice.agents_available;
+    next.skills_available = input.slice.skills_available;
+    next.workflow_instances = input.slice.workflow_instances;
+    next.workflows = input.slice.workflows;
+  } else if (input.sliceType === "rules") {
+    next.rules = input.slice.rules;
+  } else if (input.sliceType === "project-tags") {
+    next.project_tags = input.slice.project_tags;
+  } else if (input.sliceType === "skill-lists") {
+    next.start_skills = input.slice.start_skills;
+    next.end_skills = input.slice.end_skills;
+    if (input.slice.landing_skill !== void 0) next.landing_skill = input.slice.landing_skill;
+    if (input.slice.pr_skill !== void 0) next.pr_skill = input.slice.pr_skill;
+  } else if (input.sliceType === "task-routing") {
+    next.use_maestro_tasks = input.slice.use_maestro_tasks;
+  } else if (input.sliceType === "worker-model") {
+    const model = resolveWorkerModel({ version: 3, worker_model: input.slice.worker_model });
+    if (model === void 0) delete next.worker_model;
+    else next.worker_model = model;
+  } else if (input.sliceType === "worker-runtime") {
+    const inManager = input.slice.approvals_in_manager;
+    if (inManager === true) next.approvals_in_manager = true;
+    else if (inManager !== void 0) delete next.approvals_in_manager;
+    const runtime = input.slice.worker_runtime;
+    if (typeof runtime === "string" && runtime.trim().toLowerCase() === "docker") next.worker_runtime = "docker";
+    else delete next.worker_runtime;
+    if (next.worker_runtime === "docker" && input.slice.manager_approval === true)
+      next.manager_approval = true;
+    else delete next.manager_approval;
+    const codeMode = input.slice.worker_code_mode;
+    if (next.worker_runtime !== "docker") delete next.worker_code_mode;
+    else if (codeMode === true) next.worker_code_mode = true;
+    else if (codeMode !== void 0) delete next.worker_code_mode;
+  } else if (input.sliceType === "open-closed-managers") {
+    const mode = resolveOpenClosedManagers({
+      version: 3,
+      open_closed_managers: input.slice.open_closed_managers
+    });
+    if (mode === "ask") delete next.open_closed_managers;
+    else next.open_closed_managers = mode;
+    const list = resolveOpenClosedManagersAlways({
+      version: 3,
+      open_closed_managers_always: input.slice.open_closed_managers_always
+    });
+    if (list.length === 0) delete next.open_closed_managers_always;
+    else next.open_closed_managers_always = list;
+  } else if (input.sliceType === "manager-channels") {
+    const cfgOf = { version: 3, ...input.slice };
+    if (resolveManagerChannels(cfgOf)) next.manager_channels = true;
+    else delete next.manager_channels;
+  } else if (input.sliceType === "manager-spawn") {
+    const cfgOf = { version: 3, ...input.slice };
+    if (resolveAutoSpawnWorkers(cfgOf)) next.auto_spawn_workers = true;
+    else delete next.auto_spawn_workers;
+    const max = resolveMaxParallelWorkers(cfgOf);
+    if (max === DEFAULT_MAX_PARALLEL_WORKERS) delete next.max_parallel_workers;
+    else next.max_parallel_workers = max;
+  }
+  return next;
+}
+
+// src/core/manager-channels.ts
+var import_node_fs16 = __toESM(require("node:fs"), 1);
+var import_node_os = __toESM(require("node:os"), 1);
+var import_node_path14 = __toESM(require("node:path"), 1);
+var CHANNEL_PLUGIN = "maestro";
+var CHANNEL_FLAG = "--dangerously-load-development-channels";
+var CHANNELS_BLOCKED_FILE = import_node_path14.default.join(".claude", "maestro_channels_blocked.json");
+var MARKETPLACE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+function installedMaestroMarketplace(projectRoot, home = import_node_os.default.homedir()) {
+  let raw;
+  try {
+    raw = JSON.parse(import_node_fs16.default.readFileSync(import_node_path14.default.join(home, ".claude", "plugins", "installed_plugins.json"), "utf8"));
+  } catch {
+    return null;
+  }
+  const plugins = raw?.plugins;
+  if (!plugins || typeof plugins !== "object" || Array.isArray(plugins)) return null;
+  const found = /* @__PURE__ */ new Set();
+  for (const [key, entries] of Object.entries(plugins)) {
+    const prefix = `${CHANNEL_PLUGIN}@`;
+    if (!key.startsWith(prefix) || !Array.isArray(entries)) continue;
+    const marketplace = key.slice(prefix.length);
+    if (!MARKETPLACE_NAME.test(marketplace)) continue;
+    const usable = entries.some(
+      (e) => e && (e.scope === "user" || e.scope === void 0 || (e.scope === "project" || e.scope === "local") && e.projectPath === projectRoot)
+    );
+    if (usable) found.add(marketplace);
+  }
+  return found.size === 1 ? [...found][0] : null;
+}
+function channelFlagFor(marketplace) {
+  return `${CHANNEL_FLAG} plugin:${CHANNEL_PLUGIN}@${marketplace}`;
+}
+function readChannelsBlocked(mainRoot) {
+  try {
+    const d = JSON.parse(import_node_fs16.default.readFileSync(import_node_path14.default.join(mainRoot, CHANNELS_BLOCKED_FILE), "utf8"));
+    if (d.blocked !== true || typeof d.reported_at !== "string" || typeof d.epic !== "string") return null;
+    return { reportedAt: d.reported_at, epic: d.epic, by: typeof d.by === "string" && d.by ? d.by : null };
+  } catch {
+    return null;
+  }
+}
+function recordChannelsBlocked(mainRoot, epic, by, at = (/* @__PURE__ */ new Date()).toISOString()) {
+  const file = import_node_path14.default.join(mainRoot, CHANNELS_BLOCKED_FILE);
+  import_node_fs16.default.mkdirSync(import_node_path14.default.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  import_node_fs16.default.writeFileSync(
+    tmp,
+    `${JSON.stringify({ blocked: true, reported_at: at, epic, ...by ? { by } : {} }, null, 2)}
+`
+  );
+  import_node_fs16.default.renameSync(tmp, file);
+  return { reportedAt: at, epic, by };
+}
+function clearChannelsBlocked(mainRoot) {
+  try {
+    import_node_fs16.default.rmSync(import_node_path14.default.join(mainRoot, CHANNELS_BLOCKED_FILE));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 // src/core/epics.ts
-var EPICS_DIR = import_node_path13.default.join(".claude", "epics");
+var EPICS_DIR = import_node_path15.default.join(".claude", "epics");
 var EPIC_FILE = "EPIC.md";
 var STATE_FILE = "state.json";
 var INBOX_DIR = "inbox";
@@ -1278,7 +1740,7 @@ function isValidEpicSlug(slug) {
 }
 function epicDirFor(projectRoot, slug) {
   if (!isValidEpicSlug(slug)) return null;
-  return import_node_path13.default.join(mainCheckoutRoot(projectRoot), EPICS_DIR, slug);
+  return import_node_path15.default.join(mainCheckoutRoot(projectRoot), EPICS_DIR, slug);
 }
 function now() {
   return (/* @__PURE__ */ new Date()).toISOString();
@@ -1287,19 +1749,19 @@ function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 function withLock(dir, fn) {
-  const lock = import_node_path13.default.join(dir, LOCK_DIR);
-  const owner = import_node_path13.default.join(lock, "owner");
+  const lock = import_node_path15.default.join(dir, LOCK_DIR);
+  const owner = import_node_path15.default.join(lock, "owner");
   const token = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const start = Date.now();
   for (; ; ) {
     try {
-      import_node_fs15.default.mkdirSync(lock);
-      import_node_fs15.default.writeFileSync(owner, token);
+      import_node_fs17.default.mkdirSync(lock);
+      import_node_fs17.default.writeFileSync(owner, token);
       break;
     } catch (err) {
       if (err.code !== "EEXIST") throw err;
       try {
-        if (Date.now() - import_node_fs15.default.statSync(lock).mtimeMs > LOCK_STALE_MS) import_node_fs15.default.rmSync(lock, { recursive: true, force: true });
+        if (Date.now() - import_node_fs17.default.statSync(lock).mtimeMs > LOCK_STALE_MS) import_node_fs17.default.rmSync(lock, { recursive: true, force: true });
       } catch {
       }
       if (Date.now() - start > LOCK_WAIT_MS) throw new Error(`epic is locked by another writer (${lock})`);
@@ -1311,18 +1773,25 @@ function withLock(dir, fn) {
   } finally {
     let mine = false;
     try {
-      mine = import_node_fs15.default.readFileSync(owner, "utf8") === token;
+      mine = import_node_fs17.default.readFileSync(owner, "utf8") === token;
     } catch {
     }
-    if (mine) import_node_fs15.default.rmSync(lock, { recursive: true, force: true });
+    if (mine) import_node_fs17.default.rmSync(lock, { recursive: true, force: true });
   }
 }
 function readEpicState(projectRoot, slug) {
   const dir = epicDirFor(projectRoot, slug);
   if (!dir) return null;
-  assertFreshShared(import_node_path13.default.join(dir, STATE_FILE), `epic "${slug}" state`, isContainerWorker());
+  assertFreshShared(import_node_path15.default.join(dir, STATE_FILE), `epic "${slug}" state`, isContainerWorker());
+  return parseEpicState(dir, slug);
+}
+function readEpicStateLoose(projectRoot, slug) {
+  const dir = epicDirFor(projectRoot, slug);
+  return dir ? parseEpicState(dir, slug) : null;
+}
+function parseEpicState(dir, slug) {
   try {
-    const data = JSON.parse(import_node_fs15.default.readFileSync(import_node_path13.default.join(dir, STATE_FILE), "utf8"));
+    const data = JSON.parse(import_node_fs17.default.readFileSync(import_node_path15.default.join(dir, STATE_FILE), "utf8"));
     if (!data || typeof data !== "object") return null;
     const s = data;
     return {
@@ -1339,15 +1808,15 @@ function readEpicState(projectRoot, slug) {
   }
 }
 function writeEpicState(dir, state) {
-  const target = import_node_path13.default.join(dir, STATE_FILE);
+  const target = import_node_path15.default.join(dir, STATE_FILE);
   writeStamped(target, `${JSON.stringify(state, null, 2)}
 `);
 }
 function updateState(projectRoot, slug, fn) {
   const dir = epicDirFor(projectRoot, slug);
-  if (!dir || !import_node_fs15.default.existsSync(import_node_path13.default.join(dir, STATE_FILE))) throw new Error(`no epic "${slug}"`);
+  if (!dir || !import_node_fs17.default.existsSync(import_node_path15.default.join(dir, STATE_FILE))) throw new Error(`no epic "${slug}"`);
   return withLock(dir, () => {
-    assertFreshShared(import_node_path13.default.join(dir, STATE_FILE), `epic "${slug}" state`, isContainerWorker());
+    assertFreshShared(import_node_path15.default.join(dir, STATE_FILE), `epic "${slug}" state`, isContainerWorker());
     const state = readEpicState(projectRoot, slug);
     if (!state) throw new Error(`epic "${slug}" has an unreadable ${STATE_FILE}`);
     const result = fn(state);
@@ -1361,12 +1830,12 @@ function createEpic(projectRoot, slug, options = {}) {
     throw new Error(
       `"${slug}" is not a valid epic name (lowercase letters, digits and dashes, starting with a letter or digit)`
     );
-  if (import_node_fs15.default.existsSync(import_node_path13.default.join(dir, STATE_FILE))) throw new Error(`epic "${slug}" already exists`);
-  import_node_fs15.default.mkdirSync(import_node_path13.default.join(dir, INBOX_DIR), { recursive: true });
+  if (import_node_fs17.default.existsSync(import_node_path15.default.join(dir, STATE_FILE))) throw new Error(`epic "${slug}" already exists`);
+  import_node_fs17.default.mkdirSync(import_node_path15.default.join(dir, INBOX_DIR), { recursive: true });
   const goal = options.goal?.trim() || "_State the goal of this epic._";
-  const epicMd = import_node_path13.default.join(dir, EPIC_FILE);
-  if (!import_node_fs15.default.existsSync(epicMd)) {
-    import_node_fs15.default.writeFileSync(
+  const epicMd = import_node_path15.default.join(dir, EPIC_FILE);
+  if (!import_node_fs17.default.existsSync(epicMd)) {
+    import_node_fs17.default.writeFileSync(
       epicMd,
       `# Epic: ${slug}
 
@@ -1387,7 +1856,11 @@ _Record decisions here as the manager makes them._
   const state = {
     slug,
     created_at: now(),
-    manager: options.manager ? { name: options.manager, set_at: now() } : null,
+    manager: options.manager ? {
+      name: options.manager,
+      set_at: now(),
+      ...validSessionId(options.sessionId) ? { session_id: options.sessionId } : {}
+    } : null,
     workers: [],
     log: []
   };
@@ -1396,8 +1869,8 @@ _Record decisions here as the manager makes them._
 }
 function listEpics(projectRoot) {
   try {
-    const root = import_node_path13.default.join(mainCheckoutRoot(projectRoot), EPICS_DIR);
-    return import_node_fs15.default.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory() && import_node_fs15.default.existsSync(import_node_path13.default.join(root, e.name, STATE_FILE))).map((e) => e.name).sort();
+    const root = import_node_path15.default.join(mainCheckoutRoot(projectRoot), EPICS_DIR);
+    return import_node_fs17.default.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory() && import_node_fs17.default.existsSync(import_node_path15.default.join(root, e.name, STATE_FILE))).map((e) => e.name).sort();
   } catch {
     return [];
   }
@@ -1415,9 +1888,13 @@ function listEpicSummaries(projectRoot) {
     ];
   });
 }
-function setManager(projectRoot, slug, name) {
+function validSessionId(id) {
+  return isValidSessionId(id);
+}
+function setManager(projectRoot, slug, name, sessionId) {
   updateState(projectRoot, slug, (s) => {
-    s.manager = { name, set_at: now() };
+    const id = validSessionId(sessionId) ? sessionId : s.manager?.session_id;
+    s.manager = { name, set_at: now(), ...validSessionId(id) ? { session_id: id } : {} };
   });
 }
 function currentLaunchSettings(projectRoot) {
@@ -1459,10 +1936,10 @@ function addWorker(projectRoot, slug, name, task, pane, settings) {
 function recordedWorker(projectRoot, task) {
   const slug = epicOfTask(projectRoot, task);
   if (!slug) return null;
-  const state = readEpicState(projectRoot, slug);
+  const state = readEpicStateLoose(projectRoot, slug);
   if (!state) return null;
-  const base = import_node_path13.default.basename(task);
-  const mine = state.workers.filter((w) => w.task && import_node_path13.default.basename(w.task) === base);
+  const base = import_node_path15.default.basename(task);
+  const mine = state.workers.filter((w) => w.task && import_node_path15.default.basename(w.task) === base);
   return [...mine].reverse().find((w) => !w.finished_at) ?? mine[mine.length - 1] ?? null;
 }
 function recordedManagerApproval(projectRoot, task) {
@@ -1473,13 +1950,13 @@ function approvalsInManagerForTask(projectRoot, task, cfg) {
   return recordedWorker(projectRoot, task)?.approvals_in_manager ?? resolveApprovalsInManager(cfg);
 }
 function isManagerSessionLive(projectRoot, manager, at = Date.now()) {
-  const claudeDirs = projectRootCandidates([projectRoot]).map((dir) => import_node_path13.default.join(dir, ".claude"));
+  const claudeDirs = projectRootCandidates([projectRoot]).map((dir) => import_node_path15.default.join(dir, ".claude"));
   const ids2 = new Set(claudeDirs.flatMap((dir) => listSessionIds(dir).filter((id) => storedName(dir, id) === manager)));
   return [...ids2].some((id) => claudeDirs.some((dir) => isSessionLive(dir, id, at)));
 }
 function approvalRouteForTask(projectRoot, task, cfg, containerWorker) {
   const epic = epicOfTask(projectRoot, task);
-  const state = epic ? readEpicState(projectRoot, epic) : null;
+  const state = epic ? readEpicStateLoose(projectRoot, epic) : null;
   const manager = state?.manager?.name ?? null;
   const approvalsInManager = !!state && approvalsInManagerForTask(projectRoot, task, cfg);
   const managerLive = approvalsInManager && manager && !containerWorker ? isManagerSessionLive(projectRoot, manager) : null;
@@ -1488,21 +1965,25 @@ function approvalRouteForTask(projectRoot, task, cfg, containerWorker) {
     managerApproval: !!state && managerApprovalForTask(projectRoot, task, cfg, containerWorker),
     approvalsInManager,
     manager,
-    unreachable: !!manager && state?.unreachable?.[import_node_path13.default.basename(task)]?.manager === manager,
+    unreachable: !!manager && state?.unreachable?.[import_node_path15.default.basename(task)]?.manager === manager,
+    userFallback: !!manager && state?.unreachable?.[import_node_path15.default.basename(task)]?.manager === manager && state?.unreachable?.[import_node_path15.default.basename(task)]?.escalated === true,
     managerLive
   });
   return { route, epic, manager, approvalsInManager, managerLive };
 }
-function markManagerUnreachable(projectRoot, slug, task) {
+function markManagerUnreachable(projectRoot, slug, task, escalated = false) {
   updateState(projectRoot, slug, (s) => {
     if (!s.manager) return;
-    s.unreachable = { ...s.unreachable, [import_node_path13.default.basename(task)]: { manager: s.manager.name, at: now() } };
+    s.unreachable = {
+      ...s.unreachable,
+      [import_node_path15.default.basename(task)]: { manager: s.manager.name, at: now(), ...escalated ? { escalated: true } : {} }
+    };
   });
 }
 function clearManagerUnreachable(projectRoot, slug, task) {
-  if (!readEpicState(projectRoot, slug)?.unreachable?.[import_node_path13.default.basename(task)]) return;
+  if (!readEpicState(projectRoot, slug)?.unreachable?.[import_node_path15.default.basename(task)]) return;
   updateState(projectRoot, slug, (s) => {
-    delete s.unreachable?.[import_node_path13.default.basename(task)];
+    delete s.unreachable?.[import_node_path15.default.basename(task)];
   });
 }
 function managerApprovalForTask(projectRoot, task, cfg, containerWorker) {
@@ -1512,7 +1993,7 @@ function managerApprovalForTask(projectRoot, task, cfg, containerWorker) {
     live: resolveManagerApproval(cfg)
   });
 }
-function finishWorker(projectRoot, slug, name, home = import_node_os.default.homedir()) {
+function finishWorker(projectRoot, slug, name, home = import_node_os2.default.homedir()) {
   const state = readEpicState(projectRoot, slug);
   if (!state) throw new Error(`no epic "${slug}"`);
   const worker = state.workers.find((w) => w.name === name);
@@ -1524,9 +2005,10 @@ function finishWorker(projectRoot, slug, name, home = import_node_os.default.hom
     w.finished_at ??= now();
   });
   const removedTranscripts = worker.runtime === "docker" ? removeWorkerTranscripts(home, mainCheckoutRoot(projectRoot), name) : false;
+  if (worker.runtime === "docker") removeWorkerModules(home, mainCheckoutRoot(projectRoot), name);
   return { removedTranscripts };
 }
-function resumeCommandFor(projectRoot, worker, filename, model, runtime, home = import_node_os.default.homedir()) {
+function resumeCommandFor(projectRoot, worker, filename, model, runtime, home = import_node_os2.default.homedir()) {
   if (runtime !== "docker") return null;
   if (!resumableSession(workerTranscriptDir(home, mainCheckoutRoot(projectRoot), worker))) return null;
   return dockerLaunchCommandFor(worker, filename, model, true);
@@ -1544,23 +2026,28 @@ function unlinkTasks(projectRoot, tasks) {
   return setTaskEpic(projectRoot, tasks, null);
 }
 function taskClaimName(projectRoot, task) {
-  return claimSessionName(tasksDirFor(mainCheckoutRoot(projectRoot)), import_node_path13.default.basename(task));
+  return claimSessionName(tasksDirFor(mainCheckoutRoot(projectRoot)), import_node_path15.default.basename(task));
 }
 function freshTracker(projectRoot) {
   assertFreshShared(
-    import_node_path13.default.join(tasksDirFor(projectRoot), "status.json"),
+    import_node_path15.default.join(tasksDirFor(projectRoot), "status.json"),
     "the task tracker (status.json)",
     isContainerWorker()
   );
   return readTaskTracker(projectRoot);
 }
 function epicOfTask(projectRoot, filename) {
-  return freshTracker(projectRoot)[import_node_path13.default.basename(filename)]?.epic ?? null;
+  return readTaskTracker(projectRoot)[import_node_path15.default.basename(filename)]?.epic ?? null;
 }
 function taskStatusOf(projectRoot, filename) {
-  return freshTracker(projectRoot)[import_node_path13.default.basename(filename)]?.status ?? null;
+  return freshTracker(projectRoot)[import_node_path15.default.basename(filename)]?.status ?? null;
 }
-var INBOX_PREFIX = { report: "r", note: "n", review: "m" };
+var INBOX_PREFIX = {
+  report: "r",
+  note: "n",
+  review: "m",
+  question: "q"
+};
 function nextInboxId(state, kind, inboxDir) {
   const prefix = INBOX_PREFIX[kind];
   const used = state.log.filter((e) => e.kind === kind).map((e) => Number(e.id.slice(1)) || 0);
@@ -1568,7 +2055,7 @@ function nextInboxId(state, kind, inboxDir) {
     const file = new RegExp(`^${prefix}(\\d+)-`);
     let names2 = [];
     try {
-      names2 = import_node_fs15.default.readdirSync(inboxDir);
+      names2 = import_node_fs17.default.readdirSync(inboxDir);
     } catch {
     }
     for (const name of names2) {
@@ -1583,17 +2070,17 @@ function senderOrClaim(sender, root, base) {
   return typed || claimSessionName(tasksDirFor(root), base) || void 0;
 }
 function writeReport(projectRoot, task, body, sender) {
-  const base = import_node_path13.default.basename(task);
+  const base = import_node_path15.default.basename(task);
   const slug = epicOfTask(projectRoot, base);
   if (!slug) return null;
   const root = mainCheckoutRoot(projectRoot);
   const from = senderOrClaim(sender, root, base);
   const dir = epicDirFor(projectRoot, slug);
-  if (!dir || !readEpicState(projectRoot, slug))
+  if (!dir || !readEpicStateLoose(projectRoot, slug))
     throw new Error(`task "${base}" names epic "${slug}", which does not exist`);
-  return updateState(projectRoot, slug, (s) => {
-    const id = nextInboxId(s, "report", import_node_path13.default.join(dir, INBOX_DIR));
-    const rel = import_node_path13.default.posix.join(INBOX_DIR, `${id}-${base.replace(/\.md$/, "")}.md`);
+  const put = (s, logIt) => {
+    const id = nextInboxId(s, "report", import_node_path15.default.join(dir, INBOX_DIR));
+    const rel = import_node_path15.default.posix.join(INBOX_DIR, `${id}-${base.replace(/\.md$/, "")}.md`);
     const at = now();
     const header = `# Report ${id}: ${base}
 
@@ -1602,15 +2089,17 @@ function writeReport(projectRoot, task, body, sender) {
 ${from ? `- From session: ${from}
 ` : ""}
 `;
-    import_node_fs15.default.mkdirSync(import_node_path13.default.join(dir, INBOX_DIR), { recursive: true });
-    import_node_fs15.default.writeFileSync(import_node_path13.default.join(dir, rel), `${header}${body.trim()}
+    import_node_fs17.default.mkdirSync(import_node_path15.default.join(dir, INBOX_DIR), { recursive: true });
+    import_node_fs17.default.writeFileSync(import_node_path15.default.join(dir, rel), `${header}${body.trim()}
 `, { flag: "wx" });
-    s.log.push({ kind: "report", id, task: base, file: rel, at, ...from ? { from } : {} });
-    return { epic: slug, id, file: import_node_path13.default.join(dir, rel), manager: s.manager?.name ?? null };
-  });
+    if (logIt) s.log.push({ kind: "report", id, task: base, file: rel, at, ...from ? { from } : {} });
+    return { epic: slug, id, file: import_node_path15.default.join(dir, rel), manager: s.manager?.name ?? null };
+  };
+  if (viewIsStale(dir)) return withLock(dir, () => put(looseViewOf(projectRoot, slug, dir), false));
+  return updateState(projectRoot, slug, (s) => put(s, true));
 }
 function reportCommandFor(projectRoot, task, sessionName) {
-  const base = import_node_path13.default.basename(task);
+  const base = import_node_path15.default.basename(task);
   const slug = epicOfTask(projectRoot, base);
   if (!slug) return null;
   const manager = readEpicState(projectRoot, slug)?.manager?.name;
@@ -1633,19 +2122,19 @@ function writeNote(projectRoot, toSlug, body, options) {
   if (!dir) throw new Error(`no epic "${toSlug}" to send a note to`);
   if (!body.trim()) throw new Error("the note is empty");
   return updateState(projectRoot, toSlug, (s) => {
-    const id = nextInboxId(s, "note", import_node_path13.default.join(dir, INBOX_DIR));
-    const rel = import_node_path13.default.posix.join(INBOX_DIR, `${id}-from-${fromEpic}.md`);
+    const id = nextInboxId(s, "note", import_node_path15.default.join(dir, INBOX_DIR));
+    const rel = import_node_path15.default.posix.join(INBOX_DIR, `${id}-from-${fromEpic}.md`);
     const at = now();
     const header = `# Note ${id} from epic ${fromEpic}
 
 - From epic: ${fromEpic}
 ${from ? `- From session: ${from}
 ` : ""}${subject ? `- Subject: ${subject}
-` : ""}- Written: ${at}
+` : ""}${options.needsReply ? "- Needs reply: yes\n" : ""}- Written: ${at}
 
 `;
-    import_node_fs15.default.mkdirSync(import_node_path13.default.join(dir, INBOX_DIR), { recursive: true });
-    import_node_fs15.default.writeFileSync(import_node_path13.default.join(dir, rel), `${header}${body.trim()}
+    import_node_fs17.default.mkdirSync(import_node_path15.default.join(dir, INBOX_DIR), { recursive: true });
+    import_node_fs17.default.writeFileSync(import_node_path15.default.join(dir, rel), `${header}${body.trim()}
 `, { flag: "wx" });
     s.log.push({
       kind: "note",
@@ -1653,17 +2142,62 @@ ${from ? `- From session: ${from}
       from_epic: fromEpic,
       ...from ? { from } : {},
       ...subject ? { subject } : {},
+      ...options.needsReply ? { needs_reply: true } : {},
       file: rel,
       at
     });
-    return { epic: toSlug, id, file: import_node_path13.default.join(dir, rel), manager: s.manager?.name ?? null };
+    return { epic: toSlug, id, file: import_node_path15.default.join(dir, rel), manager: s.manager?.name ?? null };
   });
 }
+var VERDICTS_DIR = ".verdicts";
+function reviewPointerFile(e) {
+  return import_node_path15.default.posix.join(INBOX_DIR, `${e.id}-${e.task.replace(/\.md$/, "")}.md`);
+}
+function persistVerdict(dir, entry) {
+  const folder = import_node_path15.default.join(dir, VERDICTS_DIR);
+  import_node_fs17.default.mkdirSync(folder, { recursive: true });
+  const ignore = import_node_path15.default.join(folder, ".gitignore");
+  if (!import_node_fs17.default.existsSync(ignore)) import_node_fs17.default.writeFileSync(ignore, "*\n");
+  const name = `${entry.id}-${entry.task.replace(/\.md$/, "")}.json`;
+  import_node_fs17.default.writeFileSync(import_node_path15.default.join(folder, name), `${JSON.stringify(entry, null, 2)}
+`);
+}
+function verdictFileEntries(dir) {
+  let names2;
+  try {
+    names2 = import_node_fs17.default.readdirSync(import_node_path15.default.join(dir, VERDICTS_DIR)).filter((n) => n.endsWith(".json"));
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const name of names2.sort()) {
+    try {
+      const data = JSON.parse(import_node_fs17.default.readFileSync(import_node_path15.default.join(dir, VERDICTS_DIR, name), "utf8"));
+      if (data.kind === "verdict" && typeof data.id === "string" && typeof data.task === "string" && isReviewVerdict(data.verdict) && isReviewVerdict(data.effective))
+        out.push(data);
+    } catch {
+    }
+  }
+  return out;
+}
+function viewIsStale(dir) {
+  return isContainerWorker() && !isFreshShared(import_node_path15.default.join(dir, STATE_FILE));
+}
+function adoptOrphanReviews(s, dir) {
+  for (const o of orphanInboxEntries(s, dir)) if (o.kind === "review") s.log.push(o);
+}
+function looseViewOf(projectRoot, slug, dir) {
+  const s = readEpicStateLoose(projectRoot, slug);
+  if (!s) throw new Error(`epic "${slug}" has an unreadable ${STATE_FILE}`);
+  adoptOrphanReviews(s, dir);
+  for (const v of verdictFileEntries(dir)) if (!s.log.some((e) => e.kind === "verdict" && e.id === v.id)) s.log.push(v);
+  return s;
+}
 function isInboxEntry(e) {
-  return e.kind === "report" || e.kind === "note" || e.kind === "review";
+  return e.kind === "report" || e.kind === "note" || e.kind === "review" || e.kind === "question";
 }
 function entryStem(entry) {
-  return import_node_path13.default.posix.basename(entry.file).replace(/\.md$/, "");
+  return import_node_path15.default.posix.basename(entry.file).replace(/\.md$/, "");
 }
 function ackedEntries(state) {
   const acked = /* @__PURE__ */ new Set();
@@ -1677,7 +2211,7 @@ function ackedEntries(state) {
   return acked;
 }
 function matchInboxEntries(log, selector) {
-  const wanted = import_node_path13.default.posix.basename(selector.trim()).replace(/\.md$/, "");
+  const wanted = import_node_path15.default.posix.basename(selector.trim()).replace(/\.md$/, "");
   return log.filter((e) => {
     if (!isInboxEntry(e)) return false;
     if (e.id === wanted) return true;
@@ -1689,20 +2223,22 @@ function matchInboxEntries(log, selector) {
 function orphanInboxEntries(state, epicDir) {
   let names2;
   try {
-    names2 = import_node_fs15.default.readdirSync(import_node_path13.default.join(epicDir, INBOX_DIR));
+    names2 = import_node_fs17.default.readdirSync(import_node_path15.default.join(epicDir, INBOX_DIR));
   } catch {
     return [];
   }
-  const named = new Set(state.log.filter(isInboxEntry).map((e) => e.file));
+  const named = new Set(
+    state.log.filter(isInboxEntry).map((e) => e.kind === "review" ? reviewPointerFile(e) : e.file)
+  );
   const out = [];
   for (const name of names2.sort()) {
-    const m = /^([rn])(\d+)-(.+)\.md$/.exec(name);
+    const m = /^([rnmq])(\d+)-(.+)\.md$/.exec(name);
     if (!m) continue;
-    const file = import_node_path13.default.posix.join(INBOX_DIR, name);
+    const file = import_node_path15.default.posix.join(INBOX_DIR, name);
     if (named.has(file)) continue;
     let text2 = "";
     try {
-      text2 = import_node_fs15.default.readFileSync(import_node_path13.default.join(epicDir, INBOX_DIR, name), "utf8");
+      text2 = import_node_fs17.default.readFileSync(import_node_path15.default.join(epicDir, INBOX_DIR, name), "utf8");
     } catch {
       continue;
     }
@@ -1712,7 +2248,30 @@ function orphanInboxEntries(state, epicDir) {
     const from = header("From session");
     const rest = m[3];
     if (m[1] === "r") out.push({ kind: "report", id, task: `${rest}.md`, file, at, ...from ? { from } : {} });
-    else
+    else if (m[1] === "q") {
+      const source = header("Question file");
+      out.push({
+        kind: "question",
+        id,
+        task: `${rest}.md`,
+        file,
+        ...source ? { source } : {},
+        at,
+        ...from ? { from } : {}
+      });
+    } else if (m[1] === "m") {
+      const reviewFile = header("Review file");
+      if (!reviewFile) continue;
+      out.push({
+        kind: "review",
+        id,
+        task: `${rest}.md`,
+        round: Number(header("Round")) || 1,
+        file: reviewFile,
+        at,
+        ...from ? { from } : {}
+      });
+    } else
       out.push({
         kind: "note",
         id,
@@ -1744,10 +2303,39 @@ function acknowledgeReport(projectRoot, slug, id, by) {
       throw new Error(
         `"${id}" is a manager review request: answer it with \`review-verdict --task ${entry.task} <on-track|redirect|escalate>\`, not ack`
       );
+    if (entry.kind === "question")
+      throw new Error(
+        `"${id}" is a worker's question: answer it with \`answer --task ${entry.task} --file <answer file>\`, not ack`
+      );
     if (ackedEntries(s).has(entry)) return "already";
     if (!s.log.includes(entry)) s.log.push(entry);
     s.log.push({ kind: "ack", id: entry.id, file: entry.file, at: now(), ...by ? { by } : {} });
     return "acknowledged";
+  });
+}
+function acknowledgeMergeRequestReports(projectRoot, task, by) {
+  const base = import_node_path15.default.basename(task);
+  const slug = epicOfTask(projectRoot, base);
+  const dir = slug ? epicDirFor(projectRoot, slug) : null;
+  if (!slug || !dir) return [];
+  const seen = readEpicStateLoose(projectRoot, slug);
+  if (seen && !unacknowledgedReports(seen, dir).some((e) => e.kind === "report" && e.task === base)) return [];
+  return updateState(projectRoot, slug, (s) => {
+    const done = [];
+    for (const e of unacknowledgedReports(s, dir)) {
+      if (e.kind !== "report" || e.task !== base) continue;
+      let body = "";
+      try {
+        body = import_node_fs17.default.readFileSync(import_node_path15.default.join(dir, e.file), "utf8");
+      } catch {
+        continue;
+      }
+      if (!isMergeRequestReport(body.replace(/^# Report[^\n]*\n\n(?:- [^\n]*\n)+\n/, ""))) continue;
+      if (!s.log.includes(e)) s.log.push(e);
+      s.log.push({ kind: "ack", id: e.id, file: e.file, at: now(), ...by ? { by } : {} });
+      done.push(e.id);
+    }
+    return done;
   });
 }
 function inboxHandle(entry, inbox) {
@@ -1765,11 +2353,16 @@ function inboxHandle(entry, inbox) {
 }
 function unacknowledgedReports(state, epicDir) {
   const acked = ackedEntries(state);
-  const decided = new Set(state.log.filter((e) => e.kind === "verdict").map((e) => e.id));
+  const all = inboxLog(state, epicDir);
+  const decided = new Set(
+    [...state.log, ...epicDir ? verdictFileEntries(epicDir) : []].filter((e) => e.kind === "verdict").map((e) => e.id)
+  );
   const latest = /* @__PURE__ */ new Map();
-  for (const e of state.log) if (e.kind === "review") latest.set(e.task, e.id);
-  return inboxLog(state, epicDir).filter((e) => {
+  for (const e of all) if (e.kind === "review") latest.set(e.task, e.id);
+  const answered = answeredQuestionIds(state, epicDir);
+  return all.filter((e) => {
     if (!isInboxEntry(e)) return false;
+    if (e.kind === "question") return !answered.has(e.id);
     if (e.kind === "review") return !decided.has(e.id) && latest.get(e.task) === e.id;
     return !acked.has(e);
   });
@@ -1779,7 +2372,7 @@ function unacknowledgedHandles(state, epicDir) {
   return unacknowledgedReports(state, epicDir).filter((e) => e.kind !== "review").map((e) => inboxHandle(e, inbox));
 }
 function reviewHistory(state, task) {
-  const base = import_node_path13.default.basename(task);
+  const base = import_node_path15.default.basename(task);
   const requests = state.log.filter((e) => e.kind === "review" && e.task === base);
   const verdicts = state.log.filter((e) => e.kind === "verdict" && e.task === base);
   const latest = requests.at(-1) ?? null;
@@ -1791,26 +2384,28 @@ function reviewHistory(state, task) {
   };
 }
 function reviewFilePath(root, file) {
-  return import_node_path13.default.isAbsolute(file) ? file : import_node_path13.default.join(root, file);
+  return import_node_path15.default.isAbsolute(file) ? file : import_node_path15.default.join(root, file);
 }
 function writeReviewRequest(projectRoot, task, file, sender) {
-  const base = import_node_path13.default.basename(task);
+  const base = import_node_path15.default.basename(task);
   const slug = epicOfTask(projectRoot, base);
   if (!slug) return null;
-  if (!readEpicState(projectRoot, slug)) throw new Error(`task "${base}" names epic "${slug}", which does not exist`);
+  if (!readEpicStateLoose(projectRoot, slug))
+    throw new Error(`task "${base}" names epic "${slug}", which does not exist`);
   const root = mainCheckoutRoot(projectRoot);
-  const abs = import_node_path13.default.resolve(projectRoot, file);
-  const name = import_node_path13.default.basename(abs);
+  const abs = import_node_path15.default.resolve(projectRoot, file);
+  const name = import_node_path15.default.basename(abs);
   if (!isReviewFile(name) || !name.startsWith(`${base.replace(/\.md$/, "")}.review`))
     throw new Error(
       `"${file}" is not a review file of "${base}" (expected ${base.replace(/\.md$/, "")}.review[-N].md)`
     );
-  if (!import_node_fs15.default.existsSync(abs)) throw new Error(`review file ${abs} does not exist: write the direction brief first`);
-  const rel = import_node_path13.default.relative(root, abs);
-  const stored = rel.startsWith("..") || import_node_path13.default.isAbsolute(rel) ? abs : rel.split(import_node_path13.default.sep).join("/");
+  if (!import_node_fs17.default.existsSync(abs)) throw new Error(`review file ${abs} does not exist: write the direction brief first`);
+  const rel = import_node_path15.default.relative(root, abs);
+  const stored = rel.startsWith("..") || import_node_path15.default.isAbsolute(rel) ? abs : rel.split(import_node_path15.default.sep).join("/");
   const from = senderOrClaim(sender, root, base);
-  const inbox = import_node_path13.default.join(epicDirFor(projectRoot, slug), INBOX_DIR);
-  return updateState(projectRoot, slug, (s) => {
+  const epicDir = epicDirFor(projectRoot, slug);
+  const inbox = import_node_path15.default.join(epicDir, INBOX_DIR);
+  const put = (s, logIt) => {
     const history = reviewHistory(s, base);
     const manager = s.manager?.name ?? null;
     const common = { epic: slug, task: base, manager, redirects: history.redirects, cap: MANAGER_REDIRECT_CAP };
@@ -1819,9 +2414,9 @@ function writeReviewRequest(projectRoot, task, file, sender) {
     const id = nextInboxId(s, "review", inbox);
     const round = history.requests.length + 1;
     const at = now();
-    import_node_fs15.default.mkdirSync(inbox, { recursive: true });
-    import_node_fs15.default.writeFileSync(
-      import_node_path13.default.join(inbox, `${id}-${base.replace(/\.md$/, "")}.md`),
+    import_node_fs17.default.mkdirSync(inbox, { recursive: true });
+    import_node_fs17.default.writeFileSync(
+      import_node_path15.default.join(inbox, `${id}-${base.replace(/\.md$/, "")}.md`),
       `# Manager review request ${id}: ${base}
 
 - Task: ${base}
@@ -1832,8 +2427,13 @@ ${from ? `- From session: ${from}
 ` : ""}`,
       { flag: "wx" }
     );
-    s.log.push({ kind: "review", id, task: base, round, file: stored, at, ...from ? { from } : {} });
+    if (logIt) s.log.push({ kind: "review", id, task: base, round, file: stored, at, ...from ? { from } : {} });
     return { ...common, id, round, file: abs, already: false };
+  };
+  if (viewIsStale(epicDir)) return withLock(epicDir, () => put(looseViewOf(projectRoot, slug, epicDir), false));
+  return updateState(projectRoot, slug, (s) => {
+    adoptOrphanReviews(s, epicDir);
+    return put(s, true);
   });
 }
 function isReviewVerdict(value) {
@@ -1842,15 +2442,40 @@ function isReviewVerdict(value) {
 function recordReviewVerdict(projectRoot, task, verdict, by) {
   if (!isReviewVerdict(verdict))
     throw new Error(`"${String(verdict)}" is not a verdict (one of ${REVIEW_VERDICTS.join(", ")})`);
-  const base = import_node_path13.default.basename(task);
+  const base = import_node_path15.default.basename(task);
   const slug = epicOfTask(projectRoot, base);
   if (!slug) throw new Error(`task "${base}" belongs to no epic, so it has no manager review`);
+  const epicDir = epicDirFor(projectRoot, slug);
+  if (epicDir && viewIsStale(epicDir)) {
+    const loose = looseViewOf(projectRoot, slug, epicDir);
+    const history = reviewHistory(loose, base);
+    const latest = history.requests.at(-1);
+    const prior = latest ? history.verdicts.find((v) => v.id === latest.id) : void 0;
+    if (!latest || !prior)
+      throw new Error(
+        `task "${base}": no verdict is recorded for its manager review yet. This container cannot record one (its view of the epic is behind the host's): wait for the manager's [manager message] line in this pane, then run this again.`
+      );
+    return {
+      epic: slug,
+      id: latest.id,
+      task: base,
+      round: latest.round,
+      cap: MANAGER_REDIRECT_CAP,
+      verdict: prior.verdict,
+      effective: prior.effective,
+      capped: prior.capped === true,
+      redirects: history.redirects,
+      already: true
+    };
+  }
   return updateState(projectRoot, slug, (s) => {
+    if (epicDir) adoptOrphanReviews(s, epicDir);
     const history = reviewHistory(s, base);
     const latest = history.requests.at(-1);
     if (!latest) throw new Error(`task "${base}" has no manager review request in epic "${slug}"`);
     const common = { epic: slug, id: latest.id, task: base, round: latest.round, cap: MANAGER_REDIRECT_CAP };
     const prior = history.verdicts.find((v) => v.id === latest.id);
+    if (prior && epicDir) persistVerdict(epicDir, prior);
     if (prior)
       return {
         ...common,
@@ -1862,7 +2487,7 @@ function recordReviewVerdict(projectRoot, task, verdict, by) {
       };
     const capped = verdict === "redirect" && history.redirects >= MANAGER_REDIRECT_CAP;
     const effective = capped ? "escalate" : verdict;
-    s.log.push({
+    const entry = {
       kind: "verdict",
       id: latest.id,
       task: base,
@@ -1871,7 +2496,9 @@ function recordReviewVerdict(projectRoot, task, verdict, by) {
       ...capped ? { capped: true } : {},
       at: now(),
       ...by ? { by } : {}
-    });
+    };
+    s.log.push(entry);
+    if (epicDir) persistVerdict(epicDir, entry);
     return {
       ...common,
       verdict,
@@ -1881,6 +2508,188 @@ function recordReviewVerdict(projectRoot, task, verdict, by) {
       already: false
     };
   });
+}
+var ANSWERS_DIR = ".answers";
+function persistAnswer(dir, entry) {
+  const folder = import_node_path15.default.join(dir, ANSWERS_DIR);
+  import_node_fs17.default.mkdirSync(folder, { recursive: true });
+  const ignore = import_node_path15.default.join(folder, ".gitignore");
+  if (!import_node_fs17.default.existsSync(ignore)) import_node_fs17.default.writeFileSync(ignore, "*\n");
+  import_node_fs17.default.writeFileSync(
+    import_node_path15.default.join(folder, `${entry.id}-${entry.task.replace(/\.md$/, "")}.json`),
+    `${JSON.stringify(entry, null, 2)}
+`
+  );
+}
+function answerFileEntries(dir) {
+  let names2;
+  try {
+    names2 = import_node_fs17.default.readdirSync(import_node_path15.default.join(dir, ANSWERS_DIR)).filter((n) => n.endsWith(".json"));
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const name of names2.sort()) {
+    try {
+      const data = JSON.parse(import_node_fs17.default.readFileSync(import_node_path15.default.join(dir, ANSWERS_DIR, name), "utf8"));
+      if (data.kind === "answer" && typeof data.id === "string" && typeof data.task === "string" && typeof data.text === "string")
+        out.push(data);
+    } catch {
+    }
+  }
+  return out;
+}
+function allAnswers(state, epicDir) {
+  const logged = state.log.filter((e) => e.kind === "answer");
+  const files = epicDir ? answerFileEntries(epicDir).filter((f) => !logged.some((l) => l.id === f.id)) : [];
+  return [...logged, ...files];
+}
+function answeredQuestionIds(state, epicDir) {
+  return new Set(allAnswers(state, epicDir).map((a) => a.id));
+}
+function taskQuestions(state, epicDir, base) {
+  return inboxLog(state, epicDir).filter((e) => e.kind === "question" && e.task === base).sort((a, b) => (Number(a.id.slice(1)) || 0) - (Number(b.id.slice(1)) || 0));
+}
+function questionText(epicDir, q) {
+  try {
+    return import_node_fs17.default.readFileSync(import_node_path15.default.join(epicDir, q.file), "utf8").replace(/^# Question[^\n]*\n\n(?:- [^\n]*\n)+\n/, "").trim();
+  } catch {
+    return "";
+  }
+}
+function questionsGoToManager(projectRoot, task, cfg, containerWorker) {
+  if (!containerWorker) return false;
+  const { route, epic, manager } = approvalRouteForTask(projectRoot, task, cfg, containerWorker);
+  return route === "manager-judges" && !!epic && !!manager;
+}
+function writeQuestion(projectRoot, task, file, sender) {
+  const base = import_node_path15.default.basename(task);
+  const slug = epicOfTask(projectRoot, base);
+  if (!slug) return null;
+  const dir = epicDirFor(projectRoot, slug);
+  if (!dir || !readEpicStateLoose(projectRoot, slug))
+    throw new Error(`task "${base}" names epic "${slug}", which does not exist`);
+  const root = mainCheckoutRoot(projectRoot);
+  const abs = import_node_path15.default.resolve(projectRoot, file);
+  if (!import_node_fs17.default.existsSync(abs)) throw new Error(`question file ${abs} does not exist: write the question there first`);
+  const text2 = import_node_fs17.default.readFileSync(abs, "utf8").trim();
+  if (!text2) throw new Error(`question file ${abs} is empty`);
+  const rel = import_node_path15.default.relative(root, abs);
+  const source = rel.startsWith("..") || import_node_path15.default.isAbsolute(rel) ? abs : rel.split(import_node_path15.default.sep).join("/");
+  const from = senderOrClaim(sender, root, base);
+  const inbox = import_node_path15.default.join(dir, INBOX_DIR);
+  const put = (s, logIt) => {
+    const manager = s.manager?.name ?? null;
+    const open = unacknowledgedReports(s, dir).find(
+      (e) => e.kind === "question" && e.task === base && e.source === source
+    );
+    if (open) return { epic: slug, id: open.id, task: base, file: import_node_path15.default.join(dir, open.file), manager, already: true };
+    const id = nextInboxId(s, "question", inbox);
+    const pointer = import_node_path15.default.posix.join(INBOX_DIR, `${id}-${base.replace(/\.md$/, "")}.md`);
+    const at = now();
+    import_node_fs17.default.mkdirSync(inbox, { recursive: true });
+    import_node_fs17.default.writeFileSync(
+      import_node_path15.default.join(dir, pointer),
+      `# Question ${id}: ${base}
+
+- Task: ${base}
+- Question file: ${source}
+- Written: ${at}
+${from ? `- From session: ${from}
+` : ""}
+${text2}
+`,
+      { flag: "wx" }
+    );
+    if (logIt) s.log.push({ kind: "question", id, task: base, file: pointer, source, at, ...from ? { from } : {} });
+    return { epic: slug, id, task: base, file: import_node_path15.default.join(dir, pointer), manager, already: false };
+  };
+  if (viewIsStale(dir)) return withLock(dir, () => put(looseViewOf(projectRoot, slug, dir), false));
+  return updateState(projectRoot, slug, (s) => put(s, true));
+}
+function appendManagerAnswer(projectRoot, base, id, question, text2, at) {
+  const file = import_node_path15.default.join(tasksDirFor(projectRoot), base);
+  if (!import_node_fs17.default.existsSync(file)) return false;
+  const content = import_node_fs17.default.readFileSync(file, "utf8");
+  if (new RegExp(`^### ${id}\\b`, "m").test(content)) return true;
+  const quote = (t) => t.split("\n").map((l) => `> ${l}`.trimEnd()).join("\n");
+  const block = `### ${id} (${at})
+
+Question:
+
+${quote(question)}
+
+Answer:
+
+${quote(text2)}
+`;
+  const heading = /^##\s+Manager answers\s*$/m.exec(content);
+  let next;
+  if (!heading) {
+    next = `${content.replace(/\s*$/, "\n")}
+## Manager answers
+
+The manager answered these questions of yours. They are settled: do not ask them again. An answer is never an approval.
+
+${block}`;
+  } else {
+    const after = heading.index + heading[0].length;
+    const following = /^##\s/m.exec(content.slice(after));
+    const at2 = following ? after + following.index : content.length;
+    next = `${content.slice(0, at2).replace(/\s*$/, "\n")}
+${block}${following ? `
+${content.slice(at2)}` : ""}`;
+  }
+  writeStamped(file, next);
+  return true;
+}
+function recordAnswer(projectRoot, task, text2, opts = {}) {
+  if (isContainerWorker())
+    throw new Error("answers are recorded by the manager on the host, never from a worker container");
+  const base = import_node_path15.default.basename(task);
+  const slug = epicOfTask(projectRoot, base);
+  if (!slug) throw new Error(`task "${base}" belongs to no epic, so it has no manager to answer it`);
+  const answer = text2.trim();
+  if (!answer) throw new Error("the answer is empty");
+  const dir = epicDirFor(projectRoot, slug);
+  return updateState(projectRoot, slug, (s) => {
+    const questions = taskQuestions(s, dir, base);
+    const answers = allAnswers(s, dir);
+    const done = new Set(answers.map((a) => a.id));
+    const target = opts.id ? questions.find((q) => q.id === opts.id) : questions.filter((q) => !done.has(q.id)).at(-1) ?? questions.at(-1);
+    if (!target)
+      throw new Error(
+        opts.id ? `task "${base}" has no question "${opts.id}" in epic "${slug}"` : `task "${base}" has no question in epic "${slug}"`
+      );
+    const question = questionText(dir, target);
+    const prior = answers.find((a) => a.id === target.id);
+    if (prior)
+      return { epic: slug, id: target.id, task: base, question, text: prior.text, already: true, inTaskFile: true };
+    if (!s.log.includes(target)) s.log.push(target);
+    const entry = {
+      kind: "answer",
+      id: target.id,
+      task: base,
+      text: answer,
+      at: now(),
+      ...opts.by ? { by: opts.by } : {}
+    };
+    s.log.push(entry);
+    persistAnswer(dir, entry);
+    const inTaskFile = appendManagerAnswer(projectRoot, base, target.id, question, answer, entry.at);
+    return { epic: slug, id: target.id, task: base, question, text: answer, already: false, inTaskFile };
+  });
+}
+function questionStatus(projectRoot, task) {
+  const base = import_node_path15.default.basename(task);
+  const slug = epicOfTask(projectRoot, base);
+  const dir = slug ? epicDirFor(projectRoot, slug) : null;
+  const state = slug ? readEpicStateLoose(projectRoot, slug) : null;
+  if (!slug || !dir || !state) return null;
+  const latest = taskQuestions(state, dir, base).at(-1);
+  if (!latest) return null;
+  const prior = allAnswers(state, dir).find((a) => a.id === latest.id);
+  return { epic: slug, id: latest.id, task: base, question: questionText(dir, latest), answer: prior?.text ?? null };
 }
 function openPullRequestsOf(tracker, filename) {
   return (tracker[filename]?.blockedBy ?? []).flatMap((blocker) => {
@@ -1906,7 +2715,7 @@ function crossEpicEdges(tracker, slug) {
   }
   return edges;
 }
-function showEpic(projectRoot, slug, home = import_node_os.default.homedir()) {
+function showEpic(projectRoot, slug, home = import_node_os2.default.homedir()) {
   const state = readEpicState(projectRoot, slug);
   const dir = epicDirFor(projectRoot, slug);
   if (!state || !dir) throw new Error(`no epic "${slug}"`);
@@ -1919,7 +2728,7 @@ function showEpic(projectRoot, slug, home = import_node_os.default.homedir()) {
   const tasks = Object.keys(tracker).filter((f) => tracker[f].epic === slug).sort((a, b) => a.localeCompare(b)).map((filename) => {
     const claim = claims.get(filename);
     const running = claim?.live ? { sessionId: claim.sessionId, sessionName: claim.sessionName ?? null } : null;
-    const worker = state.workers.find((w) => w.task && import_node_path13.default.basename(w.task) === filename && !w.finished_at);
+    const worker = state.workers.find((w) => w.task && import_node_path15.default.basename(w.task) === filename && !w.finished_at);
     const resume = !running && worker && tracker[filename].status !== "done" ? resumeCommandFor(root, worker.name, filename, model, worker.runtime ?? runtime, home) : null;
     const claimName = running?.sessionName ?? null;
     const nameMismatch = worker && claimName && claimName !== worker.name ? { recorded: worker.name, claim: claimName } : null;
@@ -1936,8 +2745,9 @@ function showEpic(projectRoot, slug, home = import_node_os.default.homedir()) {
   return {
     slug,
     dir,
-    goalFile: import_node_path13.default.join(dir, EPIC_FILE),
+    goalFile: import_node_path15.default.join(dir, EPIC_FILE),
     manager: state.manager?.name ?? null,
+    managerSessionId: state.manager?.session_id ?? null,
     workers: state.workers.filter((w) => !w.finished_at),
     finishedWorkers: state.workers.filter((w) => w.finished_at),
     tasks,
@@ -1947,7 +2757,7 @@ function showEpic(projectRoot, slug, home = import_node_os.default.homedir()) {
 }
 function pendingInboxViews(state, dir, root) {
   return unacknowledgedReports(state, dir).map(
-    (r) => r.kind === "review" ? { ...r, path: reviewFilePath(root, r.file), redirects: reviewHistory(state, r.task).redirects } : { ...r, path: import_node_path13.default.join(dir, r.file), handle: inboxHandle(r, inboxLog(state, dir).filter(isInboxEntry)) }
+    (r) => r.kind === "review" ? { ...r, path: reviewFilePath(root, r.file), redirects: reviewHistory(state, r.task).redirects } : { ...r, path: import_node_path15.default.join(dir, r.file), handle: inboxHandle(r, inboxLog(state, dir).filter(isInboxEntry)) }
   );
 }
 function announceKey(e) {
@@ -1957,21 +2767,56 @@ function inboxPointer(entry) {
   if (entry.kind === "review")
     return `manager review ${entry.id} (round ${entry.round}) for ${entry.task} is in ${entry.path}`;
   const handle = entry.handle ?? entry.id;
-  if (entry.kind === "note") return `note ${handle} from epic ${entry.from_epic} is in ${entry.path}`;
+  if (entry.kind === "question") return `question ${handle} for ${entry.task} is in ${entry.path}`;
+  if (entry.kind === "note")
+    return `note ${handle}${entry.needs_reply ? " (NEEDS A REPLY)" : ""} from epic ${entry.from_epic} is in ${entry.path}`;
   return `report ${handle} for ${entry.task} is in ${entry.path}`;
 }
 function newInboxAnnouncements(projectRoot, slug, seen) {
-  const state = readEpicState(projectRoot, slug);
   const dir = epicDirFor(projectRoot, slug);
-  if (!state || !dir) throw new Error(`no epic "${slug}"`);
-  const lines = [];
-  for (const view of pendingInboxViews(state, dir, mainCheckoutRoot(projectRoot))) {
+  return newInboxViews(projectRoot, slug, seen).map((view) => announcement(view, slug, dir));
+}
+function newInboxViews(projectRoot, slug, seen) {
+  const views = waitingInboxViews(projectRoot, slug);
+  const fresh = [];
+  for (const view of views) {
     const key = announceKey(view);
     if (seen.has(key)) continue;
     seen.add(key);
-    lines.push(inboxPointer(view));
+    fresh.push(view);
   }
-  return lines;
+  return fresh;
+}
+function waitingInboxViews(projectRoot, slug) {
+  const state = readEpicState(projectRoot, slug);
+  const dir = epicDirFor(projectRoot, slug);
+  if (!state || !dir) throw new Error(`no epic "${slug}"`);
+  return pendingInboxViews(state, dir, mainCheckoutRoot(projectRoot));
+}
+function announcedKind(view, dir) {
+  if (view.kind === "review") return `manager review request, round ${view.round}`;
+  if (view.kind === "note") return view.needs_reply ? "note, needs a reply" : "note";
+  if (view.kind === "question") return "worker question, answer it with answer";
+  let body = "";
+  try {
+    body = import_node_fs17.default.readFileSync(import_node_path15.default.join(dir, view.file), "utf8");
+  } catch {
+  }
+  if (isMergeRequestReport(body.replace(/^# Report[^\n]*\n\n(?:- [^\n]*\n)+\n/, ""))) return "merge request report";
+  return declaresDone(body) ? "done report" : "report";
+}
+function announcement(view, slug, dir) {
+  const about = view.kind === "note" ? `from epic ${view.from_epic}` : `task ${view.task}`;
+  return `${inboxPointer(view)} [${announcedKind(view, dir)}; ${about}]. Run \`reports ${slug}\` (maestro-epic.cjs) and read it before replying.`;
+}
+function watchEndLine(slug, waiting, seconds) {
+  const wait = waiting ? `${waiting} entr${waiting === 1 ? "y is" : "ies are"} still unacknowledged: run \`reports ${slug}\` now.` : "nothing is waiting.";
+  return `Maestro epic: the watch on "${slug}" ended after ${seconds}s; ${wait} Re-arm \`watch ${slug}\` under Monitor before ending your turn while a worker is active.`;
+}
+function waitingInboxCount(projectRoot, slug) {
+  const state = readEpicState(projectRoot, slug);
+  const dir = epicDirFor(projectRoot, slug);
+  return state && dir ? unacknowledgedReports(state, dir).length : 0;
 }
 var WATCH_MAX_SECONDS = 29 * 60;
 var WATCH_DEFAULT_SECONDS = 25 * 60;
@@ -2017,33 +2862,45 @@ function reviewDeliveryWords(r, containerized) {
   If it is not live, or the send fails, fall back to a human review at this stop, with the same file as its summary. ${LATE_VERDICT_NOTE}
 `;
 }
-var DEFAULT_SPAWN_CAP = 5;
+function questionDeliveryWords(r, containerized) {
+  if (!r.manager)
+    return `  No manager session is recorded for "${r.epic}": the question is saved and a resumed manager will list it. Ask the user in this session instead.
+`;
+  const confirm = `then run \`node .claude/scripts/maestro-epic.cjs answer-check --task ${r.task}\` to confirm the answer the manager recorded, and continue on it`;
+  if (containerized)
+    return `  No message is needed: you run in a container and the manager "${r.manager}" watches the epic inbox, so question ${r.id} for ${r.task} reaches it from the saved file. Do not call SendMessage or ListAgents and do not ask the user. Wait for its reply, which arrives as typed input in this session starting with ${MANAGER_MESSAGE_MARKER}, ${confirm}. If the manager is closed the question waits in its inbox until it is reopened: keep waiting. The answer is never an approval; approval stops still go through approval-request.
+`;
+  return `  Now message the manager session "${r.manager}" (SendMessage) with ONE short line: question ${r.id} for ${r.task} is in ${r.file}. Then wait for its answer, ${confirm}.
+`;
+}
+var DEFAULT_SPAWN_CAP = DEFAULT_MAX_PARALLEL_WORKERS;
 function workerNameFor(slug, filename) {
-  const base = import_node_path13.default.basename(filename).replace(/\.md$/, "");
+  const base = import_node_path15.default.basename(filename).replace(/\.md$/, "");
   const num = /^(\d+)-/.exec(base);
   return `${slug}-${num ? num[1] : base}`;
 }
 function launchCommandFor(name, filename, model, runtime = "host") {
   if (runtime === "docker") return dockerLaunchCommandFor(name, filename, model);
-  const rel = import_node_path13.default.posix.join(".claude", "maestro-tasks", import_node_path13.default.basename(filename));
+  const rel = import_node_path15.default.posix.join(".claude", "maestro-tasks", import_node_path15.default.basename(filename));
   const flag = model?.trim() ? ` --model ${shellQuote(model.trim())}` : "";
   return `claude -n ${shellQuote(name)}${flag} ${shellQuote(`/maestro ${rel}`)}`;
 }
 function prepareCommandFor(filename) {
-  return `node .claude/scripts/maestro-task-status.cjs worker-worktree ${shellQuote(import_node_path13.default.basename(filename))}`;
+  return `node .claude/scripts/maestro-task-status.cjs worker-worktree ${shellQuote(import_node_path15.default.basename(filename))}`;
 }
-function readyTasks(projectRoot, slug, cap = DEFAULT_SPAWN_CAP, home = import_node_os.default.homedir()) {
+function readyTasks(projectRoot, slug, capArg = void 0, home = import_node_os2.default.homedir()) {
   const state = readEpicState(projectRoot, slug);
   if (!state) throw new Error(`no epic "${slug}"`);
-  if (!Number.isInteger(cap) || cap < 1) throw new Error(`the cap must be a whole number of at least 1, not "${cap}"`);
   const root = mainCheckoutRoot(projectRoot);
+  const config = readConfig(root);
+  const cap = capArg ?? resolveMaxParallelWorkers(config);
+  if (!Number.isInteger(cap) || cap < 1) throw new Error(`the cap must be a whole number of at least 1, not "${cap}"`);
   const tracker = freshTracker(root);
   const claims = readClaims(root, tasksDirFor(root));
-  const config = readConfig(root);
   const model = resolveWorkerModel(config);
   const runtime = resolveWorkerRuntime(config);
   const workerOf = /* @__PURE__ */ new Map();
-  for (const w of state.workers) if (w.task && !w.finished_at) workerOf.set(import_node_path13.default.basename(w.task), w);
+  for (const w of state.workers) if (w.task && !w.finished_at) workerOf.set(import_node_path15.default.basename(w.task), w);
   const view = {
     slug,
     cwd: root,
@@ -2089,7 +2946,7 @@ function readyTasks(projectRoot, slug, cap = DEFAULT_SPAWN_CAP, home = import_no
     const hostWorktree = runtime === "host" ? worktreePathFor(root, filename) : null;
     view.ready.push({
       filename,
-      relativePath: import_node_path13.default.posix.join(".claude", "maestro-tasks", filename),
+      relativePath: import_node_path15.default.posix.join(".claude", "maestro-tasks", filename),
       worker: name,
       command: launchCommandFor(name, filename, model, runtime),
       launchFrom: hostWorktree ?? root,
@@ -2143,8 +3000,10 @@ function formatInboxEntry(entry) {
     return `${entry.id}  manager review round ${entry.round} for ${entry.task}${entry.from ? ` (${entry.from})` : ""}  redirects ${redirects}/${MANAGER_REDIRECT_CAP}${capNote}  ${entry.path}`;
   }
   const handle = entry.handle ?? entry.id;
+  if (entry.kind === "question")
+    return `${handle}  worker question for ${entry.task}${entry.from ? ` (${entry.from})` : ""}  ${entry.path}`;
   if (entry.kind === "note")
-    return `${handle}  from epic ${entry.from_epic}${entry.from ? ` (${entry.from})` : ""}  ${entry.path}`;
+    return `${handle}  from epic ${entry.from_epic}${entry.from ? ` (${entry.from})` : ""}${entry.needs_reply ? "  NEEDS REPLY" : ""}  ${entry.path}`;
   return `${handle}  ${entry.task}  ${entry.path}`;
 }
 function formatCrossEpicEdge(edge) {
@@ -2156,6 +3015,7 @@ function formatEpic(view) {
     `Epic ${view.slug}`,
     `  goal file: ${view.goalFile}`,
     `  manager:   ${view.manager ?? "(none recorded)"}`,
+    ...view.managerSessionId ? [`  manager session: ${view.managerSessionId}`] : [],
     `  workers:   ${view.workers.length ? view.workers.map((w) => w.pane ? `${w.name} (pane ${w.pane})` : w.name).join(", ") : "(none recorded)"}`,
     ...view.finishedWorkers.length ? [`  finished:  ${view.finishedWorkers.map((w) => w.name).join(", ")} (session stopped)`] : [],
     `  tasks (${view.tasks.length}):`
@@ -2177,11 +3037,68 @@ function formatEpic(view) {
   for (const e of view.crossEpic) lines.push(`    ${formatCrossEpicEdge(e)}`);
   return lines.join("\n");
 }
+function openManagerPlan(projectRoot, slug, at = Date.now(), home = import_node_os2.default.homedir()) {
+  const state = readEpicState(projectRoot, slug);
+  if (!state) throw new Error(`no epic "${slug}"`);
+  const manager = state.manager?.name ?? null;
+  const sessionId = validSessionId(state.manager?.session_id) ? state.manager.session_id : null;
+  if (manager && isManagerSessionLive(projectRoot, manager, at))
+    throw new Error(
+      `the manager of "${slug}" ("${manager}") is live: message it instead of opening a second session of it`
+    );
+  const main = mainCheckoutRoot(projectRoot);
+  const wantsChannels = resolveManagerChannels(readConfig(main));
+  const marketplace = wantsChannels ? installedMaestroMarketplace(main, home) : null;
+  const channels = !wantsChannels ? "off" : marketplace ? "on" : "unknown-marketplace";
+  const flag = marketplace ? ` ${channelFlagFor(marketplace)}` : "";
+  const command = (sessionId ? `claude --resume ${shellQuote(sessionId)}` : `claude${manager ? ` -n ${shellQuote(manager)}` : ""} ${shellQuote(`/maestro-manager ${slug}`)}`) + flag;
+  return {
+    slug,
+    mode: sessionId ? "resume" : "fresh",
+    manager,
+    sessionId,
+    command,
+    launchFrom: mainCheckoutRoot(projectRoot),
+    label: manager ?? `manager-${slug}`,
+    channels,
+    channelsBlocked: wantsChannels ? readChannelsBlocked(main) : null
+  };
+}
+function channelWords(plan) {
+  if (plan.channels === "off") return "";
+  if (plan.channels === "unknown-marketplace")
+    return "  Channels: manager_channels is on, but the maestro plugin is not installed from one marketplace here, so the command has no channel flag. Tell the user to install the plugin with /plugin.\n";
+  return "  Channels: manager_channels is on, so the command carries the doorbell flag. Claude Code asks the user to confirm it at every start and that cannot be skipped: tell the user the opened manager waits at that dialog until they confirm it.\n" + (plan.channelsBlocked ? `  Channels: a manager already reported the channel blocked by org policy (${plan.channelsBlocked.reportedAt}); the doorbell will not wake it, so keep the inbox watcher armed.
+` : "");
+}
+function formatOpenManagerPlan(plan) {
+  return `Maestro epic: the manager of "${plan.slug}" is not live; open it ${plan.mode === "resume" ? `by resuming its recorded session ${plan.sessionId}` : "as a fresh session (no session id is recorded)"}.
+  1. launch from: ${plan.launchFrom}
+  2. tab label:   ${plan.label}
+  3. command:     ${plan.command}
+  In herdr: herdr tab create --workspace "$HERDR_WORKSPACE_ID" --cwd <launch from> --label <tab label> --no-focus, then herdr pane run <pane id> "<command>". Without herdr, print the command for the user to run from that directory. The opened manager handles everything waiting in its inbox.
+` + channelWords(plan);
+}
+function openPolicyFor(projectRoot, slug) {
+  return resolveOpenClosedManagerPolicy(readConfig(mainCheckoutRoot(projectRoot)), slug);
+}
+
+// src/core/worker-question-gate.ts
+function workerQuestionRefusal(task) {
+  return `Maestro: this worker's questions go to its epic manager, not to the user (manager_approval covers it). Write the question to a file (for example .claude/maestro-tasks/notes/${task.replace(/\.md$/, "")}.question.md; say what you need decided and what you would otherwise assume), then run \`node .claude/scripts/maestro-epic.cjs question --task ${task} --file <question file>\` and wait for the manager's reply, a line starting with [manager message]. Then run \`node .claude/scripts/maestro-epic.cjs answer-check --task ${task}\` and continue on the recorded answer (also in the task file's Manager answers section). The manager asks the user itself when it must. Only an approval stop (human review, commit, merge) asks the user in this pane.`;
+}
+function checkWorkerQuestion(input) {
+  if (!input.covered) return { allow: true };
+  if (currentReviewStop(input.plan)) return { allow: true };
+  if (isEscalationQuestion(input.toolInput)) return { allow: true };
+  if (classifyApprovalPrompt(input.toolInput)) return { allow: true };
+  return { allow: false, reason: workerQuestionRefusal(input.task) };
+}
 
 // src/core/epic-boundary.ts
 var import_node_child_process = require("node:child_process");
-var import_node_fs16 = __toESM(require("node:fs"), 1);
-var import_node_path14 = __toESM(require("node:path"), 1);
+var import_node_fs18 = __toESM(require("node:fs"), 1);
+var import_node_path16 = __toESM(require("node:path"), 1);
 
 // src/core/skill-lists.ts
 var BUILT_IN_LANDING_SKILLS = [DEFAULT_LANDING_SKILL, PR_LANDING_SKILL];
@@ -2250,9 +3167,9 @@ function git(root, args) {
   }
 }
 function scopeBase(root) {
-  const real = import_node_fs16.default.realpathSync(root);
+  const real = import_node_fs18.default.realpathSync(root);
   const base = git(root, ["rev-parse", "--show-toplevel"])?.trim() || real;
-  return { base, prefix: import_node_path14.default.relative(base, real).split(import_node_path14.default.sep).join("/") };
+  return { base, prefix: import_node_path16.default.relative(base, real).split(import_node_path16.default.sep).join("/") };
 }
 function changedSince(root, base) {
   if (!/^[0-9a-f]{7,64}$/.test(base)) return null;
@@ -2267,16 +3184,16 @@ function changedByCommit(root, sha) {
 }
 function surfacePath(line) {
   const entry = line.trim().replace(/^[-*+]\s+/, "").replace(/^`([^`]*)`$/, "$1");
-  if (!entry || /[\s`*?{}]/.test(entry) || entry.startsWith("~") || import_node_path14.default.isAbsolute(entry)) return null;
+  if (!entry || /[\s`*?{}]/.test(entry) || entry.startsWith("~") || import_node_path16.default.isAbsolute(entry)) return null;
   if (entry.split("/").includes("..")) return null;
-  return import_node_path14.default.posix.normalize(entry);
+  return import_node_path16.default.posix.normalize(entry);
 }
 function touchedSurfaces(root, tasks) {
   const dir = tasksDirFor(root);
   return tasks.flatMap((task) => {
     let content;
     try {
-      content = import_node_fs16.default.readFileSync(import_node_path14.default.join(dir, task), "utf8");
+      content = import_node_fs18.default.readFileSync(import_node_path16.default.join(dir, task), "utf8");
     } catch {
       return [];
     }
@@ -2286,13 +3203,13 @@ function touchedSurfaces(root, tasks) {
 }
 function isFile(file) {
   try {
-    return import_node_fs16.default.statSync(file).isFile();
+    return import_node_fs18.default.statSync(file).isFile();
   } catch {
     return false;
   }
 }
 function scopeEntries(base, paths) {
-  return [...new Set(paths)].filter((p) => isFile(import_node_path14.default.join(base, p))).sort();
+  return [...new Set(paths)].filter((p) => isFile(import_node_path16.default.join(base, p))).sort();
 }
 function startBlocker(root, state, tasks, tracker) {
   if (!tasks.length) return "the epic has no tasks yet";
@@ -2313,19 +3230,19 @@ function endBlocker(state, epicDir, tasks, tracker) {
   return waiting.length ? `not acknowledged: ${waiting.join(", ")}` : null;
 }
 function nextRunDir(epicDir, phase) {
-  const parent = import_node_path14.default.join(epicDir, BOUNDARY_DIR);
+  const parent = import_node_path16.default.join(epicDir, BOUNDARY_DIR);
   const pattern = new RegExp(`^${phase}-(\\d+)$`);
   let used = [];
   try {
-    used = import_node_fs16.default.readdirSync(parent).map((name) => Number(pattern.exec(name)?.[1] ?? 0));
+    used = import_node_fs18.default.readdirSync(parent).map((name) => Number(pattern.exec(name)?.[1] ?? 0));
   } catch {
   }
-  return import_node_path14.default.join(parent, `${phase}-${Math.max(0, ...used) + 1}`);
+  return import_node_path16.default.join(parent, `${phase}-${Math.max(0, ...used) + 1}`);
 }
 function buildScope(root, phase, commit, tasks) {
   const { base, prefix } = scopeBase(root);
   const changed = phase === "end" && commit ? changedSince(root, commit) : null;
-  const surfaces = (names2) => touchedSurfaces(root, names2).map((p) => isFile(import_node_path14.default.join(root, p)) ? import_node_path14.default.posix.join(prefix, p) : p);
+  const surfaces = (names2) => touchedSurfaces(root, names2).map((p) => isFile(import_node_path16.default.join(root, p)) ? import_node_path16.default.posix.join(prefix, p) : p);
   if (changed) return scopeEntries(base, changed);
   if (phase !== "end") return scopeEntries(base, surfaces(tasks));
   const tracker = readTaskTracker(root);
@@ -2340,7 +3257,7 @@ function buildScope(root, phase, commit, tasks) {
   return scopeEntries(base, [...landed, ...surfaces(unlanded)]);
 }
 function recordEpicBase(projectRoot, slug) {
-  const absoluteRoot = import_node_path14.default.resolve(projectRoot);
+  const absoluteRoot = import_node_path16.default.resolve(projectRoot);
   const current = readEpicState(absoluteRoot, slug);
   if (!current || current.boundaries?.base) return;
   const head = git(mainCheckoutRoot(absoluteRoot), ["rev-parse", "HEAD"])?.trim();
@@ -2352,7 +3269,7 @@ function recordEpicBase(projectRoot, slug) {
 }
 function runEpicBoundary(projectRoot, slug, phase, options = {}) {
   if (phase !== "start" && phase !== "end") throw new Error(`"${String(phase)}" is not a boundary (start or end)`);
-  const absoluteRoot = import_node_path14.default.resolve(projectRoot);
+  const absoluteRoot = import_node_path16.default.resolve(projectRoot);
   const dir = epicDirFor(absoluteRoot, slug);
   if (!dir || !readEpicState(absoluteRoot, slug)) throw new Error(`no epic "${slug}"`);
   const root = mainCheckoutRoot(absoluteRoot);
@@ -2376,9 +3293,9 @@ function runEpicBoundary(projectRoot, slug, phase, options = {}) {
     if (!skills.length) return { outcome: "none" };
     const entries = buildScope(root, phase, boundaries.base, tasks);
     const runDir = nextRunDir(dir, phase);
-    import_node_fs16.default.mkdirSync(runDir, { recursive: true });
-    const scopeFile = import_node_path14.default.join(runDir, SCOPE_FILE);
-    import_node_fs16.default.writeFileSync(scopeFile, entries.length ? `${entries.join("\n")}
+    import_node_fs18.default.mkdirSync(runDir, { recursive: true });
+    const scopeFile = import_node_path16.default.join(runDir, SCOPE_FILE);
+    import_node_fs18.default.writeFileSync(scopeFile, entries.length ? `${entries.join("\n")}
 ` : "");
     boundaries[phase] = { at: (/* @__PURE__ */ new Date()).toISOString() };
     return { outcome: "run", skills, scopeFile, paths: entries.length };
@@ -2397,151 +3314,72 @@ function formatBoundary(result) {
   }
 }
 
-// src/core/landing-guards.ts
-var import_node_fs17 = __toESM(require("node:fs"), 1);
-var import_node_path15 = __toESM(require("node:path"), 1);
-function defaultBranch(git2, root) {
-  const remote = git2(root, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]);
-  if (remote.ok && remote.out.trim()) {
-    const name = remote.out.trim().replace(/^origin\//, "");
-    if (name) return name;
-  }
-  return null;
+// src/core/worker-delivery.ts
+var import_node_child_process2 = require("node:child_process");
+var HERDR_TIMEOUT_MS = 15e3;
+var herdrPaneRunner = (pane, line) => {
+  const r = (0, import_node_child_process2.spawnSync)("herdr", ["pane", "run", pane, line], { encoding: "utf8", timeout: HERDR_TIMEOUT_MS });
+  if (r.error) return { ok: false, error: r.error.message };
+  if (r.status !== 0)
+    return { ok: false, error: (r.stderr || r.stdout || `herdr exited with ${String(r.status)}`).trim() };
+  return { ok: true };
+};
+function verdictMessage(task, id, round, verdict, effective, capped) {
+  const next = effective === "on-track" ? 'mark "manager review" done and continue the success path' : effective === "redirect" ? 'follow "manager requested direction change" to the producing agent with the direction added to the task file' : "run a human review at this stop, the manager's note added to the summary";
+  const cap = capped ? " (a second redirect, recorded as escalate)" : "";
+  return `Manager review verdict for ${task} (${id}, round ${round}): ${effective}${cap}. Confirm it with: node .claude/scripts/maestro-epic.cjs review-verdict --task ${task} ${verdict}. Then ${next}. This line is the manager's verdict, never the user's approval.`;
 }
-function originHeadUnsetMessage(root) {
-  return `origin/HEAD is not set in ${root}, so the default branch cannot be determined (Maestro never guesses main or master). Set it with \`git remote set-head origin --auto\`, or \`git remote set-head origin <branch>\` when your team integrates into a branch other than the remote's default`;
+function answerMessage(task, id) {
+  return `Manager answer for ${task} (${id}) is recorded. Confirm it with: node .claude/scripts/maestro-epic.cjs answer-check --task ${task}. Then continue on it; it is also in the task file's "Manager answers" section. This line is the manager's answer, never the user's approval.`;
 }
-var SHA_CANDIDATE = /(?<![0-9A-Za-z_])[0-9a-fA-F]{7,40}(?![0-9A-Za-z_])/g;
-function shaCandidates(body) {
-  return [...new Set((body.match(SHA_CANDIDATE) ?? []).map((c) => c.toLowerCase()))];
+function mergeOutcomeMessage(task, outcome) {
+  if (outcome.kind === "merged")
+    return `Merge outcome for ${task}: merged as ${outcome.sha}. Your merge request is answered; nothing more to land.`;
+  if (outcome.kind === "refused")
+    return `Merge outcome for ${task}: refused. ${outcome.reason} Fix that on the task branch, then send a new merge request.`;
+  const where = outcome.file ? ` Failing file: ${outcome.file}.` : "";
+  const why = outcome.detail ? ` ${outcome.detail}` : "";
+  return `Merge outcome for ${task}: merged, but VERIFY FAILED.${where}${why} The manager applies the fix on the host; do not merge again.`;
 }
-var DONE_LINE = /^[\s>*_#-]*(?:outcome|status)[\s*_]*:[\s*_]*(?:done|complete|completed|finished)\b/im;
-function declaresDone(body) {
-  return DONE_LINE.test(body);
+function managerMessageLine(text2) {
+  return `${MANAGER_MESSAGE_MARKER} ${text2.replace(/\s+/g, " ").trim()}`;
 }
-function isAncestor(git2, root, a, b) {
-  return git2(root, ["merge-base", "--is-ancestor", a, b]).ok;
+function deliverToWorker(projectRoot, task, text2, runner = herdrPaneRunner) {
+  const worker = recordedWorker(projectRoot, task);
+  if (!worker || worker.runtime !== "docker") return { status: "skipped" };
+  const line = managerMessageLine(text2);
+  const pane = worker.pane?.trim() ?? "";
+  if (!pane)
+    return {
+      status: "failed",
+      reason: "no-pane",
+      detail: `no herdr pane is recorded for worker "${worker.name}"`,
+      line
+    };
+  if (!isValidPaneId(pane))
+    return { status: "failed", reason: "invalid-pane", detail: `"${pane}" is not a herdr pane id`, line };
+  const ran = runner(pane, line);
+  if (!ran.ok)
+    return {
+      status: "failed",
+      reason: "unreachable",
+      detail: `herdr could not type into pane ${pane}${ran.error ? `: ${ran.error}` : ""}`,
+      line
+    };
+  return { status: "delivered", pane, line };
 }
-function exclusionsFor(git2, root, def, branch, defaultRef) {
-  const resolves = (rev) => git2(root, ["rev-parse", "--verify", "--quiet", `${rev}^{commit}`]).ok;
-  const out = [];
-  if (defaultRef) {
-    if (!resolves(defaultRef)) return null;
-    out.push(defaultRef);
-  }
-  for (const rev of [`refs/heads/${def}`, `refs/remotes/origin/${def}`]) if (resolves(rev)) out.push(rev);
-  for (const onto of rebaseTargets(git2, root, branch)) if (resolves(onto)) out.push(onto);
-  for (const tip of mergedDefaultTips(git2, root, def, branch)) if (resolves(tip)) out.push(tip);
-  return out.length ? out : null;
-}
-function rebaseTargets(git2, root, branch) {
-  const r = git2(root, ["reflog", "show", "--format=%H	%gs", `refs/heads/${branch}`, "--"]);
-  if (!r.ok) return [];
-  const entries = r.out.split("\n").map((l) => l.split("	")).filter((p) => p.length >= 2 && p[0].trim() !== "");
-  const out = [];
-  entries.forEach(([, subject], i) => {
-    const m = /^rebase \(finish\): .* onto ([0-9a-f]{40})\s*$/.exec(subject.trim());
-    if (!m) return;
-    const before = entries[i + 1]?.[0]?.trim();
-    if (before && isAncestor(git2, root, m[1], before)) return;
-    out.push(m[1]);
-  });
-  return out;
-}
-function mergedDefaultTips(git2, root, def, branch) {
-  const r = git2(root, ["reflog", "show", "--format=%H	%gs", `refs/heads/${branch}`, "--"]);
-  if (!r.ok) return [];
-  const names2 = /* @__PURE__ */ new Set([
-    def,
-    `origin/${def}`,
-    `refs/heads/${def}`,
-    `refs/remotes/origin/${def}`,
-    `remotes/origin/${def}`
-  ]);
-  const out = [];
-  for (const line of r.out.split("\n")) {
-    const [sha, subject] = line.split("	");
-    const m = /^merge (\S+): /.exec((subject ?? "").trim());
-    if (!sha || !m || !names2.has(m[1])) continue;
-    const second = git2(root, ["rev-parse", "--verify", "--quiet", `${sha.trim()}^2`]);
-    out.push(second.ok ? second.out.trim() : sha.trim());
-  }
-  return out;
-}
-function ownCommitsOf(git2, root, exclude, branch) {
-  const r = git2(root, ["rev-list", branch, "--not", ...exclude, "--"]);
-  return r.ok ? r.out.split("\n").map((l) => l.trim()).filter(Boolean) : [];
-}
-function namesTask(git2, root, sha, branch, file) {
-  const r = git2(root, ["log", "-1", "--format=%B", sha]);
-  if (!r.ok) return false;
-  if (r.out.includes(file)) return true;
-  return branch !== null && new RegExp(`(?<![0-9A-Za-z_-])${branch}(?![0-9A-Za-z_])`).test(r.out);
-}
-function branchExists(git2, root, branch) {
-  return git2(root, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).ok;
-}
-function checkReportCommit(git2, root, input) {
-  const base = import_node_path15.default.basename(input.task);
-  if (!input.trackerDone && !declaresDone(input.body)) return { ok: true, checked: false };
-  const refuse = (missing, why) => ({
-    ok: false,
-    missing,
-    message: `report REFUSED \u2014 "${base}" is done, but ${why}. A done report must name the commit holding the task's work. Commit it on the task branch first (the user approves the commit), put that commit's SHA in the report, then run this again. Nothing was written.`
-  });
-  const candidates = shaCandidates(input.body);
-  if (candidates.length === 0) return refuse("no-sha", "the report names no commit SHA");
-  const resolved = [];
-  for (const c of candidates) {
-    const r = git2(root, ["rev-parse", "--verify", "--quiet", `${c}^{commit}`]);
-    if (r.ok && r.out.trim()) resolved.push({ short: c, sha: r.out.trim() });
-  }
-  if (resolved.length === 0) {
-    const shown = candidates.slice(0, 3).join(", ");
-    return refuse("no-such-commit", `no commit named in it exists in this repository (checked: ${shown})`);
-  }
-  const branch = worktreeBranchFor(base);
-  const def = defaultBranch(git2, root);
-  const hasBranch = branch !== null && branchExists(git2, root, branch);
-  const exclude = def === null || !hasBranch ? null : exclusionsFor(git2, root, def, branch, input.defaultRef);
-  const own = exclude === null ? [] : ownCommitsOf(git2, root, exclude, branch);
-  const ownCommits = own.length > 0;
-  let onDefaultOnly = null;
-  for (const { short, sha } of resolved) {
-    if (ownCommits) {
-      if (!isAncestor(git2, root, sha, branch)) continue;
-      if (!own.includes(sha)) {
-        onDefaultOnly = onDefaultOnly ?? short;
-        continue;
-      }
-      return { ok: true, checked: true, sha, on: branch };
-    }
-    if (def !== null && isAncestor(git2, root, sha, def) && namesTask(git2, root, sha, branch, base))
-      return { ok: true, checked: true, sha, on: def };
-  }
-  const named = resolved.map((r) => r.short).join(", ");
-  if (onDefaultOnly)
-    return refuse(
-      "not-on-branch",
-      `commit ${onDefaultOnly} is already on ${def} (origin/HEAD), so it is what ${branch} started from, not a commit with the task's work`
-    );
-  if (ownCommits) return refuse("not-on-branch", `commit ${named} is not on the task branch ${branch}`);
-  if (def === null)
-    return refuse(
-      "not-on-branch",
-      hasBranch ? `the task branch ${branch} exists, but there is no default branch to measure it against: ${originHeadUnsetMessage(root)}` : `there is no task branch ${branch ?? "(the task has no number)"} and no default branch to look on: ${originHeadUnsetMessage(root)}`
-    );
-  const where = hasBranch ? `the task branch ${branch} has no commits of its own beyond ${def} (origin/HEAD)` : `there is no task branch ${branch ?? "(the task has no number)"}`;
-  const proof = branch ? `the \`Merge ${branch}\` commit or a commit whose message names ${branch} or ${base}` : `a commit whose message names ${base}`;
-  return refuse(
-    "not-on-branch",
-    `${where}, and commit ${named} is not ${proof} on ${def} (origin/HEAD; it could be the commit the task started from)`
-  );
+function deliveryReport(result, task) {
+  if (result.status === "skipped") return "";
+  if (result.status === "delivered")
+    return `Delivered to the worker of ${task} (pane ${result.pane}): ${result.line}
+`;
+  return `NOT delivered to the worker of ${task}: ${result.detail}. Type this into its pane yourself (herdr pane run <pane> "<text>"): ${result.line}
+`;
 }
 
 // src/core/approval-guard.ts
-var import_node_fs18 = __toESM(require("node:fs"), 1);
-var import_node_path17 = __toESM(require("node:path"), 1);
+var import_node_fs19 = __toESM(require("node:fs"), 1);
+var import_node_path18 = __toESM(require("node:path"), 1);
 
 // src/core/repl-code.ts
 var REPL_WRITE_WORDS = /\b(?:write|append|unlink|rename|copy|mkdir|rmdir|rm|truncate|chmod|symlink|link|exec|spawn|fork|cp|mv|tee|sed)\w*|\w*Write\w*|\bopen(?:Sync)?\s*\([^)]*['"`](?:[wa]|r\+)[^'"`]*['"`]|O_(?:WRONLY|RDWR|CREAT|APPEND|TRUNC)/i;
@@ -2553,7 +3391,7 @@ var CODE_EXEC = /\beval\s*\(|\bnew\s+Function\b|\bFunction\s*\(|\bvm\s*\.\s*(?:r
 var PROCESS_START = /\bchild_process\b|\bexec(?:Sync|File|FileSync)?\s*\(|\bspawn(?:Sync)?\s*\(|\bfork\s*\(/;
 var EMPTY_JOIN = /\.join\s*\(\s*(['"`])\1\s*\)/;
 var BUILT = /\$\{|['"`]\s*\+|\+\s*['"`]|\b(?:path\s*\.\s*)?(?:join|resolve)\s*\(|\.join\s*\(\s*['"`]{2}\s*\)/;
-var SENSITIVE_HINT = /\.config|[\\/](?:keys|approvals)\b|\b(?:keys|approvals)[\\/]|approv|signing|maestro-(?:e|h)|APPROVALS_DIR/i;
+var SENSITIVE_HINT = /\.config|[\\/](?:keys|approvals)\b|\b(?:keys|approvals)[\\/]|\bapprovals\b|signing|maestro-(?:e|h)|APPROVALS_DIR/i;
 var SAFE_GIT = /^\s+(?:-\S+\s+)*(?:status|log|diff|show|rev-parse|rev-list|branch|ls-files|ls-tree|cat-file|describe|blame|grep|remote|config\s+--get|worktree\s+list|stash\s+list|merge-base|fetch|add)(?![\w-])/;
 function joinLiterals(code) {
   return code.replace(/['"`]\s*\+\s*['"`]/g, "").replace(/['"`]/g, "");
@@ -2604,6 +3442,267 @@ function replCannotBeJudged(code) {
   const folded = joinLiterals(code).replace(/\s*\+\s*/g, "");
   return [...folded.matchAll(/\bgit\b/g)].some((m) => !SAFE_GIT.test(folded.slice((m.index ?? 0) + 3)));
 }
+var CHECK_RECIPES = ["test", "lint", "typecheck", "check", "verify"];
+var SCRIPTS = new Set(CHECK_RECIPES);
+var TOOLS = {
+  vitest: {
+    flags: ["--silent", "--no-color", "--run"],
+    values: { "--reporter": "vreporter", "--project": "word", "-t": "text", "--testNamePattern": "text" },
+    ops: "paths"
+  },
+  eslint: {
+    flags: ["--quiet", "--no-warn-ignored", "--no-color", "--color"],
+    values: { "--max-warnings": "num", "--format": "fmt", "-f": "fmt" },
+    ops: "paths"
+  },
+  prettier: {
+    flags: ["--check", "-c", "--list-different", "-l", "--no-color", "--ignore-unknown"],
+    need: ["--check", "-c", "--list-different", "-l"],
+    ops: "paths"
+  },
+  tsc: {
+    flags: ["--noEmit", "--skipLibCheck"],
+    values: { "-p": "path", "--project": "path" },
+    need: ["--noEmit"],
+    ops: []
+  },
+  turbo: { values: { "--filter": "word" }, ops: ["run", ...CHECK_RECIPES] }
+};
+var GIT_REV = [
+  "--stat",
+  "--shortstat",
+  "--numstat",
+  "--name-only",
+  "--name-status",
+  "--no-color",
+  "--summary",
+  "-p",
+  "--patch"
+];
+var GIT = {
+  status: { flags: ["-s", "--short", "-b", "--branch", "--porcelain"], ops: "text", dashdash: true },
+  diff: {
+    flags: [
+      ...GIT_REV,
+      "--cached",
+      "--staged",
+      "-w",
+      "--ignore-all-space",
+      "--check",
+      "--no-ext-diff",
+      "--minimal",
+      "--word-diff"
+    ],
+    values: { "-U": "num", "--unified": "num", "--diff-filter": "word", "--word-diff": "word" },
+    ops: "text",
+    dashdash: true
+  },
+  log: {
+    flags: [
+      ...GIT_REV,
+      "-N",
+      "--oneline",
+      "--graph",
+      "--decorate",
+      "--no-decorate",
+      "--all",
+      "--no-merges",
+      "--merges",
+      "--reverse",
+      "--abbrev-commit",
+      "--first-parent",
+      "--follow"
+    ],
+    values: {
+      "-n": "num",
+      "--max-count": "num",
+      "--format": "text",
+      "--pretty": "text",
+      "--since": "text",
+      "--until": "text",
+      "--author": "text",
+      "--grep": "text",
+      "--diff-filter": "word",
+      "--date": "word",
+      "-S": "text",
+      "-G": "text"
+    },
+    ops: "text",
+    dashdash: true
+  },
+  show: {
+    flags: [...GIT_REV, "--oneline", "--no-patch", "-s"],
+    values: { "--format": "text", "--pretty": "text" },
+    ops: "text",
+    dashdash: true
+  },
+  "rev-parse": {
+    flags: [
+      "--show-toplevel",
+      "--abbrev-ref",
+      "--short",
+      "--verify",
+      "--git-dir",
+      "--is-inside-work-tree",
+      "--show-prefix",
+      "--symbolic-full-name",
+      "--git-common-dir",
+      "--absolute-git-dir"
+    ],
+    ops: "text"
+  },
+  branch: {
+    flags: ["-a", "-r", "-v", "-vv", "--all", "--remotes", "--list", "-l", "--show-current"],
+    values: { "--contains": "text", "--merged": "text", "--no-merged": "text", "--points-at": "text" },
+    ops: "text",
+    listOnly: true
+  },
+  "ls-files": {
+    flags: [
+      "-m",
+      "-o",
+      "-d",
+      "-s",
+      "-c",
+      "--cached",
+      "--others",
+      "--modified",
+      "--deleted",
+      "--stage",
+      "--exclude-standard",
+      "--full-name",
+      "--error-unmatch"
+    ],
+    ops: "text",
+    dashdash: true
+  },
+  grep: {
+    flags: ["-n", "-i", "-l", "-L", "-c", "-w", "-v", "-E", "-F", "-P", "-I", "-h", "-H", "-o", "-q", "--no-color"],
+    values: { "-e": "text", "-A": "num", "-B": "num", "-C": "num", "-m": "num", "--max-count": "num" },
+    pattern: true,
+    ops: "text",
+    dashdash: true
+  },
+  blame: {
+    flags: ["-w", "-s", "-e", "-l", "--porcelain", "--line-porcelain"],
+    values: { "-L": "range" },
+    ops: "text",
+    dashdash: true
+  },
+  "ls-tree": { flags: ["-r", "-d", "-l", "--name-only", "--full-name"], ops: "text" },
+  "cat-file": { flags: ["-p", "-t", "-s", "-e"], ops: "text" },
+  "merge-base": { flags: ["--is-ancestor", "--fork-point", "--all"], ops: "text" },
+  "rev-list": {
+    flags: ["--count", "--reverse", "--no-merges", "--all", "--oneline"],
+    values: { "-n": "num", "--max-count": "num" },
+    ops: "text",
+    dashdash: true
+  },
+  "stash list": { flags: ["--stat"], ops: [] },
+  "stash show": { flags: ["--stat", "-p"], ops: "text" },
+  "worktree list": { flags: ["--porcelain"], ops: [] },
+  remote: { flags: ["-v"], ops: [] }
+};
+var GREP_FLAGS = ["-n", "-i", "-c", "-l", "-L", "-w", "-v", "-F", "-H", "-h", "-o", "-q", "-s", "-x", "-I"];
+var GREP = {
+  flags: [...GREP_FLAGS, "-E", "-r", "-R"],
+  values: {
+    "-e": "text",
+    "-A": "num",
+    "-B": "num",
+    "-C": "num",
+    "-m": "num",
+    "--include": "glob",
+    "--exclude": "glob",
+    "--exclude-dir": "glob"
+  },
+  pattern: true,
+  ops: "paths"
+};
+var READ = {
+  cat: { flags: ["-n", "-b", "-s", "-A", "-E", "-T"], ops: "paths" },
+  head: { flags: ["-N"], values: { "-n": "num", "-c": "num" }, ops: "paths" },
+  tail: { flags: ["-N"], values: { "-n": "num", "-c": "num" }, ops: "paths" },
+  ls: { flags: ["-l", "-a", "-A", "-1", "-h", "-R", "-d", "-t", "-S", "-r", "-F"], ops: "paths" },
+  wc: { flags: ["-l", "-w", "-c", "-m"], ops: "paths" },
+  grep: GREP,
+  egrep: GREP,
+  fgrep: GREP,
+  rg: {
+    flags: [...GREP_FLAGS, "-S", "-N", "-U", "--no-heading", "--files", "--hidden", "--no-line-number"],
+    values: {
+      "-e": "text",
+      "-A": "num",
+      "-B": "num",
+      "-C": "num",
+      "-m": "num",
+      "-g": "text",
+      "--glob": "text",
+      "-t": "word",
+      "--type": "word"
+    },
+    pattern: true,
+    ops: "paths"
+  },
+  sort: {
+    flags: ["-n", "-r", "-u", "-f", "-h", "-V", "-b", "-s"],
+    values: { "-k": "word", "-t": "word" },
+    ops: "paths"
+  },
+  uniq: { flags: ["-c", "-d", "-u", "-i"], ops: "paths", max: 1 },
+  find: {
+    flags: ["-print", "-empty", "-o", "-a", "-not", "!", "(", ")"],
+    values: {
+      "-name": "text",
+      "-iname": "text",
+      "-path": "text",
+      "-ipath": "text",
+      "-type": "word",
+      "-maxdepth": "num",
+      "-mindepth": "num",
+      "-newer": "path"
+    },
+    ops: "paths"
+  },
+  echo: { flags: ["-n"], ops: "any" },
+  printf: { ops: "any" },
+  pwd: { ops: [] },
+  true: { ops: [] },
+  false: { ops: [] },
+  sleep: { ops: "any" },
+  test: { ops: "any" },
+  "[": { ops: "any" },
+  diff: { flags: ["-u", "-q", "-r", "-w", "-b"], ops: "paths" },
+  stat: { flags: ["-L"], values: { "-c": "text" }, ops: "paths" },
+  file: { flags: ["-b", "-i", "-L"], ops: "paths" },
+  which: { flags: ["-a"], ops: "text" },
+  tr: { flags: ["-d", "-s", "-c"], ops: "any" },
+  cut: { values: { "-d": "text", "-f": "word", "-c": "word" }, ops: "paths" },
+  nl: { ops: "paths" },
+  basename: { ops: "text" },
+  dirname: { ops: "text" },
+  realpath: { flags: ["-e", "-m", "-s", "-q"], ops: "text" },
+  uname: { flags: ["-s", "-n", "-r", "-m", "-a", "-o", "-p", "-v"], ops: [] },
+  date: { flags: ["-u", "-R", "-I"], ops: "text" },
+  du: { flags: ["-h", "-s", "-a", "-c", "-k"], values: { "-d": "num", "--max-depth": "num" }, ops: "paths" },
+  df: { flags: ["-h", "-k", "-T"], ops: "paths" }
+};
+var TICK = String.fromCharCode(96);
+var BACKSLASH = String.fromCharCode(92);
+var NEWLINE = String.fromCharCode(10);
+var JS_ESCAPES = {
+  n: NEWLINE,
+  t: "	",
+  r: "\r",
+  b: "\b",
+  f: "\f",
+  v: "\v",
+  "\\": BACKSLASH,
+  "'": "'",
+  '"': '"',
+  $: "$"
+};
+JS_ESCAPES[TICK] = TICK;
 
 // src/core/shell-commands.ts
 var isProgramText = (word) => /[\s(]/.test(word);
@@ -2740,11 +3839,11 @@ function read(text2, start, closer, out) {
 }
 
 // src/core/read-scope.ts
-var import_node_path16 = __toESM(require("node:path"), 1);
+var import_node_path17 = __toESM(require("node:path"), 1);
 function withinDirectory(parent, child) {
   if (!parent || !child) return false;
-  const rel = import_node_path16.default.relative(import_node_path16.default.resolve(parent), import_node_path16.default.resolve(child));
-  return rel === "" || !rel.startsWith(`..${import_node_path16.default.sep}`) && rel !== ".." && !import_node_path16.default.isAbsolute(rel);
+  const rel = import_node_path17.default.relative(import_node_path17.default.resolve(parent), import_node_path17.default.resolve(child));
+  return rel === "" || !rel.startsWith(`..${import_node_path17.default.sep}`) && rel !== ".." && !import_node_path17.default.isAbsolute(rel);
 }
 
 // src/core/approval-guard.ts
@@ -2769,18 +3868,76 @@ var EPIC_CLI = /^maestro-epic(?:\.cjs|\.?\*)?$/;
 var WRITERS = /\b(?:recordUserAnswer|ensureSigningKey|writeApproval)\b/;
 var MANAGER_CALLS = /\b(?:approveStop|escalateStop)\b/;
 var MANAGER_SUBCOMMAND = /^(?:approve|approval-escalate)$/;
+var EPIC_CLI_PIECE = "maestro-epic(?:\\.c?js|\\.\\*)?";
+var OTHER_INTERPRETER = /^(?:python[\d.]*|pypy3?|ruby|perl|php|lua|Rscript)(?:\.exe)?$/;
+var MAX_SCRIPT_BYTES = 1e6;
+var scriptBase = { cwd: "", home: "" };
+function readScript(file) {
+  if (!file || file.includes("$")) return null;
+  try {
+    const expanded = file === "~" || file.startsWith("~/") ? import_node_path18.default.join(scriptBase.home, file.slice(1)) : file;
+    const abs = import_node_path18.default.resolve(scriptBase.cwd, expanded);
+    const stat = import_node_fs19.default.statSync(abs);
+    return stat.isFile() && stat.size <= MAX_SCRIPT_BYTES ? import_node_fs19.default.readFileSync(abs, "utf8") : null;
+  } catch {
+    return null;
+  }
+}
+var REPL_RUN = /\b(node|nodejs|bun|deno|tsx|ts-node|sh|bash|zsh|dash|ksh|python[\d.]*|ruby|perl|php)\b['"`,\s[]+(?:-[\w-]+\s+)*['"`]?([^\s'"`;|&)\]]+)/g;
+function withoutComments(text2, file) {
+  const ext = import_node_path18.default.extname(file).toLowerCase();
+  const slashes = [".js", ".cjs", ".mjs", ".ts", ".mts", ".cts"].includes(ext);
+  const hashes = ext === ".py";
+  if (!slashes && !hashes) return text2;
+  if (/`|"""|'''|<<|\\\n/.test(text2)) return text2;
+  if (/[\r\u{2028}\u{2029}]/u.test(text2)) return text2;
+  if (hashes) return text2.replace(/^[ \t]*#[^\n]*$/gm, "");
+  return text2.replace(/^[ \t]*\/\*[\s\S]*?\*\//gm, " ").replace(/^[ \t]*\/\/[^\n]*$/gm, "");
+}
+var CLI_NAME = ["maestro", "epic.cjs"].join("-");
+function realCliPlaces() {
+  if (typeof __dirname !== "string") return [];
+  const places = [
+    import_node_path18.default.join(__dirname, CLI_NAME),
+    import_node_path18.default.join(__dirname, "..", CLI_NAME),
+    import_node_path18.default.join(__dirname, "lib", CLI_NAME)
+  ];
+  if (__dirname.endsWith(import_node_path18.default.join("apps", "maestro", "src", "core"))) {
+    const scripts = import_node_path18.default.join(__dirname, "..", "..", "..", "..", "plugins", "maestro", "scripts");
+    places.push(import_node_path18.default.join(scripts, CLI_NAME), import_node_path18.default.join(scripts, "lib", CLI_NAME));
+  }
+  return places;
+}
+function isRealEpicCli(text2) {
+  for (const place of realCliPlaces()) {
+    try {
+      if (import_node_fs19.default.readFileSync(place, "utf8") === text2) return true;
+    } catch {
+    }
+  }
+  return false;
+}
+function judgeScriptFile(file, shell, depth, args = "") {
+  if (depth > 4) return null;
+  const text2 = readScript(file);
+  if (text2 === null) return null;
+  if (EPIC_CLI.test(baseName(file)) && isRealEpicCli(text2)) return null;
+  if (shell) return judgeShell(text2, text2.replace(/\\\n|[\\'"]/g, ""), depth + 1);
+  const code = withoutComments(text2, file);
+  return judgeProgram(code, code.replace(/\\\n|[\\'"]/g, ""), args);
+}
 var WRITES = /(?:^|[\s;&|(`])(?:rm|mv|cp|tee|touch|mkdir|rmdir|ln|install|dd|rsync|truncate|chmod|chown|sed|perl|python3?|node|ruby|sh|bash|zsh)(?=$|[\s;&|)`])|>/;
 function realTarget(file, cwd, home) {
-  const expanded = file === "~" || file.startsWith("~/") ? import_node_path17.default.join(home, file.slice(1)) : file;
-  let current = import_node_path17.default.resolve(cwd, expanded);
+  const expanded = file === "~" || file.startsWith("~/") ? import_node_path18.default.join(home, file.slice(1)) : file;
+  let current = import_node_path18.default.resolve(cwd, expanded);
   const rest = [];
   for (; ; ) {
     try {
-      return import_node_path17.default.join(import_node_fs18.default.realpathSync(current), ...rest);
+      return import_node_path18.default.join(import_node_fs19.default.realpathSync(current), ...rest);
     } catch {
-      const parent = import_node_path17.default.dirname(current);
-      if (parent === current) return import_node_path17.default.join(current, ...rest);
-      rest.unshift(import_node_path17.default.basename(current));
+      const parent = import_node_path18.default.dirname(current);
+      if (parent === current) return import_node_path18.default.join(current, ...rest);
+      rest.unshift(import_node_path18.default.basename(current));
       current = parent;
     }
   }
@@ -2790,8 +3947,8 @@ function escapeRe(text2) {
 }
 function names(command, dir, home) {
   const spellings = [dir];
-  const rel = import_node_path17.default.relative(home, dir);
-  if (!rel.startsWith("..") && !import_node_path17.default.isAbsolute(rel))
+  const rel = import_node_path18.default.relative(home, dir);
+  if (!rel.startsWith("..") && !import_node_path18.default.isAbsolute(rel))
     for (const prefix of ["~", "$HOME", "${HOME}", '"$HOME"', '"${HOME}"']) spellings.push(`${prefix}/${rel}`);
   return spellings.some((s) => new RegExp(`${escapeRe(s)}(?![\\w.-])`).test(command));
 }
@@ -2837,7 +3994,10 @@ function nodeCall(args, command) {
     else if (arg === "-") {
       i += 1;
       break;
-    } else if (!arg.startsWith("-") && arg !== "run") script = arg;
+    } else if (!arg.startsWith("-") && arg !== "run") {
+      if (inline.length) break;
+      script = arg;
+    }
   }
   if (script !== void 0 && !syntaxOnly) runs.push(script);
   const sources = [...command.piped, ...command.substituted];
@@ -2848,7 +4008,17 @@ function judgeProgram(code, whole, args = "") {
   if (/maestro-human-review-gate/.test(code)) return "recorder";
   if (WRITERS.test(code) && whole.includes("maestro")) return "recorder";
   if (MANAGER_CALLS.test(code) && whole.includes("maestro")) return "command";
-  return /maestro-epic/.test(code) && /\b(?:approve|approval-escalate)\b/.test(`${code} ${args}`) ? "command" : null;
+  return managerSubcommandUsed(code, args) ? "command" : null;
+}
+var MANAGER_WORD = "(?<![\\w-])(?:approve|approval-escalate)(?![\\w-])";
+var MANAGER_USE = new RegExp(`${EPIC_CLI_PIECE}(?:(?![.!?;]\\s|\\n\\s*\\n)[\\s\\S]){0,200}?${MANAGER_WORD}`);
+var MANAGER_ARG = new RegExp(MANAGER_WORD);
+var MANAGER_QUOTED = new RegExp(`(["'\\x60])${MANAGER_WORD}\\1`);
+var MANAGER_FLAGGED = new RegExp(`${MANAGER_WORD}\\s+--task\\b`);
+function managerSubcommandUsed(code, args) {
+  if (MANAGER_USE.test(code)) return true;
+  if (!new RegExp(EPIC_CLI_PIECE).test(code)) return false;
+  return MANAGER_ARG.test(args) || MANAGER_QUOTED.test(code) || MANAGER_FLAGGED.test(code);
 }
 function judgeOther(command, name, args, whole) {
   const first = command.words.findIndex(isProgramText);
@@ -2856,7 +4026,16 @@ function judgeOther(command, name, args, whole) {
   if (READERS.has(name) || before.some((w) => CHECKERS.test(baseName(w)))) return null;
   const code = inlineProgramText(command, args);
   if (/^[gmn]?awk$/.test(name) && !/\bsystem\s*\(|\|/.test(code)) return null;
-  return judgeProgram(code, whole);
+  const inline = judgeProgram(code, whole);
+  if (inline || !OTHER_INTERPRETER.test(name)) return inline;
+  if (args.some((a) => inlineFlag(name).test(a))) return null;
+  const script = args.find((a) => !a.startsWith("-"));
+  return script === void 0 ? null : judgeScriptFile(script, false, 0, args.join(" "));
+}
+function inlineFlag(name) {
+  if (/^(?:python|pypy)/.test(name)) return /^-[a-zA-Z]*c$/;
+  if (/^php/.test(name)) return /^-[a-zA-Z]*r$/;
+  return /^(?:-[a-zA-Z]*[eE]|--eval)$/;
 }
 function judgeCommand(command, whole, depth) {
   const at = programAt(command.words);
@@ -2873,7 +4052,8 @@ function judgeCommand(command, whole, depth) {
     const flag = args.findIndex((a) => /^-[a-z]*c$/.test(a));
     if (flag !== -1) return judgeShell(args[flag + 1] ?? "", whole, depth + 1);
     const script = args.find((a) => !a.startsWith("-"));
-    if (script !== void 0) return RECORDER.test(baseName(script)) ? "recorder" : null;
+    if (script !== void 0)
+      return RECORDER.test(baseName(script)) ? "recorder" : judgeScriptFile(script, true, depth, args.join(" "));
     return judgeShell([...command.heredocs, ...command.inputs].join("\n"), whole, depth + 1);
   }
   if (RECORDER.test(name)) return "recorder";
@@ -2883,7 +4063,15 @@ function judgeCommand(command, whole, depth) {
   if (call.runs.some((r) => RECORDER.test(baseName(r)))) return "recorder";
   const inline = judgeProgram(call.code, whole, args.join(" "));
   if (inline === "recorder") return inline;
-  return call.runs.some((r) => EPIC_CLI.test(baseName(r))) && subcommand(call.args[0]) ? "command" : inline;
+  if (call.runs.some((r) => EPIC_CLI.test(baseName(r))) && subcommand(call.args[0])) return "command";
+  if (inline) return inline;
+  let found = null;
+  for (const run of call.runs) {
+    const hit = judgeScriptFile(run, false, depth, call.args.join(" "));
+    if (hit === "recorder") return hit;
+    found ??= hit;
+  }
+  return found;
 }
 function judgeShell(text2, whole, depth = 0) {
   if (depth > 4) return null;
@@ -2899,15 +4087,77 @@ function replGuardHit(code, dirs) {
   const folded = foldRepl(code, dirs.home);
   const wholeOf = (text2) => text2.replace(/\\\n|[\\'"`]/g, "");
   if (names(code, dirs.keys, dirs.home) || names(folded, dirs.keys, dirs.home)) return "key";
-  const hit = judgeProgram(code, wholeOf(code), code) ?? (folded === code ? null : judgeProgram(folded, wholeOf(folded), folded));
+  const hit = judgeProgram(code, wholeOf(code)) ?? (folded === code ? null : judgeProgram(folded, wholeOf(folded)));
   if (hit) return hit;
+  for (const m of code.matchAll(REPL_RUN)) {
+    const shell = SHELL.test(m[1]);
+    const fileHit = judgeScriptFile(m[2], shell, 0);
+    if (fileHit) return fileHit;
+  }
   if ((names(code, dirs.approvals, dirs.home) || names(folded, dirs.approvals, dirs.home)) && REPL_WRITES.test(code))
     return "record";
   return replCannotBeJudged(code) ? "dynamic" : null;
 }
+function containerProtections(dirs) {
+  const code = (e) => String(e?.code ?? "error");
+  const approvals = (why) => ({
+    holds: false,
+    failed: "approvals",
+    reason: `the approvals-folder check failed: ${why}`
+  });
+  const key = (why) => ({
+    holds: false,
+    failed: "key",
+    reason: `the signing-key check failed: ${why}`
+  });
+  try {
+    import_node_fs19.default.accessSync(dirs.approvals, import_node_fs19.default.constants.W_OK);
+    return approvals("the approvals folder is writable, so a record could be written");
+  } catch (e) {
+    const c = code(e);
+    if (!["EROFS", "EACCES", "EPERM"].includes(c))
+      return approvals(
+        c === "ENOENT" || c === "ENOTDIR" ? "the approvals folder is missing, so it could be created and written" : `the approvals folder could not be checked (${c})`
+      );
+  }
+  try {
+    import_node_fs19.default.accessSync(import_node_path18.default.format({ dir: dirs.keys, base: "approval-signing.key" }), import_node_fs19.default.constants.R_OK);
+    return key("the signing key is readable");
+  } catch (e) {
+    if (!["ENOENT", "EACCES", "EPERM", "ENOTDIR"].includes(code(e)))
+      return key(`the signing key could not be checked (${code(e)})`);
+  }
+  return {
+    holds: true,
+    failed: null,
+    reason: "the approvals folder refuses writes and the signing key is not readable"
+  };
+}
+function textChecksNote(toolName, dirs) {
+  if (toolName !== "REPL" && !(typeof toolName === "string" && SHELL_TOOLS.has(toolName))) return "";
+  const check = containerProtections(dirs);
+  return check.holds ? "" : `Why the text checks are on in this container: the container's protections did not count, because ${check.reason}. If that is wrong, the container is mis-detected: tell the manager.`;
+}
+function pathOnlyHit(toolName, input, dirs) {
+  if (toolName === "REPL") {
+    if (typeof input.code !== "string") return null;
+    const folded = foldRepl(input.code, dirs.home);
+    if (names(input.code, dirs.keys, dirs.home) || names(folded, dirs.keys, dirs.home)) return "key";
+    const near = names(input.code, dirs.approvals, dirs.home) || names(folded, dirs.approvals, dirs.home);
+    return near && REPL_WRITES.test(input.code) ? "record" : null;
+  }
+  if (typeof input.command !== "string") return null;
+  if (names(input.command, dirs.keys, dirs.home)) return "key";
+  const quiet = input.command.replace(/\d?>&\d|\d?>\s*\/dev\/null/g, " ");
+  return names(input.command, dirs.approvals, dirs.home) && WRITES.test(quiet) ? "record" : null;
+}
 function approvalGuardHit(toolName, toolInput, cwd, dirs) {
   const input = toolInput ?? {};
   if (typeof toolName !== "string") return null;
+  scriptBase.cwd = cwd;
+  scriptBase.home = dirs.home;
+  if (process.env.MAESTRO_WORKER_RUNTIME?.trim().toLowerCase() === "docker" && (toolName === "REPL" || SHELL_TOOLS.has(toolName)) && containerProtections(dirs).holds)
+    return pathOnlyHit(toolName, input, dirs);
   if (toolName === "REPL") {
     return typeof input.code === "string" ? replGuardHit(input.code, dirs) : null;
   }
@@ -3007,12 +4257,13 @@ var GUARD_REASONS = {
   command: "only the epic's manager session runs `maestro-epic.cjs approve` or `approval-escalate`; a worker asks with `approval-request`",
   dynamic: "this REPL code writes a file or starts a process using a path, program or command built at run time (concatenation, `path.join`, the home directory, decoding, `eval`), so it cannot be checked against the approvals and the key. Rewrite the call with literal paths and strings written out in full (no `path.join`, `os.homedir()`, `+` or decoding), or use the Read, Edit and Write tools. Read-only snippets with literal or built paths are not affected"
 };
-function approvalGuardReason(hit) {
-  return `Maestro approval guard: ${GUARD_REASONS[hit]}. Do not work around this.`;
+function approvalGuardReason(hit, note = "") {
+  return `Maestro approval guard: ${GUARD_REASONS[hit]}. Do not work around this.${note ? ` ${note}` : ""}`;
 }
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   APPROVAL_STOPS,
+  CHANNELS_BLOCKED_FILE,
   DEFAULT_SPAWN_CAP,
   EPICS_DIR,
   ESCALATION_REASONS,
@@ -3024,8 +4275,11 @@ function approvalGuardReason(hit) {
   WATCH_DEFAULT_SECONDS,
   WATCH_MAX_SECONDS,
   WORKER_BASE_ENV,
+  acknowledgeMergeRequestReports,
   acknowledgeReport,
+  addOpenClosedManagerAlways,
   addWorker,
+  answerMessage,
   approvalFile,
   approvalGuardHit,
   approvalGuardReason,
@@ -3040,13 +4294,18 @@ function approvalGuardReason(hit) {
   checkApproval,
   checkNoteRoute,
   checkReportCommit,
+  checkWorkerQuestion,
   classifyApprovalPrompt,
   classifyEscalation,
   classifyGitOperation,
+  clearChannelsBlocked,
   clearManagerUnreachable,
+  containerProtections,
   createEpic,
   currentLaunchSettings,
   declaresDone,
+  deliverToWorker,
+  deliveryReport,
   deliveryWords,
   ensureSigningKey,
   epicDirFor,
@@ -3058,13 +4317,17 @@ function approvalGuardReason(hit) {
   formatBoundary,
   formatEpic,
   formatInboxEntry,
+  formatOpenManagerPlan,
   formatReady,
   gateManagerApproval,
+  herdrPaneRunner,
   inboxPointer,
   isConfigSurface,
   isContainerWorker,
   isEscalationQuestion,
   isEscalationReason,
+  isManagerSessionLive,
+  isMergeRequestReport,
   isReviewVerdict,
   isValidEpicSlug,
   isValidPaneId,
@@ -3076,17 +4339,29 @@ function approvalGuardReason(hit) {
   listEpics,
   managerApprovalApplies,
   managerApprovalForTask,
+  managerMessageLine,
   markManagerUnreachable,
+  mergeOutcomeMessage,
   newInboxAnnouncements,
+  newInboxViews,
   noStopCommitReason,
   normalizeStop,
+  openManagerPlan,
+  openPolicyFor,
   parseEscalationAnswer,
+  parseEscalationAnswers,
   prefilledMarkedAnswer,
   projectKeyFor,
+  questionDeliveryWords,
   questionNamesCommit,
+  questionStatus,
+  questionsGoToManager,
+  readChannelsBlocked,
   readEpicState,
   readPendingEscalation,
   readyTasks,
+  recordAnswer,
+  recordChannelsBlocked,
   recordEpicBase,
   recordReviewVerdict,
   recordUserAnswer,
@@ -3107,11 +4382,18 @@ function approvalGuardReason(hit) {
   stopCommitFor,
   taskClaimName,
   taskStatusOf,
+  textChecksNote,
   unacknowledgedReports,
   unlinkTasks,
+  verdictMessage,
   verifyApprovalSignature,
+  waitingInboxCount,
+  waitingInboxViews,
+  watchEndLine,
   workerNameFor,
+  workerQuestionRefusal,
   writeNote,
+  writeQuestion,
   writeReport,
   writeReviewRequest
 });

@@ -24,6 +24,7 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 var maestro_seed_exports = {};
 __export(maestro_seed_exports, {
   MAESTRO_CONFIG_FILE: () => MAESTRO_CONFIG_FILE,
+  SCRIBE_TEST_FOLLOWUP_LABEL: () => SCRIBE_TEST_FOLLOWUP_LABEL,
   defaultSkillLists: () => defaultSkillLists,
   defaultV3Config: () => defaultV3Config,
   maestroConfigRefusal: () => maestroConfigRefusal,
@@ -530,6 +531,7 @@ function maestroConfigRefusal(raw) {
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   MAESTRO_CONFIG_FILE,
+  SCRIBE_TEST_FOLLOWUP_LABEL,
   defaultSkillLists,
   defaultV3Config,
   maestroConfigRefusal,

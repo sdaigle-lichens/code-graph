@@ -272,13 +272,18 @@ function assertFreshShared(file, what) {
 // file cannot be, so its `## Blocked by` is compared with the tracker's entry: a disagreement means
 // the container's copy is stale (or the file was edited since the host's last sync), and rewriting
 // the tracker from it would record the wrong dependencies.
-function assertFreshStatus(projectDir) {
+// `221`: with `only` (a task filename) just that task's body is checked: marking one task done must
+// not be blocked by another task the host edited meanwhile, since markDone then carries every other
+// task's blockers from the tracker instead of re-reading its file.
+function assertFreshStatus(projectDir, only) {
   if (!inContainerWorker()) return;
   assertFreshShared(statusPath(projectDir), "the task tracker (status.json)");
   // `200`: any task body that differs from what the host last stamped, not only its `## Blocked by`
-  for (const f of taskBodyFiles(tasksDir(projectDir))) assertFreshShared(f, `the task file ${path.basename(f)}`);
+  const bodies = taskBodyFiles(tasksDir(projectDir)).filter((f) => !only || path.basename(f) === only);
+  for (const f of bodies) assertFreshShared(f, `the task file ${path.basename(f)}`);
   const previous = readStatus(projectDir);
   for (const filename of listTaskFiles(projectDir)) {
+    if (only && filename !== only) continue;
     const entry = previous[filename];
     if (!entry || !Array.isArray(entry.blockedBy)) continue;
     let content = "";
@@ -358,7 +363,7 @@ function unmergedSetFrom(statusMap, doneSet) {
 //     otherwise `blocked`.
 // Entries for files that no longer exist are dropped. New files appear as
 // ready/blocked. Pure single pass — readiness depends only on the done-set.
-function buildStatusMap(projectDir, doneSet, previous = {}, newlyUnmerged = new Set()) {
+function buildStatusMap(projectDir, doneSet, previous = {}, newlyUnmerged = new Set(), only = null) {
   const files = listTaskFiles(projectDir);
   const fileSet = new Set(files);
   const unmerged = unmergedSetFrom(previous, doneSet);
@@ -367,12 +372,15 @@ function buildStatusMap(projectDir, doneSet, previous = {}, newlyUnmerged = new 
   const out = {};
   for (const filename of files) {
     let content = "";
-    try {
-      content = fs.readFileSync(path.join(tasksDir(projectDir), filename), "utf8");
-    } catch {
-      content = "";
+    const carried = only && filename !== only && previous[filename] && Array.isArray(previous[filename].blockedBy);
+    if (!carried) {
+      try {
+        content = fs.readFileSync(path.join(tasksDir(projectDir), filename), "utf8");
+      } catch {
+        content = "";
+      }
     }
-    const blockedBy = parseBlockedBy(content);
+    const blockedBy = carried ? previous[filename].blockedBy : parseBlockedBy(content);
     const epic = previous[filename] && previous[filename].epic;
     let status;
     if (doneSet.has(filename)) {
@@ -411,13 +419,13 @@ function sync(projectDir) {
 // changed since the last write. `opts.unmerged` (`146`) records that the task ran in a worktree
 // whose branch is not merged yet. Returns { map, marked, known }.
 function markDone(projectDir, filename, opts = {}) {
-  assertFreshStatus(projectDir);
+  assertFreshStatus(projectDir, filename);
   const previous = readStatus(projectDir);
   const doneSet = doneSetFrom(previous);
   const known = listTaskFiles(projectDir).includes(filename);
   if (known) doneSet.add(filename);
   const newly = new Set(known && opts.unmerged ? [filename] : []);
-  const map = writeStatus(projectDir, buildStatusMap(projectDir, doneSet, previous, newly));
+  const map = writeStatus(projectDir, buildStatusMap(projectDir, doneSet, previous, newly, inContainerWorker() ? filename : null));
   return { map, marked: known, known };
 }
 

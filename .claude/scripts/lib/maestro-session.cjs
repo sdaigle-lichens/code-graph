@@ -129,6 +129,7 @@ __export(maestro_session_exports, {
   ensureSessionsRoot: () => ensureSessionsRoot,
   entranceRoleFor: () => entranceRoleFor,
   expectedLoopbackPayloads: () => expectedLoopbackPayloads,
+  fallbackDeliveries: () => fallbackDeliveries,
   foldRun: () => foldRun,
   formatExcludedProvision: () => formatExcludedProvision,
   formatIgnoredNotice: () => formatIgnoredNotice,
@@ -213,6 +214,7 @@ __export(maestro_session_exports, {
   parseTracker: () => parseTracker,
   pathsChangedBetween: () => pathsChangedBetween,
   pathsRebaseRewrites: () => pathsRebaseRewrites,
+  payloadDeliveredAfter: () => payloadDeliveredAfter,
   payloadRequirement: () => payloadRequirement,
   payloadRoutes: () => payloadRoutes,
   payloadWrittenSince: () => payloadWrittenSince,
@@ -536,8 +538,8 @@ function sessionDirsFor(claudeDir, sessionId) {
   const paths = sessionPathsFor(claudeDir, sessionId);
   if (!paths || !isValidSessionId(sessionId)) return [];
   const dirs = [paths.dir];
-  const own = import_node_path.default.join(sessionsRoot(claudeDir), sessionId);
-  if (own !== paths.dir) dirs.push(own);
+  const own2 = import_node_path.default.join(sessionsRoot(claudeDir), sessionId);
+  if (own2 !== paths.dir) dirs.push(own2);
   else {
     try {
       const state = JSON.parse(import_node_fs.default.readFileSync(paths.state, "utf8"));
@@ -1174,11 +1176,11 @@ function sweep(projectDir, opts = {}) {
   const ageCapMs = opts.ageCapMs ?? CHANNEL_AGE_CAP_MS;
   const removed = [];
   const root = channelsRoot(projectDir);
-  const own = isChannelScope(opts.scope) && !isResumableEnd(opts.reason) ? opts.scope : null;
+  const own2 = isChannelScope(opts.scope) && !isResumableEnd(opts.reason) ? opts.scope : null;
   for (const name of listDirs(root)) {
     const dir = import_node_path5.default.join(root, name);
     if (isChannelScope(name)) {
-      sweepConsumed(import_node_path5.default.join(dir, CONSUMED_DIR_NAME), now, ageCapMs, name === own, removed);
+      sweepConsumed(import_node_path5.default.join(dir, CONSUMED_DIR_NAME), now, ageCapMs, name === own2, removed);
       for (const receiver of listDirs(dir)) {
         const laneDir = import_node_path5.default.join(dir, receiver);
         sweepFiles(laneDir, now, ageCapMs, false, removed);
@@ -1613,6 +1615,7 @@ var REVIEWER_TO_SCRIBE = `\`\`\`json
 }
 \`\`\``;
 var REVIEWER_TO_TEST = '```json\n{\n  "failing_tests": ["<test name \u2014 failure reason>"],\n  "missing_coverage": ["<endpoint or behavior that lacks a test>"]\n}\n```';
+var SCRIBE_TO_TEST = '```json\n{\n  "test_edits_needed": ["<file:line - the exact test edit (a pin to widen or update) and the documentation change that requires it>"],\n  "documentation_files_changed": ["<list, or \'none\'>"],\n  "first_request_this_run": "<true; the scribe asks for a test edit at most once per run, so a second need is reported as a known gap instead>"\n}\n```';
 var TEST_TO_BACKEND = '```json\n{\n  "failing_tests": ["<test name \u2014 behavior it expects>"],\n  "test_files_added": ["<list, or \'none\'>"],\n  "implementation_targets": ["<endpoint/function the backend must implement>"],\n  "how_to_run": ["<command to run the failing tests, or \'none\'>"]\n}\n```';
 var TEST_TO_FRONTEND = '```json\n{\n  "failing_tests": ["<test name \u2014 behavior it expects>"],\n  "test_files_added": ["<list, or \'none\'>"],\n  "implementation_targets": ["<component/page the frontend must implement>"],\n  "how_to_run": ["<command to run the failing tests, or \'none\'>"]\n}\n```';
 var TEST_TO_REVIEWER_V2 = `\`\`\`json
@@ -1702,6 +1705,7 @@ var SEED_HANDOFFS = {
   "reviewer/refactor": REVIEWER_TO_REFACTOR,
   "reviewer/scribe": REVIEWER_TO_SCRIBE,
   "reviewer/test": REVIEWER_TO_TEST,
+  "scribe/test": SCRIBE_TO_TEST,
   "test/backend": TEST_TO_BACKEND,
   "test/frontend": TEST_TO_FRONTEND,
   "test/reviewer": TEST_TO_REVIEWER
@@ -2076,7 +2080,7 @@ var CODE_EXEC = /\beval\s*\(|\bnew\s+Function\b|\bFunction\s*\(|\bvm\s*\.\s*(?:r
 var PROCESS_START = /\bchild_process\b|\bexec(?:Sync|File|FileSync)?\s*\(|\bspawn(?:Sync)?\s*\(|\bfork\s*\(/;
 var EMPTY_JOIN = /\.join\s*\(\s*(['"`])\1\s*\)/;
 var BUILT = /\$\{|['"`]\s*\+|\+\s*['"`]|\b(?:path\s*\.\s*)?(?:join|resolve)\s*\(|\.join\s*\(\s*['"`]{2}\s*\)/;
-var SENSITIVE_HINT = /\.config|[\\/](?:keys|approvals)\b|\b(?:keys|approvals)[\\/]|approv|signing|maestro-(?:e|h)|APPROVALS_DIR/i;
+var SENSITIVE_HINT = /\.config|[\\/](?:keys|approvals)\b|\b(?:keys|approvals)[\\/]|\bapprovals\b|signing|maestro-(?:e|h)|APPROVALS_DIR/i;
 var SAFE_GIT = /^\s+(?:-\S+\s+)*(?:status|log|diff|show|rev-parse|rev-list|branch|ls-files|ls-tree|cat-file|describe|blame|grep|remote|config\s+--get|worktree\s+list|stash\s+list|merge-base|fetch|add)(?![\w-])/;
 function joinLiterals(code) {
   return code.replace(/['"`]\s*\+\s*['"`]/g, "").replace(/['"`]/g, "");
@@ -2093,6 +2097,774 @@ function replCannotBeJudged(code) {
   const folded = joinLiterals(code).replace(/\s*\+\s*/g, "");
   return [...folded.matchAll(/\bgit\b/g)].some((m) => !SAFE_GIT.test(folded.slice((m.index ?? 0) + 3)));
 }
+var HARMLESS_REDIRECT = /(?:\d?>\s*\/dev\/null|&>\s*\/dev\/null|\d>&\d)(?![\w/.])/y;
+var CONSOLE_REPORTERS = /* @__PURE__ */ new Set(["default", "verbose", "dot", "tap", "basic"]);
+var VALUE = {
+  path: (v) => pathOk(v),
+  num: (v) => /^\d+$/.test(v),
+  word: (v) => /^[\w@.:,/+=%-]+$/.test(v) && !v.startsWith("-"),
+  text: (v) => !v.startsWith("-"),
+  glob: (v) => /^[\w@.+%,*?-]+$/.test(v) && !v.startsWith("-"),
+  range: (v) => /^\d+(?:,\d+)?$/.test(v),
+  vreporter: (v) => v.split(",").every((r) => CONSOLE_REPORTERS.has(r) || r === "json"),
+  reporter: (v) => v.split(",").every((r) => CONSOLE_REPORTERS.has(r)),
+  fmt: (v) => ["stylish", "compact", "unix", "json"].includes(v)
+};
+var own = (o, k) => o !== void 0 && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : void 0;
+var LANE = /(?:^|\/)\.claude(?!\/(?:skills|rules|agents|commands|maestro-tasks)(?:\/|$)|\/maestro\.json$)/i;
+var noLane = (p) => !LANE.test(p) && p.split("/").every((s) => !/[*?]/.test(s) || !s.startsWith("."));
+function pathOk(p) {
+  return /^[\w@/.+=%,:*?-]+$/.test(p) && !p.startsWith("-") && !p.split("/").includes("..") && noLane(p);
+}
+function operandOk(ops, a) {
+  if (Array.isArray(ops)) return ops.includes(a);
+  if (ops === "paths") return pathOk(a);
+  if (ops === "text") return !a.startsWith("-") && !/[[\]{}]/.test(a) && noLane(a);
+  return ops === "any";
+}
+function fits(tpl, args) {
+  let pattern = tpl.pattern === true;
+  let operands = 0;
+  let afterDashes = false;
+  for (let k = 0; k < args.length; k += 1) {
+    const a = args[k];
+    if (!afterDashes) {
+      if (a === "--") {
+        if (!tpl.dashdash) return false;
+        afterDashes = true;
+        continue;
+      }
+      if (tpl.flags?.includes(a) || tpl.flags?.includes("-N") && /^-\d+$/.test(a)) continue;
+      const eq = a.indexOf("=");
+      const named = eq > 2 && a.startsWith("--") ? a.slice(0, eq) : a;
+      const kind = own(tpl.values, named);
+      if (kind !== void 0) {
+        const v = named === a ? args[k += 1] : a.slice(eq + 1);
+        if (v === void 0 || !VALUE[kind](v)) return false;
+        if (named === "-e") pattern = false;
+        continue;
+      }
+      const glued = /^(-[A-Za-z])(\d+)$/.exec(a);
+      if (glued && own(tpl.values, glued[1]) === "num") continue;
+      const letters = /^-[A-Za-z]{2,}$/.test(a) ? a.slice(1).split("") : [];
+      if (letters.length > 0 && letters.every((l) => tpl.flags?.includes("-".concat(l)))) continue;
+      if (a.startsWith("-") && tpl.ops !== "any") return false;
+    }
+    operands += 1;
+    if (pattern && !afterDashes) {
+      pattern = false;
+      if (a.startsWith("-")) return false;
+    } else if (!operandOk(tpl.ops, a)) return false;
+  }
+  if (tpl.max !== void 0 && operands > tpl.max) return false;
+  if (tpl.need && !tpl.need.some((f) => args.includes(f))) return false;
+  return !(tpl.listOnly && operands > 0 && !args.some((a) => a === "--list" || a === "-l"));
+}
+var CHECK_RECIPES = ["test", "lint", "typecheck", "check", "verify"];
+var SCRIPTS = new Set(CHECK_RECIPES);
+var TOOLS = {
+  vitest: {
+    flags: ["--silent", "--no-color", "--run"],
+    values: { "--reporter": "vreporter", "--project": "word", "-t": "text", "--testNamePattern": "text" },
+    ops: "paths"
+  },
+  eslint: {
+    flags: ["--quiet", "--no-warn-ignored", "--no-color", "--color"],
+    values: { "--max-warnings": "num", "--format": "fmt", "-f": "fmt" },
+    ops: "paths"
+  },
+  prettier: {
+    flags: ["--check", "-c", "--list-different", "-l", "--no-color", "--ignore-unknown"],
+    need: ["--check", "-c", "--list-different", "-l"],
+    ops: "paths"
+  },
+  tsc: {
+    flags: ["--noEmit", "--skipLibCheck"],
+    values: { "-p": "path", "--project": "path" },
+    need: ["--noEmit"],
+    ops: []
+  },
+  turbo: { values: { "--filter": "word" }, ops: ["run", ...CHECK_RECIPES] }
+};
+var JUST = {
+  flags: ["--list", "-l", "--summary", "--dry-run", "-n", "--evaluate"],
+  values: { "--justfile": "path", "-f": "path", "--working-directory": "path", "-d": "path" },
+  ops: CHECK_RECIPES
+};
+var PKG_SCRIPT = { ops: "paths" };
+var PKG_AFTER = {
+  flags: ["--silent", "--no-color", "--run", "--quiet"],
+  values: { "--reporter": "reporter" },
+  ops: "paths"
+};
+var GIT_REV = [
+  "--stat",
+  "--shortstat",
+  "--numstat",
+  "--name-only",
+  "--name-status",
+  "--no-color",
+  "--summary",
+  "-p",
+  "--patch"
+];
+var GIT = {
+  status: { flags: ["-s", "--short", "-b", "--branch", "--porcelain"], ops: "text", dashdash: true },
+  diff: {
+    flags: [
+      ...GIT_REV,
+      "--cached",
+      "--staged",
+      "-w",
+      "--ignore-all-space",
+      "--check",
+      "--no-ext-diff",
+      "--minimal",
+      "--word-diff"
+    ],
+    values: { "-U": "num", "--unified": "num", "--diff-filter": "word", "--word-diff": "word" },
+    ops: "text",
+    dashdash: true
+  },
+  log: {
+    flags: [
+      ...GIT_REV,
+      "-N",
+      "--oneline",
+      "--graph",
+      "--decorate",
+      "--no-decorate",
+      "--all",
+      "--no-merges",
+      "--merges",
+      "--reverse",
+      "--abbrev-commit",
+      "--first-parent",
+      "--follow"
+    ],
+    values: {
+      "-n": "num",
+      "--max-count": "num",
+      "--format": "text",
+      "--pretty": "text",
+      "--since": "text",
+      "--until": "text",
+      "--author": "text",
+      "--grep": "text",
+      "--diff-filter": "word",
+      "--date": "word",
+      "-S": "text",
+      "-G": "text"
+    },
+    ops: "text",
+    dashdash: true
+  },
+  show: {
+    flags: [...GIT_REV, "--oneline", "--no-patch", "-s"],
+    values: { "--format": "text", "--pretty": "text" },
+    ops: "text",
+    dashdash: true
+  },
+  "rev-parse": {
+    flags: [
+      "--show-toplevel",
+      "--abbrev-ref",
+      "--short",
+      "--verify",
+      "--git-dir",
+      "--is-inside-work-tree",
+      "--show-prefix",
+      "--symbolic-full-name",
+      "--git-common-dir",
+      "--absolute-git-dir"
+    ],
+    ops: "text"
+  },
+  branch: {
+    flags: ["-a", "-r", "-v", "-vv", "--all", "--remotes", "--list", "-l", "--show-current"],
+    values: { "--contains": "text", "--merged": "text", "--no-merged": "text", "--points-at": "text" },
+    ops: "text",
+    listOnly: true
+  },
+  "ls-files": {
+    flags: [
+      "-m",
+      "-o",
+      "-d",
+      "-s",
+      "-c",
+      "--cached",
+      "--others",
+      "--modified",
+      "--deleted",
+      "--stage",
+      "--exclude-standard",
+      "--full-name",
+      "--error-unmatch"
+    ],
+    ops: "text",
+    dashdash: true
+  },
+  grep: {
+    flags: ["-n", "-i", "-l", "-L", "-c", "-w", "-v", "-E", "-F", "-P", "-I", "-h", "-H", "-o", "-q", "--no-color"],
+    values: { "-e": "text", "-A": "num", "-B": "num", "-C": "num", "-m": "num", "--max-count": "num" },
+    pattern: true,
+    ops: "text",
+    dashdash: true
+  },
+  blame: {
+    flags: ["-w", "-s", "-e", "-l", "--porcelain", "--line-porcelain"],
+    values: { "-L": "range" },
+    ops: "text",
+    dashdash: true
+  },
+  "ls-tree": { flags: ["-r", "-d", "-l", "--name-only", "--full-name"], ops: "text" },
+  "cat-file": { flags: ["-p", "-t", "-s", "-e"], ops: "text" },
+  "merge-base": { flags: ["--is-ancestor", "--fork-point", "--all"], ops: "text" },
+  "rev-list": {
+    flags: ["--count", "--reverse", "--no-merges", "--all", "--oneline"],
+    values: { "-n": "num", "--max-count": "num" },
+    ops: "text",
+    dashdash: true
+  },
+  "stash list": { flags: ["--stat"], ops: [] },
+  "stash show": { flags: ["--stat", "-p"], ops: "text" },
+  "worktree list": { flags: ["--porcelain"], ops: [] },
+  remote: { flags: ["-v"], ops: [] }
+};
+function gitFits(args) {
+  let i = 0;
+  while (args[i]?.startsWith("-")) {
+    const a = args[i];
+    if (a === "-C" && args[i + 1] !== void 0 && pathOk(args[i + 1])) i += 2;
+    else if (a === "--no-pager" || a === "--no-optional-locks" || a === "-P") i += 1;
+    else return false;
+  }
+  const sub = args[i];
+  if (!sub) return false;
+  const two = own(GIT, sub.concat(" ", args[i + 1] ?? ""));
+  if (two) return fits(two, args.slice(i + 2));
+  const one = own(GIT, sub);
+  return one !== void 0 && fits(one, args.slice(i + 1));
+}
+var GREP_FLAGS = ["-n", "-i", "-c", "-l", "-L", "-w", "-v", "-F", "-H", "-h", "-o", "-q", "-s", "-x", "-I"];
+var GREP = {
+  flags: [...GREP_FLAGS, "-E", "-r", "-R"],
+  values: {
+    "-e": "text",
+    "-A": "num",
+    "-B": "num",
+    "-C": "num",
+    "-m": "num",
+    "--include": "glob",
+    "--exclude": "glob",
+    "--exclude-dir": "glob"
+  },
+  pattern: true,
+  ops: "paths"
+};
+var READ = {
+  cat: { flags: ["-n", "-b", "-s", "-A", "-E", "-T"], ops: "paths" },
+  head: { flags: ["-N"], values: { "-n": "num", "-c": "num" }, ops: "paths" },
+  tail: { flags: ["-N"], values: { "-n": "num", "-c": "num" }, ops: "paths" },
+  ls: { flags: ["-l", "-a", "-A", "-1", "-h", "-R", "-d", "-t", "-S", "-r", "-F"], ops: "paths" },
+  wc: { flags: ["-l", "-w", "-c", "-m"], ops: "paths" },
+  grep: GREP,
+  egrep: GREP,
+  fgrep: GREP,
+  rg: {
+    flags: [...GREP_FLAGS, "-S", "-N", "-U", "--no-heading", "--files", "--hidden", "--no-line-number"],
+    values: {
+      "-e": "text",
+      "-A": "num",
+      "-B": "num",
+      "-C": "num",
+      "-m": "num",
+      "-g": "text",
+      "--glob": "text",
+      "-t": "word",
+      "--type": "word"
+    },
+    pattern: true,
+    ops: "paths"
+  },
+  sort: {
+    flags: ["-n", "-r", "-u", "-f", "-h", "-V", "-b", "-s"],
+    values: { "-k": "word", "-t": "word" },
+    ops: "paths"
+  },
+  uniq: { flags: ["-c", "-d", "-u", "-i"], ops: "paths", max: 1 },
+  find: {
+    flags: ["-print", "-empty", "-o", "-a", "-not", "!", "(", ")"],
+    values: {
+      "-name": "text",
+      "-iname": "text",
+      "-path": "text",
+      "-ipath": "text",
+      "-type": "word",
+      "-maxdepth": "num",
+      "-mindepth": "num",
+      "-newer": "path"
+    },
+    ops: "paths"
+  },
+  echo: { flags: ["-n"], ops: "any" },
+  printf: { ops: "any" },
+  pwd: { ops: [] },
+  true: { ops: [] },
+  false: { ops: [] },
+  sleep: { ops: "any" },
+  test: { ops: "any" },
+  "[": { ops: "any" },
+  diff: { flags: ["-u", "-q", "-r", "-w", "-b"], ops: "paths" },
+  stat: { flags: ["-L"], values: { "-c": "text" }, ops: "paths" },
+  file: { flags: ["-b", "-i", "-L"], ops: "paths" },
+  which: { flags: ["-a"], ops: "text" },
+  tr: { flags: ["-d", "-s", "-c"], ops: "any" },
+  cut: { values: { "-d": "text", "-f": "word", "-c": "word" }, ops: "paths" },
+  nl: { ops: "paths" },
+  basename: { ops: "text" },
+  dirname: { ops: "text" },
+  realpath: { flags: ["-e", "-m", "-s", "-q"], ops: "text" },
+  uname: { flags: ["-s", "-n", "-r", "-m", "-a", "-o", "-p", "-v"], ops: [] },
+  date: { flags: ["-u", "-R", "-I"], ops: "text" },
+  du: { flags: ["-h", "-s", "-a", "-c", "-k"], values: { "-d": "num", "--max-depth": "num" }, ops: "paths" },
+  df: { flags: ["-h", "-k", "-T"], ops: "paths" }
+};
+function toolFits(program, args) {
+  const bare = program?.startsWith("node_modules/.bin/") ? program.slice(18) : program;
+  const tpl = bare === void 0 || bare.includes("/") ? void 0 : own(TOOLS, bare);
+  return tpl !== void 0 && fits(tpl, args);
+}
+function packageRunFits(args) {
+  let i = 0;
+  while (args[i]?.startsWith("-")) {
+    const a = args[i];
+    const v = args[i + 1];
+    if ((a === "--filter" || a === "-F") && v !== void 0 && VALUE.word?.(v)) i += 2;
+    else if ((a === "--dir" || a === "-C") && v !== void 0 && pathOk(v)) i += 2;
+    else return false;
+  }
+  let sub = args[i];
+  if (sub === "run" || sub === "run-script") sub = args[i += 1];
+  if (sub === "exec") return toolFits(args[i + 1], args.slice(i + 2));
+  if (sub === void 0) return false;
+  if (!SCRIPTS.has(sub)) return toolFits(sub, args.slice(i + 1));
+  const rest = args.slice(i + 1);
+  const cut = rest.indexOf("--");
+  const after = cut < 0 ? [] : rest.slice(cut + 1);
+  return fits(PKG_SCRIPT, rest.slice(0, cut < 0 ? rest.length : cut)) && fits(PKG_AFTER, after);
+}
+function sedFits(args) {
+  let k = 0;
+  let quiet = false;
+  for (; k < args.length; k += 1) {
+    const a = args[k];
+    if (a === "-n" || a === "--quiet" || a === "--silent") quiet = true;
+    else if (a !== "-s") break;
+  }
+  return quiet && /^(?:\d+|\$)(?:,(?:\d+|\$))?p$/.test(args[k] ?? "") && args.slice(k + 1).every(pathOk);
+}
+function commandFits(program, args) {
+  if (program === "git") return gitFits(args);
+  if (program === "pnpm" || program === "npm" || program === "yarn") return packageRunFits(args);
+  if (program === "just") return fits(JUST, args);
+  if (program === "sed") return sedFits(args);
+  if (program.startsWith("node_modules/.bin/") || own(TOOLS, program)) return toolFits(program, args);
+  const tpl = own(READ, program);
+  return tpl !== void 0 && fits(tpl, args);
+}
+function shellSegments(cmd) {
+  const segs = [];
+  let words = [];
+  let cur = null;
+  const endWord = () => {
+    if (cur !== null) words.push(cur);
+    cur = null;
+  };
+  const endSeg = () => {
+    endWord();
+    if (words.length > 0) segs.push(words);
+    words = [];
+  };
+  let i = 0;
+  while (i < cmd.length) {
+    const c = cmd.charAt(i);
+    HARMLESS_REDIRECT.lastIndex = i;
+    if (cur === null && HARMLESS_REDIRECT.test(cmd)) {
+      i = HARMLESS_REDIRECT.lastIndex;
+    } else if (c === "'") {
+      const j = cmd.indexOf("'", i + 1);
+      if (j < 0) return null;
+      cur = (cur ?? "").concat(cmd.slice(i + 1, j));
+      i = j + 1;
+    } else if (c === '"') {
+      let j = i + 1;
+      let s = "";
+      while (j < cmd.length && cmd.charAt(j) !== '"') {
+        const d = cmd.charAt(j);
+        if (d === BACKSLASH || d === "$" || d === TICK) return null;
+        s = s.concat(d);
+        j += 1;
+      }
+      if (j >= cmd.length) return null;
+      cur = (cur ?? "").concat(s);
+      i = j + 1;
+    } else if (c === " " || c === "	") {
+      endWord();
+      i += 1;
+    } else if (c === NEWLINE || c === ";" || c === "|" || c === "&") {
+      endSeg();
+      i += 1;
+    } else {
+      if (c < " " || "<>(){}$".includes(c) || c === TICK || c === BACKSLASH || c === "#" && cur === null) return null;
+      cur = (cur ?? "").concat(c);
+      i += 1;
+    }
+  }
+  endSeg();
+  return segs;
+}
+function shellCommandIsReadOnly(command) {
+  const segs = shellSegments(command);
+  if (!segs || segs.length === 0) return false;
+  return segs.every(([program, ...args]) => program !== void 0 && commandFits(program, args));
+}
+var Unreadable = class extends Error {
+};
+var TICK = String.fromCharCode(96);
+var BACKSLASH = String.fromCharCode(92);
+var NEWLINE = String.fromCharCode(10);
+var PUNCT = "(){}[];:,.?!~%^&|*<>=+-";
+var KEYWORDS = /* @__PURE__ */ new Set([
+  "const",
+  "let",
+  "await",
+  "async",
+  "return",
+  "if",
+  "else",
+  "for",
+  "of",
+  "in",
+  "while",
+  "do",
+  "break",
+  "continue",
+  "try",
+  "catch",
+  "finally",
+  "throw",
+  "typeof",
+  "void",
+  "true",
+  "false",
+  "null"
+]);
+var VALUE_GLOBALS = /* @__PURE__ */ new Set([
+  "undefined",
+  "NaN",
+  "Infinity",
+  "Number",
+  "String",
+  "Boolean",
+  "parseInt",
+  "parseFloat",
+  "isNaN"
+]);
+var TOOL_NAMES = /* @__PURE__ */ new Set(["Bash", "Write", "Edit", "MultiEdit", "Read", "Grep", "Glob", "Poll"]);
+var HELPER_CALLS = /* @__PURE__ */ new Set(["log", "preview", "sleep"]);
+var NAMESPACES = {
+  Object: ["keys", "values", "entries", "fromEntries", "assign"],
+  Array: ["isArray", "from", "of"],
+  JSON: ["parse", "stringify"],
+  Promise: ["all", "allSettled", "race", "resolve", "reject"],
+  Math: ["abs", "ceil", "floor", "max", "min", "round", "pow", "sign", "sqrt", "trunc"],
+  console: ["log", "error", "warn", "info"],
+  Date: ["now"],
+  fs: ["readFileSync", "readdirSync", "existsSync", "statSync"]
+};
+var NEW_OK = /* @__PURE__ */ new Set(["Date", "Set", "Map", "Array", "Error"]);
+var REFLECTIVE = /* @__PURE__ */ new Set(["constructor", "prototype", "call", "apply", "bind", "caller", "callee", "arguments"]);
+var BASH_KEYS = /* @__PURE__ */ new Set(["command", "description", "timeout"]);
+var REFUSE_TEMPLATE = "it uses <WHAT>, which a channel-only snippet may not reach, since it can reach code that writes a file or starts a process no guard judges. Use tools.Bash with a literal read-only command, tools.Write for your own channel file, or plain code on data";
+function refuse(what) {
+  return REFUSE_TEMPLATE.replace("<WHAT>", () => JSON.stringify(what));
+}
+var isIdStart = (c) => /[A-Za-z_$]/.test(c) || c.charCodeAt(0) > 127;
+var isIdPart = (c) => /[0-9A-Za-z_$]/.test(c) || c.charCodeAt(0) > 127;
+var isDigit = (c) => c >= "0" && c <= "9";
+function tokenize(code) {
+  let i = 0;
+  const scan = (out2, inExpr) => {
+    let depth = 0;
+    while (i < code.length) {
+      const c = code.charAt(i);
+      const next = code.charAt(i + 1);
+      if (c === " " || c === NEWLINE || c === "	" || c === "\r") {
+        i += 1;
+      } else if (c === "/" && next === "/") {
+        const end = code.indexOf(NEWLINE, i);
+        i = end < 0 ? code.length : end;
+      } else if (c === "/" && next === "*") {
+        const end = code.indexOf("*/", i + 2);
+        if (end < 0) throw new Unreadable("it has an unterminated comment");
+        i = end + 2;
+      } else if (c === "/") {
+        const prev = out2[out2.length - 1];
+        const isWord = prev?.k === "id" && !KEYWORDS.has(prev.v);
+        const isLiteral = prev?.k === "id" && ["true", "false", "null"].includes(prev.v);
+        if (prev && (prev.k === "num" || prev.k === "str" || isWord || isLiteral || prev.v === "]")) {
+          out2.push({ k: "p", v: "/" });
+          i += 1;
+        } else if (!prev || prev.k === "id" || prev.k === "p" && ("(,=:[{!&|?;*%<>^~".includes(prev.v) || prev.v === "=>")) {
+          let j = i + 1;
+          let inClass = false;
+          for (; ; ) {
+            const ch = code.charAt(j);
+            if (j >= code.length || ch === NEWLINE || ch === "\r" || ch.charCodeAt(0) > 8231) {
+              throw new Unreadable("it has an unterminated regex literal");
+            }
+            if (ch === BACKSLASH) j += 1;
+            else if (ch === "[") inClass = true;
+            else if (ch === "]") inClass = false;
+            else if (ch === "/" && !inClass) break;
+            j += 1;
+          }
+          let k = j + 1;
+          while (k < code.length && isIdPart(code.charAt(k))) k += 1;
+          if (code.slice(j + 1, k).includes("v")) throw new Unreadable("it has a regex with the v flag");
+          out2.push({ k: "num", v: "/regex/" });
+          i = k;
+        } else {
+          throw new Unreadable(
+            "it has a slash after a bracket or sign that could be a regex or a division; put the value in a variable first"
+          );
+        }
+      } else if (c === "'" || c === '"') {
+        let j = i + 1;
+        while (j < code.length && code.charAt(j) !== c) {
+          if (code.charAt(j) === NEWLINE) throw new Unreadable("it has an unterminated string");
+          j += code.charAt(j) === BACKSLASH ? 2 : 1;
+        }
+        if (j >= code.length) throw new Unreadable("it has an unterminated string");
+        out2.push({ k: "str", v: code.slice(i + 1, j) });
+        i = j + 1;
+      } else if (c === TICK) {
+        const inner = [];
+        let dynamic = false;
+        let j = i + 1;
+        const start = j;
+        for (; ; ) {
+          if (j >= code.length) throw new Unreadable("it has an unterminated template string");
+          const ch = code.charAt(j);
+          if (ch === TICK) break;
+          if (ch === "$" && code.charAt(j + 1) === "{") {
+            dynamic = true;
+            i = j + 2;
+            inner.push({ k: "p", v: "(" });
+            scan(inner, true);
+            inner.push({ k: "p", v: ")" });
+            j = i;
+          } else {
+            j += ch === BACKSLASH ? 2 : 1;
+          }
+        }
+        out2.push({ k: "str", v: code.slice(start, j), dynamic }, ...inner);
+        i = j + 1;
+      } else if (isIdStart(c)) {
+        let j = i + 1;
+        while (j < code.length && isIdPart(code.charAt(j))) j += 1;
+        out2.push({ k: "id", v: code.slice(i, j) });
+        i = j;
+      } else if (isDigit(c) || c === "." && isDigit(next)) {
+        let j = i + 1;
+        while (j < code.length && (isIdPart(code.charAt(j)) || code.charAt(j) === ".")) j += 1;
+        out2.push({ k: "num", v: code.slice(i, j) });
+        i = j;
+      } else if (c === "." && next === "." && code.charAt(i + 2) === ".") {
+        out2.push({ k: "p", v: "..." });
+        i += 3;
+      } else if (c === "?" && next === "." && !isDigit(code.charAt(i + 2))) {
+        out2.push({ k: "p", v: "?." });
+        i += 2;
+      } else if (c === "=" && next === ">") {
+        out2.push({ k: "p", v: "=>" });
+        i += 2;
+      } else if (PUNCT.includes(c)) {
+        if (c === "}" && inExpr && depth === 0) {
+          i += 1;
+          return;
+        }
+        if (c === "{") depth += 1;
+        if (c === "}") depth -= 1;
+        out2.push({ k: "p", v: c });
+        i += 1;
+      } else {
+        throw new Unreadable("it has a character the guard cannot read");
+      }
+    }
+    if (inExpr) throw new Unreadable("it has an unterminated template expression");
+  };
+  const out = [];
+  scan(out, false);
+  return out;
+}
+var OPENERS = "([{";
+var CLOSERS = ")]}";
+function closeOf(toks, open) {
+  let depth = 0;
+  for (let k = open; k < toks.length; k += 1) {
+    const t = toks[k];
+    if (t.k !== "p") continue;
+    if (OPENERS.includes(t.v)) depth += 1;
+    if (CLOSERS.includes(t.v)) depth -= 1;
+    if (depth === 0) return k;
+  }
+  return -1;
+}
+function declaredNames(toks) {
+  const names = /* @__PURE__ */ new Set();
+  const bindings = (from, to) => {
+    for (let m = from; m < to; m += 1) {
+      const t = toks[m];
+      const before = toks[m - 1]?.v;
+      const after = toks[m + 1]?.v;
+      const bindsHere = before !== void 0 && ["(", ",", "{", "[", ":", "..."].includes(before);
+      if (t.k === "id" && bindsHere && ![":", ".", "(", "["].includes(after ?? "")) names.add(t.v);
+    }
+  };
+  toks.forEach((t, k) => {
+    const nextTok = toks[k + 1];
+    if (t.k === "id" && (t.v === "const" || t.v === "let") && nextTok) {
+      if (nextTok.k === "id") names.add(nextTok.v);
+      else if (nextTok.v === "{" || nextTok.v === "[") bindings(k + 2, closeOf(toks, k + 1));
+    } else if (t.v === "=>" && t.k === "p") {
+      const prev = toks[k - 1];
+      if (prev?.k === "id") names.add(prev.v);
+      else if (prev?.v === ")") {
+        let open = k - 1;
+        while (open >= 0 && closeOf(toks, open) !== k - 1) open -= 1;
+        if (open >= 0) bindings(open + 1, k - 1);
+      }
+    } else if (t.k === "id" && t.v === "catch" && nextTok?.v === "(") {
+      bindings(k + 2, closeOf(toks, k + 1));
+    }
+  });
+  return names;
+}
+var JS_ESCAPES = {
+  n: NEWLINE,
+  t: "	",
+  r: "\r",
+  b: "\b",
+  f: "\f",
+  v: "\v",
+  "\\": BACKSLASH,
+  "'": "'",
+  '"': '"',
+  $: "$"
+};
+JS_ESCAPES[TICK] = TICK;
+function plainCommand(raw) {
+  let out = "";
+  for (let j = 0; j < raw.length; j += 1) {
+    const c = raw.charAt(j);
+    if (c !== BACKSLASH) {
+      out = out.concat(c);
+      continue;
+    }
+    j += 1;
+    const e = raw.charAt(j);
+    if (e === "" || "0123456789xu\r\n".includes(e)) return null;
+    out = out.concat(own(JS_ESCAPES, e) ?? e);
+  }
+  return Array.from(out).some((ch) => ch.charCodeAt(0) === 0 || ch.charCodeAt(0) > 126) ? null : out;
+}
+function bashRefusal(toks, at) {
+  const bad = 'it calls Bash without naming the command as a literal object. Write tools.Bash({ command: "<one literal command>" })';
+  if (toks[at + 1]?.v !== "(" || toks[at + 2]?.v !== "{") return bad;
+  let command = null;
+  let k = at + 3;
+  while (toks[k] && toks[k]?.v !== "}") {
+    const key = toks[k];
+    const value = toks[k + 2];
+    const literal3 = value && (value.k === "num" || value.k === "str" && !value.dynamic || ["true", "false", "null"].includes(value.v));
+    if (key.k !== "id" && key.k !== "str" || toks[k + 1]?.v !== ":" || !literal3 || !BASH_KEYS.has(key.v)) return bad;
+    if (key.v === "command") command = value.k === "str" ? plainCommand(value.v) : null;
+    k += 3;
+    if (toks[k]?.v === ",") k += 1;
+  }
+  if (toks[k]?.v !== "}" || toks[k + 1]?.v !== ")") return bad;
+  if (command === null)
+    return "the command has an escape the guard does not decode (hex, unicode, a digit) or a non-ASCII character; write it as plain text";
+  if (shellCommandIsReadOnly(command)) return null;
+  const shown2 = command.replace(/\s/g, " ").trim().slice(0, 120);
+  return "the shell command <CMD> is not a read-only check".replace("<CMD>", () => JSON.stringify(shown2));
+}
+function checkTokens(toks) {
+  const declared = declaredNames(toks);
+  const open = [];
+  for (let i = 0; i < toks.length; i += 1) {
+    const t = toks[i];
+    const prev = toks[i - 1];
+    const next = toks[i + 1];
+    if (t.k === "p") {
+      if (OPENERS.includes(t.v)) {
+        if (t.v === "[") {
+          const afterValue = prev !== void 0 && (prev.k === "id" && !KEYWORDS.has(prev.v) || prev.k === "str" || prev.k === "num" || [")", "]", "?."].includes(prev.v));
+          const asKey = (prev?.v === "{" || prev?.v === ",") && open[open.length - 1] === "{";
+          const numIndex = next?.k === "num" && toks[i + 2]?.v === "]";
+          if (afterValue && !numIndex || asKey)
+            return "it computes a property name. Use a plain name, a numeric index like lines[0], or .at(-1)";
+        }
+        open.push(t.v);
+      } else if (CLOSERS.includes(t.v)) {
+        open.pop();
+      }
+      continue;
+    }
+    if (t.k !== "id") continue;
+    if (REFLECTIVE.has(t.v) || t.v.startsWith("__")) return refuse(t.v);
+    const isProperty = prev?.v === "." || prev?.v === "?.";
+    const isKey = next?.v === ":" && (prev?.v === "{" || prev?.v === ",") && open[open.length - 1] === "{";
+    if (t.v === "new" && !isProperty && !isKey) {
+      if (next?.k !== "id" || !NEW_OK.has(next.v) || toks[i + 2]?.v !== "(") return refuse("new " + (next?.v ?? ""));
+      i += 1;
+      continue;
+    }
+    if (t.v === "Bash" && !isKey) {
+      const why = bashRefusal(toks, i);
+      if (why) return why;
+      continue;
+    }
+    if (isProperty || isKey) continue;
+    if (t.v === "tools") {
+      const member = toks[i + 2];
+      const dotted = next?.v === "." || next?.v === "?.";
+      if (!dotted || member?.k !== "id" || !TOOL_NAMES.has(member.v) || toks[i + 3]?.v !== "(") {
+        return refuse(member?.k === "id" && dotted ? "tools." + member.v : "tools");
+      }
+    } else if (TOOL_NAMES.has(t.v) || HELPER_CALLS.has(t.v)) {
+      if (next?.v !== "(") return refuse(t.v);
+    } else if (NAMESPACES[t.v]) {
+      const member = toks[i + 2];
+      const ok = next?.v === "." && member?.k === "id" && NAMESPACES[t.v].includes(member.v);
+      if (!ok) return refuse(member?.k === "id" && next?.v === "." ? t.v + "." + member.v : t.v);
+    } else if (!KEYWORDS.has(t.v) && !VALUE_GLOBALS.has(t.v) && !declared.has(t.v)) {
+      return refuse(t.v);
+    }
+  }
+  return null;
+}
+function confinedReplRefusal(code) {
+  try {
+    return checkTokens(tokenize(code));
+  } catch (e) {
+    if (e instanceof Unreadable) return "it cannot be read as plain code (" + e.message + ")";
+    throw e;
+  }
+}
 
 // src/core/channel-write-guard.ts
 var CHANNEL_ONLY_AGENTS = ["reviewer", "refactor"];
@@ -2102,6 +2874,7 @@ var WRITE_TOOL_PATH_KEYS = {
   MultiEdit: "file_path",
   NotebookEdit: "notebook_path"
 };
+var REPL_REFUSAL = "Blocked: this agent's file writes are confined (<WHY>). In a REPL snippet you may run read-only checks (test, lint, typecheck, read-only git) written out as a literal command, and call tools.Write for your own channel file. Anything that changes files stays refused.";
 function isChannelOnlyAgent(agentType) {
   return CHANNEL_ONLY_AGENTS.includes(bareAgentName(agentType));
 }
@@ -2161,11 +2934,20 @@ function checkChannelWrite(input) {
   const { cwd, agentType, toolName, toolInput, meetingDir, channelScope, worktreeMainRoot, projectDir } = input;
   const key = toolName ? WRITE_TOOL_PATH_KEYS[toolName] : void 0;
   const code = toolInput?.code;
-  if (toolName === "REPL" && (meetingDir || isChannelOnlyAgent(agentType)) && (typeof code !== "string" || REPL_WRITE_WORDS.test(code) || replCannotBeJudged(code))) {
+  if (toolName === "REPL" && meetingDir && (typeof code !== "string" || REPL_WRITE_WORDS.test(code) || replCannotBeJudged(code))) {
     return {
       allow: false,
       reason: "Blocked: this agent's file writes are confined, and a Code Mode REPL snippet cannot be checked for them. Use the Write tool for the one file you may write."
     };
+  }
+  if (toolName === "REPL" && !meetingDir && isChannelOnlyAgent(agentType)) {
+    const why = typeof code === "string" ? confinedReplRefusal(code) : "it has no code";
+    if (why !== null) {
+      return {
+        allow: false,
+        reason: REPL_REFUSAL.replace("<WHY>", () => why)
+      };
+    }
   }
   if (meetingDir) {
     if (!key) return { allow: true };
@@ -2498,14 +3280,14 @@ function resolveHandoffRoute(label, routes, verdict) {
   const wantsFail = prefixed ? isFailLabel(written) : verdict === "FAIL";
   const text2 = bodyOf(written);
   if (!text2) return { kind: "none" };
-  const fits = routes.filter((r) => {
+  const fits2 = routes.filter((r) => {
     if (r.label.toLowerCase() === SUCCESS_LABEL) return false;
     if (isFailLabel(r.label) !== wantsFail) return false;
     if (isWordPrefix(text2, bodyOf(r.label))) return true;
     return !!r.receiver && namesWord(text2, r.receiver);
   });
-  if (fits.length === 1) return { kind: "near", route: fits[0], written };
-  if (fits.length > 1) return { kind: "ambiguous", candidates: fits };
+  if (fits2.length === 1) return { kind: "near", route: fits2[0], written };
+  if (fits2.length > 1) return { kind: "ambiguous", candidates: fits2 };
   return { kind: "none" };
 }
 function resolvedEdgeLabel(label, routes, verdict) {
@@ -2965,6 +3747,23 @@ function dropResolvedMissingPayloads(issues, present, writtenAt) {
     (i) => i.kind !== "missing_payload" || !i.files || i.files.length === 0 || !i.files.every((f) => files.has(f) && fresh2(f, i.ts))
   );
 }
+function fallbackDeliveries(projectDir, scope, receiver) {
+  const bare = bareAgentName(receiver);
+  return readLane(projectDir, scope, bare).filter((e) => e.runId === null).map((e) => ({ file: channelRelPath(scope, bare, e.fileName), sender: e.sender, run_id: "" }));
+}
+function payloadDeliveredAfter(projectDir, files, sinceIso) {
+  const since = Date.parse(sinceIso ?? "");
+  if (!Number.isFinite(since) || files.length === 0) return false;
+  const now = Date.now();
+  return files.every((f) => {
+    const m = /^\.claude\/channels\/([^/]+)\/([^/]+)\/([^/]+)$/.exec(f);
+    if (!m) return false;
+    const scope = m[1];
+    const receiver = m[2];
+    const entries = [...readLane(projectDir, scope, receiver, now), ...readConsumed(projectDir, scope, receiver, now)];
+    return entries.some((e) => e.fileName === m[3] && now - e.ageMs >= since - RESOLVED_SLACK_MS);
+  });
+}
 function appendHandoffIssue(issues, issue) {
   const list = Array.isArray(issues) ? issues : [];
   const key = (i) => `${i.kind}|${i.agent_id}|${(i.files ?? []).join(",")}`;
@@ -3094,6 +3893,7 @@ function ignoredOnlyInWorktree(git, mainRoot, wtPath) {
   const out = [];
   for (const rel of ignoredPaths(git, wtPath)) {
     if (isBookkeeping(rel)) continue;
+    if (rel.split("/").includes("node_modules")) continue;
     if (import_node_fs18.default.existsSync(import_node_path16.default.join(mainRoot, rel))) continue;
     out.push(rel);
   }
@@ -3572,9 +4372,9 @@ function snapshotUserFiles(git, top, prefix, lockFiles) {
   const read = (rel, stat, ignored) => {
     if (!stat.isFile() && !stat.isSymbolicLink()) return;
     const file = import_node_path19.default.join(top, rel);
-    const fits = stat.isSymbolicLink() || stat.size <= COPY_LIMITS.fileBytes && bytes + stat.size <= COPY_LIMITS.totalBytes;
+    const fits2 = stat.isSymbolicLink() || stat.size <= COPY_LIMITS.fileBytes && bytes + stat.size <= COPY_LIMITS.totalBytes;
     try {
-      if (fits) {
+      if (fits2) {
         bytes += stat.size;
         files.set(rel, { ...workingCopy(file), ignored, partial: false });
         return;
@@ -4935,6 +5735,7 @@ function meetingNotice(meeting, agentType) {
   ensureSessionsRoot,
   entranceRoleFor,
   expectedLoopbackPayloads,
+  fallbackDeliveries,
   foldRun,
   formatExcludedProvision,
   formatIgnoredNotice,
@@ -5019,6 +5820,7 @@ function meetingNotice(meeting, agentType) {
   parseTracker,
   pathsChangedBetween,
   pathsRebaseRewrites,
+  payloadDeliveredAfter,
   payloadRequirement,
   payloadRoutes,
   payloadWrittenSince,

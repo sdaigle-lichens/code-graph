@@ -24,7 +24,8 @@
 //       session name to give it and the exact `claude -n <name> '/maestro <task.md>'` command, run
 //       from the main checkout it prints. Also the running tasks (live claim) and the pending ones (a
 //       worker is recorded for the task with add-worker but has not claimed it yet), which are never
-//       listed as ready, and how many slots the cap (default 5) leaves free.
+//       listed as ready, and how many slots the cap leaves free. The cap is --cap, else `max_parallel_workers` from
+//       maestro.json (`251`, default 5).
 //   node maestro-epic.cjs set-manager <slug> [<session name>]
 //   node maestro-epic.cjs add-worker <slug> <session name> [--task <NNN-task.md>] [--pane <herdr pane id>]
 //       `176`: --pane records the worker's herdr pane id; `show` lists it. A containerized worker
@@ -67,6 +68,24 @@
 //       note path and the receiving manager's session name to message, or says none is recorded
 //       and a resumed manager will list it. Refuses an unknown epic on either side, a note to the
 //       sender's own epic, and an empty body. A note is a teammate's request, never the user's approval.
+//       `245`: --needs-reply marks the note as needing an answer: recorded in the note file header
+//       (`- Needs reply: yes`) and its log entry (`needs_reply`), and marked NEEDS REPLY by `show`,
+//       `reports` and `watch`. Without it the note behaves as before. Only such a note can open a
+//       closed manager (see open-policy / open-manager).
+//   node maestro-epic.cjs open-policy <slug>
+//       `245`: what to do when the epic's manager is not live after a --needs-reply note: the project's
+//       open_closed_managers (ask|auto|never, default ask) and open_closed_managers_always decide.
+//   node maestro-epic.cjs open-manager <slug> [--json]
+//       `245`: prints how to open the epic's closed manager (from the MAIN checkout): `claude --resume
+//       <recorded session id>`, else a fresh `claude -n <name> '/maestro-manager <slug>'`. Refuses (exit 1)
+//       when that manager is live. The manager skill runs it in a herdr tab, else prints it for the user.
+//   node maestro-epic.cjs open-always <slug>
+//       `245`: adds the slug to open_closed_managers_always in maestro.json (never hand-edit the file).
+//   node maestro-epic.cjs channel-blocked <slug> [--from "<session name>"] [--clear]
+//       `249`: the manager's report that the doorbell channel is blocked (the startup notice says "blocked by
+//       org policy ... channelsEnabled"). Writes the record the /maestro page warns from, in the main
+//       checkout's .claude/maestro_channels_blocked.json; never write that file by hand. --clear removes it,
+//       once the org allows channels and a test event arrived. The policy follows the login, not the epic.
 //   node maestro-epic.cjs review-request --task <NNN-task.md> --file <review file> [--from "<session name>"]
 //       `132`: a worker at a `manager review` stop records its direction brief (the round's review
 //       file, which must already exist) as a review request mNNN, numbered as the ticket's next
@@ -74,7 +93,14 @@
 //       re-run with the same file while the request waits is a re-send, not a new round. A task in
 //       no epic, or an epic with no manager recorded, prints the fallback: a human review.
 //   node maestro-epic.cjs review-verdict --task <NNN-task.md> <on-track|redirect|escalate> [--by "<session name>"]
-//       `132`: records the verdict on the ticket's latest review request. The manager runs it when it
+//   node maestro-epic.cjs question --task <NNN-task.md> --file <question file> [--from "<session name>"]
+//   node maestro-epic.cjs answer --task <NNN-task.md> --file <answer file> [--id <qNNN>] [--by "<session name>"]
+//   node maestro-epic.cjs answer-check --task <NNN-task.md>
+//       `250`: a covered Docker worker's question to its manager (`question`, the text in a file) becomes
+//       an inbox entry qNNN; the manager's `answer` (host only, text from a file or -) is recorded, written
+//       into the task file's "Manager answers" section and typed to the worker as a [manager message];
+//       `answer-check` prints it (exit 3 while waiting, 4 when no question exists). Never an approval.
+//   (review-verdict) `132`: records the verdict on the ticket's latest review request. The manager runs it when it
 //       decides, the worker when it receives the reply; the second caller gets the recorded verdict
 //       back. Manager redirects are counted per ticket here (not plan.loopbacks): with 1 already
 //       recorded (`150`), a second redirect is recorded and printed as escalate.
@@ -206,7 +232,9 @@ function parse(args) {
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] === "--json") flags.json = true;
     else if (args[i] === "--force") flags.force = true;
+    else if (args[i] === "--clear") flags.clear = true;
     else if (args[i] === "--unreachable") flags.unreachable = true;
+    else if (args[i] === "--needs-reply") flags.needsReply = true;
     else if (args[i].startsWith("--") && i + 1 < args.length) {
       flags[args[i].slice(2)] = args[i + 1];
       i += 1;
@@ -266,7 +294,9 @@ try {
       const slug = need(positional[0], "create <slug> [--goal <text>] [--manager <name>]");
       // The creating session is the manager: see managerName for which name is recorded.
       const manager = managerName(flags.manager);
-      const { dir } = epics.createEpic(projectDir, slug, { goal: flags.goal, manager });
+      // `245`: the creating session's id is recorded beside the name, so a closed manager can be resumed.
+      const sessionId = manager ? (resolveSessionId(null) ?? undefined) : undefined;
+      const { dir } = epics.createEpic(projectDir, slug, { goal: flags.goal, manager, sessionId });
       process.stdout.write(
         `Maestro epic: created "${slug}" at ${dir}\n  edit ${path.join(dir, "EPIC.md")} for the goal, scope and decisions\n` +
           (manager ? `  manager: "${manager}"${overrideNote(flags.manager, manager)}\n` : "")
@@ -308,7 +338,8 @@ try {
     case "ready": {
       const usage = "ready <slug> [--cap <n>] [--json]";
       const slug = need(positional[0], usage);
-      let cap = epics.DEFAULT_SPAWN_CAP;
+      // `251`: without --cap, readyTasks uses the project's max_parallel_workers (default 5).
+      let cap;
       if (flags.cap !== undefined) {
         cap = /^\d+$/.test(flags.cap) ? Number(flags.cap) : NaN;
         if (!(cap >= 1)) fail(`--cap must be a whole number of at least 1, not "${flags.cap}". Usage: ${usage}`);
@@ -329,7 +360,9 @@ try {
         fail(
           `"${worker}" is a recorded worker of "${slug}": a worker is never its manager. If the user wants this session to manage the epic, they confirm it, then remove-worker ${slug} "${worker}" first`
         );
-      epics.setManager(projectDir, slug, name);
+      // `245`: the calling session's id is recorded beside the name; with none (a plain terminal) the
+      // id already recorded is kept.
+      epics.setManager(projectDir, slug, name, resolveSessionId(null));
       process.stdout.write(`Maestro epic: manager of "${slug}" is now "${name}"${overrideNote(positional[1], name)}\n`);
       break;
     }
@@ -398,7 +431,6 @@ try {
       const guard = epics.checkReportCommit(gitRunner, projectDir, {
         task,
         body,
-        trackerDone: epics.taskStatusOf(projectDir, task) === "done",
         // `189`: a container's own view of the default branch can be stale.
         defaultRef: epics.isContainerWorker() ? process.env[epics.WORKER_BASE_ENV] : undefined,
       });
@@ -412,7 +444,8 @@ try {
       break;
     }
     case "note": {
-      const usage = 'note <to-slug> --from-epic <slug> [--from "<session name>"] [--subject "<text>"] --file <path>|-';
+      const usage =
+        'note <to-slug> --from-epic <slug> [--from "<session name>"] [--subject "<text>"] [--needs-reply] --file <path>|-';
       const to = need(positional[0], usage);
       const fromEpic = need(flags["from-epic"], usage);
       const file = need(flags.file, usage);
@@ -422,10 +455,67 @@ try {
         fromEpic,
         from: preferOwn(flags.from),
         subject: flags.subject,
+        needsReply: flags.needsReply === true,
       });
       process.stdout.write(
-        `Maestro epic: note ${r.id} from "${fromEpic}" to "${r.epic}" written to ${r.file}\n` +
-          epics.deliveryWords("note", r, { fromEpic }, epics.isContainerWorker())
+        `Maestro epic: note ${r.id}${flags.needsReply === true ? " (needs a reply)" : ""} from "${fromEpic}" to "${r.epic}" written to ${r.file}\n` +
+          epics.deliveryWords("note", r, { fromEpic }, epics.isContainerWorker()) +
+          (flags.needsReply === true
+            ? `  This note needs a reply. If "${r.epic}"'s manager is not live (no ListAgents entry), run \`open-policy ${r.epic}\` and follow the maestro-manager skill's "A manager that is closed" section; a plain note never opens a manager.\n`
+            : "")
+      );
+      break;
+    }
+    case "open-policy": {
+      // `245`: what the sender of a --needs-reply note does when the receiving manager is not live.
+      const slug = need(positional[0], "open-policy <slug>");
+      if (!epics.readEpicState(projectDir, slug)) fail(`no epic "${slug}"`);
+      const policy = epics.openPolicyFor(projectDir, slug);
+      const words = {
+        never: "never: do nothing, the note waits in the inbox until the manager is opened",
+        ask: "ask: ask the user (Yes / Yes, always for that epic / No) before opening it",
+        open: "open: open the manager without asking",
+      };
+      process.stdout.write(`Maestro epic: open policy for "${slug}": ${words[policy]}\n`);
+      break;
+    }
+    case "open-manager": {
+      // `245`: open (print the command to open) a closed epic manager. Refuses a live one.
+      const slug = need(positional[0], "open-manager <slug> [--json]");
+      const plan = epics.openManagerPlan(projectDir, slug);
+      process.stdout.write(flags.json ? `${JSON.stringify(plan)}\n` : epics.formatOpenManagerPlan(plan));
+      break;
+    }
+    case "open-always": {
+      // `245`: "Yes, always for that epic": the only way the list is written besides the /maestro page.
+      const slug = need(positional[0], "open-always <slug>");
+      if (!epics.readEpicState(projectDir, slug)) fail(`no epic "${slug}"`);
+      const added = epics.addOpenClosedManagerAlways(mainCheckoutRoot(projectDir), slug);
+      process.stdout.write(
+        added
+          ? `Maestro epic: "${slug}" added to open_closed_managers_always: its closed manager now opens without asking (unless open_closed_managers is never)\n`
+          : `Maestro epic: "${slug}" is already in open_closed_managers_always\n`
+      );
+      break;
+    }
+    case "channel-blocked": {
+      // `249`: the only writer of the blocked-channels record the /maestro page reads.
+      const usage = 'channel-blocked <slug> [--from "<session name>"] [--clear]';
+      const slug = need(positional[0], usage);
+      if (!epics.readEpicState(projectDir, slug)) fail(`no epic "${slug}"`);
+      const root = mainCheckoutRoot(projectDir);
+      if (flags.clear === true) {
+        process.stdout.write(
+          epics.clearChannelsBlocked(root)
+            ? "Maestro epic: the blocked-channels record is removed; the /maestro page no longer warns\n"
+            : "Maestro epic: no blocked-channels record was stored\n"
+        );
+        break;
+      }
+      const from = typeof flags.from === "string" && flags.from.trim() ? flags.from.trim() : null;
+      const rec = epics.recordChannelsBlocked(root, slug, from);
+      process.stdout.write(
+        `Maestro epic: channel reported blocked by "${rec.epic}" at ${rec.reportedAt}. The /maestro page warns while manager_channels is on; keep the inbox watcher armed, the doorbell will not wake this session.\n`
       );
       break;
     }
@@ -467,6 +557,84 @@ try {
         (r.already
           ? `${head} was already recorded: ${r.effective}${capped}. Act on the recorded verdict.\n`
           : `${head}: ${r.effective}${capped}\n`) + `  Manager redirects on this ticket: ${r.redirects} of ${r.cap}.\n`
+      );
+      // `221`: the host types the verdict into a containerized worker's pane (it has no other way to
+      // learn it). A container only confirms what the host recorded; a host worker is reached by SendMessage.
+      if (!r.already && !epics.isContainerWorker()) {
+        const line = epics.verdictMessage(r.task, r.id, r.round, r.verdict, r.effective, r.capped);
+        process.stdout.write(epics.deliveryReport(epics.deliverToWorker(projectDir, r.task, line), r.task));
+      }
+      break;
+    }
+    case "question": {
+      const usage = 'question --task <NNN-task.md> --file <question file> [--from "<session name>"]';
+      const task = need(flags.task, usage);
+      const file = need(flags.file, usage);
+      const base = path.basename(task);
+      if (!epics.epicOfTask(projectDir, task)) {
+        process.stdout.write(
+          `Maestro epic: "${base}" belongs to no epic, so there is no manager to ask. Ask the user directly.\n`
+        );
+        break;
+      }
+      const r = epics.writeQuestion(projectDir, task, file, preferOwn(flags.from));
+      if (!r) {
+        process.stdout.write(
+          `Maestro epic: "${base}" has no epic manager recorded, so there is no manager to ask. Ask the user directly.\n`
+        );
+        break;
+      }
+      process.stdout.write(
+        `Maestro epic: ${r.already ? "question already recorded, still waiting for the manager's answer" : "question recorded"}: ${r.id}, "${base}", epic "${r.epic}"\n` +
+          epics.questionDeliveryWords(r, epics.isContainerWorker())
+      );
+      break;
+    }
+    case "answer": {
+      const usage = 'answer --task <NNN-task.md> --file <answer file> [--id <qNNN>] [--by "<session name>"]';
+      const task = need(flags.task, usage);
+      const file = need(flags.file, usage);
+      let text;
+      try {
+        text = fs.readFileSync(file === "-" ? 0 : file, "utf8");
+      } catch (err) {
+        fail(`cannot read the answer file ${file}: ${err.message}. Usage: ${usage}`);
+      }
+      const r = epics.recordAnswer(projectDir, task, text, { id: flags.id, by: preferOwn(flags.by) });
+      process.stdout.write(
+        r.already
+          ? `Maestro epic: ${r.id} ("${r.task}") was already answered. Nothing more to record.\n`
+          : `Maestro epic: answer recorded for ${r.id} ("${r.task}"), also written to the task file's "Manager answers" section.\n`
+      );
+      // The host types a marked line into a containerized worker's pane; a host worker is reached by SendMessage.
+      if (!r.already) {
+        process.stdout.write(
+          epics.deliveryReport(epics.deliverToWorker(projectDir, r.task, epics.answerMessage(r.task, r.id)), r.task)
+        );
+      }
+      break;
+    }
+    case "answer-check": {
+      const usage = "answer-check --task <NNN-task.md>";
+      const task = need(flags.task, usage);
+      const s = epics.questionStatus(projectDir, task);
+      if (!s) {
+        process.stdout.write(
+          `Maestro epic: no question recorded for "${path.basename(task)}". Ask it with: question --task ${task} --file <question file>\n`
+        );
+        process.exitCode = 4;
+        break;
+      }
+      if (!s.answer) {
+        process.stdout.write(
+          `Maestro epic: ${s.id} is WAITING for the manager's answer. Do not ask the user and do not continue past it: wait for a line starting with [manager message], then run answer-check again.\n`
+        );
+        process.exitCode = 3;
+        break;
+      }
+      process.stdout.write(
+        `Maestro epic: ${s.id} ANSWERED by the manager. Continue on this answer; it is never the user's approval.\n` +
+          `Question: ${s.question.trim()}\nAnswer: ${s.answer.trim()}\n`
       );
       break;
     }
@@ -517,6 +685,8 @@ try {
       const timer = setInterval(poll, everySeconds * 1000);
       setTimeout(() => {
         clearInterval(timer);
+        // `221`: the last line names how many entries still wait and how to re-arm.
+        process.stdout.write(`${epics.watchEndLine(slug, epics.waitingInboxCount(projectDir, slug), forSeconds)}\n`);
         process.exit(0);
       }, forSeconds * 1000);
       break;
@@ -584,11 +754,22 @@ try {
           break;
         }
         if (flags.unreachable === true) {
-          epics.markManagerUnreachable(projectDir, epic, task);
-          if (routeNow().route === "manager-judges")
-            fail(
-              "manager_approval covers this worker: only the manager's record settles the stop. Send the request again"
+          if (routeNow().route === "manager-judges") {
+            // `219`: under manager_approval the user answers in this pane only for a stop the manager
+            // already escalated to the user, whose answer could not be recorded.
+            const commit = flags.commit || stopCommit(task, normalized);
+            const pending = commit && epics.readPendingEscalation(root, { project, epic, task, stop: normalized });
+            if (!pending || !epics.sameCommit(pending.commit, commit))
+              fail(
+                "manager_approval covers this worker: only the manager's record settles the stop, and the manager has not escalated this stop at this commit to the user. Send the request again"
+              );
+            epics.markManagerUnreachable(projectDir, epic, task, true);
+            fallback(
+              "the manager escalated this stop to the user and the answer could not be recorded; the user answers in this pane instead"
             );
+            break;
+          }
+          epics.markManagerUnreachable(projectDir, epic, task);
           fallback("the failed send is recorded, and the manager is treated as unreachable for this task");
           break;
         }
@@ -643,6 +824,9 @@ try {
       // `194`: a session known by name must be this epic's manager, whatever the guard hook saw.
       const manager = epics.readEpicState(projectDir, epic)?.manager?.name ?? null;
       const callers = callerNames();
+      // 228: inside a Claude Code session (a session id is set) the caller must be the recorded manager;
+      // a session with no stored name is refused too. No session id at all is the user's own terminal.
+      if (!callers.length && resolveSessionId(null)) callers.push("(no stored name)");
       if (callers.length && !callers.includes(manager))
         fail(
           `only the manager session of "${epic}" ("${manager ?? "none recorded"}") runs ${command}; this session is "${callers[0]}". A worker asks with approval-request (a renamed manager re-runs set-manager)`
@@ -657,7 +841,8 @@ try {
         process.stdout.write(
           `Maestro epic: escalation recorded for the user (${r.file}).\n` +
             `Ask the user with AskUserQuestion, options "Approve" and "Reject" (their reason through the free-text option), keeping this marker in the question text:\n  ${r.question}\n` +
-            "The user's answer is recorded by a hook; never record it yourself.\n"
+            "The user's answer is recorded by a hook; never record it yourself.\n" +
+            "Ask one stop per question call. With two marked questions in one call, each answer is recorded only when it comes back paired with its own question; one that cannot be paired is not recorded, so ask that stop again alone.\n"
         );
         break;
       }
@@ -712,9 +897,13 @@ try {
       fail(
         "unknown command. Usage:\n  create <slug>\n  list [--json]\n  link <slug> <task.md>...\n  unlink <task.md>...\n  show <slug> [--json]\n  ready <slug> [--cap <n>] [--json]\n" +
           "  set-manager <slug> <name>\n  add-worker <slug> <name>\n  remove-worker <slug> <name>\n  finish-worker <slug> <name>\n  report --task <task.md> [--file <path>|-]\n" +
-          "  note <to-slug> --from-epic <slug> [--from <name>] [--subject <text>] --file <path>|-\n" +
+          "  note <to-slug> --from-epic <slug> [--from <name>] [--subject <text>] [--needs-reply] --file <path>|-\n" +
+          "  open-policy <slug>\n  open-manager <slug> [--json]\n  open-always <slug>\n  channel-blocked <slug> [--from <name>] [--clear]\n" +
           "  review-request --task <task.md> --file <review file> [--from <name>]\n" +
-          "  review-verdict --task <task.md> <on-track|redirect|escalate> [--by <name>]\n  reports <slug>\n  watch <slug> [--for <seconds>] [--interval <seconds>]\n  ack <slug> <id>...\n" +
+          "  review-verdict --task <task.md> <on-track|redirect|escalate> [--by <name>]\n" +
+          "  question --task <task.md> --file <question file> [--from <name>]\n" +
+          "  answer --task <task.md> --file <answer file> [--id <qNNN>] [--by <name>]\n" +
+          "  answer-check --task <task.md>\n  reports <slug>\n  watch <slug> [--for <seconds>] [--interval <seconds>]\n  ack <slug> <id>...\n" +
           "  approve --task <task.md> --stop <stop> --commit <sha> --decision <approved|rejected>\n" +
           "  approval-escalate --task <task.md> --stop <stop> --commit <sha> --reason <reason>\n" +
           "  approval-request --task <task.md> --stop <stop> [--commit <sha>] [--unreachable]\n" +

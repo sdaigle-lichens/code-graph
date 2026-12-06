@@ -104,6 +104,24 @@
             "command": "node \"$(git rev-parse --show-toplevel 2>/dev/null || echo \"$CLAUDE_PROJECT_DIR\")/.claude/scripts/maestro-approval-guard.cjs\""
           }
         ]
+      },
+      {
+        "matcher": "Read|Edit|MultiEdit|Write|NotebookEdit|Bash|Monitor|REPL",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$(git rev-parse --show-toplevel 2>/dev/null || echo \"$CLAUDE_PROJECT_DIR\")/.claude/scripts/maestro-secret-guard.cjs\""
+          }
+        ]
+      },
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$(git rev-parse --show-toplevel 2>/dev/null || echo \"$CLAUDE_PROJECT_DIR\")/.claude/scripts/maestro-worker-question-gate.cjs\""
+          }
+        ]
       }
     ],
     "SubagentStart": [
@@ -203,7 +221,9 @@
     "code-graph@code-graph": true
   },
   "permissions": {
-    "allow": ["Edit(/.claude/channels/**)"],
+    "allow": [
+      "Edit(/.claude/channels/**)"
+    ],
     "deny": [
       "Read(~/.config/maestro/keys/**)",
       "Edit(~/.config/maestro/keys/**)",

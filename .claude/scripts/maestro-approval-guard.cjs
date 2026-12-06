@@ -4,7 +4,10 @@
 // (~/.config/maestro/keys) sit outside the repository. This refuses a call that would write a record,
 // read or write the key, run the recording hook or a record writer by hand, or run
 // `maestro-epic.cjs approve|approval-escalate`; only the epic's manager session may write a record or
-// run those subcommands, and no session may do the rest. It is a PERMISSION-LEVEL guard: it judges
+// run those subcommands, and no session may do the rest. 228: a Write/Edit/MultiEdit is judged by its
+// target path only (the text inside the file is never scanned); a Bash/REPL call is judged by what it
+// runs, and a file it runs through an interpreter is read at that moment and judged the same way. The
+// epic CLI's own manager-session check is the second layer. It is a PERMISSION-LEVEL guard: it judges
 // the call, it does not confine the process, so on the host it is not the isolation a worker
 // container gives.
 // Logic: apps/maestro/src/core/approval-guard.ts.
@@ -19,6 +22,7 @@ const { execFileSync } = require("child_process");
 
 const FILE_TOOLS = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
 const SHELL_TOOLS = ["Bash", "Monitor", "REPL"];
+const INTERPRETER_RUN = /\b(?:node|nodejs|bun|deno|tsx|ts-node|sh|bash|zsh|dash|ksh|python[\d.]*|ruby|perl|php)\b/;
 
 function readStdin() {
   return new Promise((resolve) => {
@@ -31,7 +35,9 @@ function readStdin() {
 
 // Cheap pre-filter. A file path is always judged (a symlink can lead anywhere); a Code Mode snippet is
 // always judged (it can build any path); a command only when, with its quoting removed, it mentions
-// Maestro or the overridden approvals directory, or may run `git commit` / `git merge` (`187`).
+// Maestro or the overridden approvals directory, may run `git commit` / `git merge` (`187`), or runs a
+// file through an interpreter (`228`: the file's own text is then read and judged, and it need not
+// name Maestro in the command line).
 function mayConcern(p) {
   if (FILE_TOOLS.includes(p.tool_name)) return true;
   if (!SHELL_TOOLS.includes(p.tool_name)) return false;
@@ -42,7 +48,8 @@ function mayConcern(p) {
   return (
     command.includes("maestro") ||
     (!!override && command.includes(override)) ||
-    (command.includes("git") && /commit|merge|\$/.test(command))
+    (command.includes("git") && /commit|merge|\$/.test(command)) ||
+    INTERPRETER_RUN.test(command)
   );
 }
 
@@ -126,8 +133,13 @@ function isManagerSession(p, epics) {
       approvals: epics.approvalsDir(home),
       keys: epics.keysDir(home),
     });
-    if (hit && (hit === "key" || hit === "recorder" || hit === "dynamic" || !isManagerSession(p, epics)))
-      reason = epics.approvalGuardReason(hit);
+    if (hit && (hit === "key" || hit === "recorder" || hit === "dynamic" || !isManagerSession(p, epics))) {
+      // 237: inside a container, a refusal from the text checks says which protection check failed.
+      const note = epics.isContainerWorker()
+        ? epics.textChecksNote(p.tool_name, { home, approvals: epics.approvalsDir(home), keys: epics.keysDir(home) })
+        : "";
+      reason = epics.approvalGuardReason(hit, note);
+    }
   } catch (err) {
     // Fail closed only for a call that visibly names the records or the key.
     if (/\.config[\\/]+maestro[\\/]+(approvals|keys)/.test(JSON.stringify(p.tool_input ?? {})))

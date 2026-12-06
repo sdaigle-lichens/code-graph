@@ -19,14 +19,16 @@
 // would write. Positions and label offsets are layout and are ignored.
 //
 // Prints ONE JSON line and exits 0 under every input, like maestro-stale-refs.cjs:
-//   { "checked": true, "summary": "...", "workflows": [{ "name", "verdict", ... }], "report": ["..."], "apply": "..." }
+//   { "checked": true, "summary": "...", "workflows": [{ "name", "verdict", ..., "offers": [...] }], "report": ["..."], "apply": "..." }
 //   { "checked": false, "summary": "...", "workflows": [], "report": [], "apply": "" }
 // `verdict` is identical | differs | missing-in-project | project-only. `report` is the human text,
 // one line per workflow plus the detail of those that differ, ending with how to apply.
+// `offers` (`227`) lists a seed route the project's workflow lacks (today only scribe -> test); empty
+// when the workflow has it, or lacks a scribe or a test step. Like everything here it is information.
 
 const fs = require("fs");
 const path = require("path");
-const { defaultV3Config } = require("./lib/maestro-seed.cjs");
+const { defaultV3Config, SCRIBE_TEST_FOLLOWUP_LABEL } = require("./lib/maestro-seed.cjs");
 
 const CORE_AGENTS = new Set(["test", "reviewer", "refactor", "scribe"]);
 const APPLY =
@@ -223,6 +225,36 @@ function compare(name, seedCfg, seedRaw, projCfg, projRaw) {
   };
 }
 
+/**
+ * `227`: the scribe -> test route the seeds carry (task 183's label, one constant shared with the
+ * seed). A project's workflow that has BOTH a scribe and a test step but no condition edge from the
+ * scribe to the test step is offered it, whatever seed the project was forked from: an older seed
+ * never had it, and a hand edit may have dropped it. A workflow that already has such an edge (any
+ * label: a reworded one is the user's own) is not offered it, and neither is one lacking either step.
+ */
+function scribeTestOffer(cfg, wf) {
+  const agentOf = (n) => {
+    const inst = arr(cfg.workflow_instances).find((i) => isObject(i) && i.name === (n.instance ?? n.id));
+    return inst?.agent ?? n.instance ?? n.id;
+  };
+  const agents = (name) =>
+    arr(wf.nodes)
+      .filter((n) => isObject(n) && n.type === "agent" && agentOf(n) === name)
+      .map((n) => n.id);
+  const scribes = agents("scribe");
+  const tests = agents("test");
+  if (scribes.length === 0 || tests.length === 0) return null;
+  const has = arr(wf.edges).some(
+    (e) => isObject(e) && e.kind === "condition" && scribes.includes(e.from) && tests.includes(e.to)
+  );
+  if (has) return null;
+  return {
+    route: "scribe -> test",
+    label: SCRIBE_TEST_FOLLOWUP_LABEL,
+    text: `Offer: this workflow has a scribe and a test step but no scribe -> test condition edge. The seeds now carry one labelled "${SCRIBE_TEST_FOLLOWUP_LABEL}", so test edits the scribe cannot make are routed to @test. Add it through the update-workflow skill or the app; nothing was changed.`,
+  };
+}
+
 function detailLines(w) {
   const out = [];
   for (const n of w.nodes.added) out.push(`    + node ${n}`);
@@ -261,17 +293,18 @@ function analyze(projectDir) {
   for (const pw of projectWfs) {
     if (projByName.get(norm(pw.name)) !== pw) continue;
     const sw = seedByName.get(norm(pw.name));
-    workflows.push(
-      sw
-        ? compare(pw.name, seed, sw, cfg, pw)
-        : {
-            name: pw.name,
-            verdict: "project-only",
-            nodes: { added: [], removed: [] },
-            edges: { added: [], removed: [], retargeted: [] },
-            skills: [],
-          }
-    );
+    const entry = sw
+      ? compare(pw.name, seed, sw, cfg, pw)
+      : {
+          name: pw.name,
+          verdict: "project-only",
+          nodes: { added: [], removed: [] },
+          edges: { added: [], removed: [], retargeted: [] },
+          skills: [],
+        };
+    const offer = scribeTestOffer(cfg, pw);
+    entry.offers = offer ? [offer] : [];
+    workflows.push(entry);
   }
   for (const sw of seedWfs) {
     if (!projByName.has(norm(sw.name))) {
@@ -293,10 +326,15 @@ function analyze(projectDir) {
     `${count("missing-in-project")} missing in project`,
     `${count("project-only")} project-only`,
   ];
-  const summary =
+  const offered = workflows.filter((w) => (w.offers ?? []).length > 0).length;
+  const base =
     differing === 0
       ? `Workflow drift: no differences from the seed (${parts.join(", ")}).`
       : `Workflow drift: ${differing} workflow${differing === 1 ? "" : "s"} differ from the seed (${parts.join(", ")}).`;
+  const summary =
+    offered === 0
+      ? base
+      : `${base} The scribe -> test route "${SCRIBE_TEST_FOLLOWUP_LABEL}" is available for ${offered} workflow${offered === 1 ? "" : "s"}.`;
 
   const report = [];
   for (const w of workflows) {
@@ -308,6 +346,7 @@ function analyze(projectDir) {
           : "";
     report.push(`${w.name}: ${w.verdict}${note}`);
     if (w.verdict === "differs") report.push(...detailLines(w));
+    for (const o of w.offers ?? []) report.push(`    ? ${o.text}`);
   }
   report.push(APPLY);
   return { checked: true, summary, workflows, report, apply: APPLY };

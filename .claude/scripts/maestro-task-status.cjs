@@ -233,6 +233,7 @@ const {
   storedName,
   missingDependenciesNotice,
   pendingResumeDeliveries,
+  fallbackDeliveries,
   dropResolvedMissingPayloads,
   channelFileMtime,
   isChannelScope,
@@ -1039,6 +1040,14 @@ function finishPrepare({ branch, wtPath, subject, created, claudeDir, startedFro
     "The grant is loaded when the session starts, so launch only now, not before.\n";
   process.stdout.write(out);
   if (excludedNotice) process.stdout.write(excludedNotice);
+  // `220`: the Docker launcher's prepare step runs only when its own in-container install follows, so
+  // the host-only "ask the user to run ! pnpm install" block would be wrong here.
+  if (process.env.MAESTRO_WORKER_INSTALL_FOLLOWS === "1") {
+    process.stdout.write(
+      "  dependencies: the launcher installs them in the worker container next; nothing for the user to run.\n"
+    );
+    return;
+  }
   const notice = missingDependenciesNotice(wtPath);
   if (notice) process.stdout.write(notice);
 }
@@ -1203,6 +1212,7 @@ function resolveTaskName(arg) {
 }
 
 function refuse(message, extra) {
+  mergeOutcome = { kind: "refused", reason: message };
   const left = abandonMerge(message);
   process.stdout.write(
     `Maestro tasks: merge REFUSED — ${message}. Nothing was merged, pushed or removed.\n${extra ? extra + "\n" : ""}${left}`
@@ -1215,6 +1225,10 @@ function refuse(message, extra) {
 // Set by `merge` while it runs: the task whose landing result a refusal records, and the
 // auto-commit a refusal or a failed merge takes back.
 let landingTask = null;
+// `221`: what `merge` did with the task (merged / refused / verify-failed) and the task it was for;
+// the host types it to a containerized worker's pane when the command ends (`deliverMergeOutcome`).
+let mergeOutcome = null;
+let mergeTaskFile = null;
 let autoCommit = null;
 // `209`: the separate commit of the main checkout's bookkeeping, made before the auto-commit.
 let bookkeepingCommit = null;
@@ -1641,7 +1655,10 @@ function mergeWorktreeTask(arg) {
     );
   if (!branch) refuse(`"${filename}" has no task number, so it has no task branch`);
   // `192`: from here every refusal is recorded as the task's landing result.
-  if (!freeform) landingTask = filename;
+  if (!freeform) {
+    landingTask = filename;
+    mergeTaskFile = filename;
+  }
 
   const top = gitTopLevel(gitTry, projectDir);
   const trackerRel = trackerRelPath(top, projectDir);
@@ -1851,6 +1868,7 @@ function mergeWorktreeTask(arg) {
         `Maestro tasks: merge of ${branch} into ${base.out} (origin/HEAD) did not complete (${merged.err.split("\n")[0] || "git refused"}); ${stuck ? "the main checkout is still mid-merge (see the note below)" : verdict(putAgain.length ? "everything is back as it was" : "nothing changed", "nothing that was checked changed (see the note below for the rest)")}, ${wtPath ? "worktree and " : ""}branch intact.\n${stuck}${left}${leftover}`
       );
     }
+    mergeOutcome = { kind: "refused", reason: why };
     process.exit(1);
   }
   // Landed: nothing from here on takes the auto-commit back or records a refusal.
@@ -1858,6 +1876,7 @@ function mergeWorktreeTask(arg) {
   bookkeepingCommit = null;
   landingTask = null;
   const mergeSha = gitTry(projectDir, ["rev-parse", "HEAD"]).out;
+  mergeOutcome = { kind: "merged", sha: mergeSha.slice(0, 12) };
 
   // `173`: merged. The main checkout's own tracker changes (set aside before the merge) go back on top
   // of the merged tracker, task by task, FIRST: nothing below may run between a landed merge and
@@ -1888,7 +1907,7 @@ function mergeWorktreeTask(arg) {
 
   // Clean up: the worktree (no --force: git itself refuses if something is left), the
   // branch (-d: only deletes a fully merged branch), and any session pointer aimed at the worktree.
-  const { rm } = cleanUpTaskCheckout({ wtPath, branch, notes });
+  const { rm } = cleanUpTaskCheckout({ wtPath, branch, notes, hostCommands: true });
   if (target.untracked.length)
     notes.push(
       `the main checkout also holds ${target.untracked.length} untracked path(s) (e.g. ${target.untracked[0]}), so the verified tree is the merge plus those`
@@ -2060,6 +2079,34 @@ function mergePreconditions({ freeform, filename, status, branch, top, trackerRe
   return { target, wtPath, heldRels, bookkeeping };
 }
 
+// `221`: the first test or source file a failing verification run names: vitest's "FAIL <file>" or
+// "❯ <file>", else the first "<file>:<line>" location outside node_modules.
+function failingFileOf(output) {
+  const text = output.replace(new RegExp(String.fromCharCode(27) + "\\[[0-9;]*m", "g"), "");
+  const fail = text.match(/(?:FAIL|❯)\s+(\S+\.[cm]?[jt]sx?)/);
+  if (fail) return fail[1];
+  for (const m of text.matchAll(/([\w./@-]+\.[cm]?[jt]sx?):\d+/g)) if (!m[1].includes("node_modules")) return m[1];
+  return null;
+}
+
+// `221`: the host tells a containerized worker what `merge` did, as a [manager message] line typed
+// into its recorded pane, and marks the task's merge-request report acknowledged. A host worker is
+// unchanged. Runs when the command ends, so every exit path (merged, refused, verify failed) reports.
+function deliverMergeOutcome() {
+  if (!mergeOutcome || !mergeTaskFile) return;
+  try {
+    const lib = require("./lib/maestro-epic.cjs");
+    if (lib.isContainerWorker()) return;
+    const text = lib.mergeOutcomeMessage(mergeTaskFile, mergeOutcome);
+    process.stdout.write(lib.deliveryReport(lib.deliverToWorker(projectDir, mergeTaskFile, text), mergeTaskFile));
+    const acked = lib.acknowledgeMergeRequestReports(projectDir, mergeTaskFile, "host merge");
+    if (acked.length)
+      process.stdout.write(`Maestro tasks: acknowledged the merge request report ${acked.join(", ")}.\n`);
+  } catch (err) {
+    process.stdout.write(`Maestro tasks: could not tell the worker the merge outcome (${err.message}).\n`);
+  }
+}
+
 // `170`: run the project's full verification on the merged result (verify_command in maestro.json,
 // else the detected package.json script) and say plainly whether it passed. Never claims a pass it
 // did not see: with no command it says the result is UNVERIFIED. Exit code for the CLI: 1 on a failure.
@@ -2069,9 +2116,25 @@ function verifyMerged() {
     process.stdout.write(
       `Maestro tasks: verifying the merged result in ${projectDir}: \`${verify.command}\` (${verify.source})\n`
     );
-    const run = spawnSync(verify.command, { cwd: projectDir, shell: true, stdio: ["ignore", "inherit", "inherit"] });
+    const run = spawnSync(verify.command, {
+      cwd: projectDir,
+      shell: true,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
     const code = run.error ? null : run.status;
+    if (run.stdout) process.stdout.write(run.stdout);
+    if (run.stderr) process.stderr.write(run.stderr);
     process.stdout.write(`Maestro tasks: ${formatVerifyResult(verify, code)}\n`);
+    if (code !== 0) {
+      // `221`: name the failing file and ask for the small fix in the report, so the manager can apply it on the host.
+      const file = failingFileOf(`${run.stdout || ""}\n${run.stderr || ""}`);
+      mergeOutcome = { kind: "verify-failed", ...(file ? { file } : {}) };
+      process.stdout.write(
+        `Maestro tasks: failing file: ${file || "not found in the output above"}. In your report, name the small fix needed (file and change) so the manager can apply it on the host.\n`
+      );
+    }
     return code === 0 ? 0 : 1;
   }
   process.stdout.write(`Maestro tasks: ${formatVerifyResult(verify, null)}\n`);
@@ -2873,6 +2936,9 @@ function handoffIssuesCommand(final = false) {
       }
       for (const { scope, receiver } of lanes.values()) {
         present.push(...pendingResumeDeliveries(projectDir, scope, receiver, state.run_id));
+        // `223`: a file the orchestrator wrote from the agent's message (104) is unstamped; it still
+        // counts as delivered once it is newer than the warning.
+        present.push(...fallbackDeliveries(projectDir, scope, receiver));
       }
       // `156`: only a file written after the warning resolves it; an earlier run's file of the
       // same session carries the same run_id and must not.
@@ -2914,9 +2980,14 @@ function handoffIssuesCommand(final = false) {
   // checkout) is intermittently denied by the auto-mode classifier — not by a Maestro hook, whose
   // guard allows this session's .claude/channels/<scope>/. Resuming the agent to retry the write just meets the same
   // judgement, so the sanctioned path is: the agent returns the payload, the orchestrator writes it.
+  // `223`: the quiet, do-not-stop wording is for a Docker worker; a host worktree run prints what it always did.
+  const dockerWorker = process.env.MAESTRO_WORKER_RUNTIME === "docker";
+  const worktreeLead = dockerWorker
+    ? '\nWorktree run (a Docker worker) — the missing-payload advice above ("resume this agent and ask it to write that file") is replaced by this (do it quietly; do not stop):\n'
+    : '\nWorktree run — the missing-payload advice above ("resume this agent and ask it to write that file") is replaced by this:\n';
   const worktreeNote =
     inWorktree && payloadIssues.length
-      ? '\nWorktree run — the missing-payload advice above ("resume this agent and ask it to write that file") is replaced by this:\n' +
+      ? worktreeLead +
         "  - Writing into the main checkout's .claude/channels/<scope>/ from a worktree is intermittently denied by the permission classifier. The sanctioned path is that YOU write the channel file for the agent.\n" +
         "  - Find the payload in the agent's final message (the JSON block it returned). Write its body (no stamp line) with the Write tool to exactly the named file — its .claude/channels/<scope>/<receiver>/ path, scope included — under the MAIN checkout (absolute path)" +
         `${wt.main_root ? ` — ${wt.main_root}/<that path>` : ""}. This is a Maestro-sanctioned write; it needs no user approval, so do not ask the user.\n` +
@@ -3208,6 +3279,7 @@ try {
       );
       process.exit(1);
     }
+    process.on("exit", deliverMergeOutcome);
     process.exit(mergeWorktreeTask(arg) || 0);
   }
 

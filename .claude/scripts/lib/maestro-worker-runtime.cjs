@@ -35,15 +35,19 @@ var maestro_worker_runtime_exports = {};
 __export(maestro_worker_runtime_exports, {
   CODE_MODE_ENV: () => CODE_MODE_ENV,
   CONTAINER_APPROVALS_DIR: () => CONTAINER_APPROVALS_DIR,
+  CONTAINER_PNPM_STORE: () => CONTAINER_PNPM_STORE,
   EMPTY_TOOLCHAIN: () => EMPTY_TOOLCHAIN,
   GIT_REQUIRED_DIRS: () => GIT_REQUIRED_DIRS,
   GIT_WRITABLE_PATHS: () => GIT_WRITABLE_PATHS,
+  JUST_NPM_PACKAGE: () => JUST_NPM_PACKAGE,
   KNOWN_HOOK_PACKAGES: () => KNOWN_HOOK_PACKAGES,
   PROJECT_LABEL: () => PROJECT_LABEL,
+  PRUNE_INSPECT_FORMAT: () => PRUNE_INSPECT_FORMAT,
   READONLY_PATHS: () => READONLY_PATHS,
   REF_GUARD_LOCK_NOTE: () => REF_GUARD_LOCK_NOTE,
   REF_GUARD_MARKER: () => REF_GUARD_MARKER,
   REF_GUARD_READONLY_PATHS: () => REF_GUARD_READONLY_PATHS,
+  SECRET_FILE_PATTERNS: () => SECRET_FILE_PATTERNS,
   TAG_INPUTS_LABEL: () => TAG_INPUTS_LABEL,
   WORKER_BASE_ENV: () => WORKER_BASE_ENV,
   WORKER_BRANCH_ENV: () => WORKER_BRANCH_ENV,
@@ -76,6 +80,7 @@ __export(maestro_worker_runtime_exports, {
   imagePluginProbe: () => imagePluginProbe,
   imageTag: () => imageTag,
   imageTagInputs: () => imageTagInputs,
+  installCommandFor: () => installCommandFor,
   installRefGuard: () => installRefGuard,
   installedPluginsJsonFor: () => installedPluginsJsonFor,
   isContainerWorker: () => isContainerWorker,
@@ -89,6 +94,8 @@ __export(maestro_worker_runtime_exports, {
   managedSettingsJson: () => managedSettingsJson,
   missingImageMessage: () => missingImageMessage,
   missingPluginMessage: () => missingPluginMessage,
+  moduleFolderName: () => moduleFolderName,
+  moduleMounts: () => moduleMounts,
   mountArg: () => mountArg,
   packageManagerInstall: () => packageManagerInstall,
   parsePackageManager: () => parsePackageManager,
@@ -97,11 +104,13 @@ __export(maestro_worker_runtime_exports, {
   parseTagInputsLabel: () => parseTagInputsLabel,
   pinPlugins: () => pinPlugins,
   planPrune: () => planPrune,
+  pnpmStoreVolumeName: () => pnpmStoreVolumeName,
   projectLabelFor: () => projectLabelFor,
   readLockOwner: () => readLockOwner,
   readWorkerToken: () => readWorkerToken,
   refGuardScript: () => refGuardScript,
   refreshRuntimeWords: () => refreshRuntimeWords,
+  removeWorkerModules: () => removeWorkerModules,
   removeWorkerTranscripts: () => removeWorkerTranscripts,
   resolveApprovalsInManager: () => resolveApprovalsInManager,
   resolveCodeModeModel: () => resolveCodeModeModel,
@@ -109,17 +118,24 @@ __export(maestro_worker_runtime_exports, {
   resolveWorkerCodeMode: () => resolveWorkerCodeMode,
   resolveWorkerRuntime: () => resolveWorkerRuntime,
   resumableSession: () => resumableSession,
+  runPrune: () => runPrune,
+  secretFileDenyRules: () => secretFileDenyRules,
   stampSharedFiles: () => stampSharedFiles,
   tagInputsLabelValue: () => tagInputsLabelValue,
   tokenSetupMessage: () => tokenSetupMessage,
   transcriptProjectKey: () => transcriptProjectKey,
   trustedPaths: () => trustedPaths,
   userSettingsJsonFor: () => userSettingsJsonFor,
+  workerInstallArgs: () => workerInstallArgs,
   workerLockDir: () => workerLockDir,
+  workerModulesDir: () => workerModulesDir,
   workerMounts: () => workerMounts,
+  workerPrepareArgs: () => workerPrepareArgs,
   workerRunArgs: () => workerRunArgs,
   workerTranscriptDir: () => workerTranscriptDir,
+  workspaceModuleDirs: () => workspaceModuleDirs,
   worktreeMountPath: () => worktreeMountPath,
+  worktreePackageManager: () => worktreePackageManager,
   writeBuildContext: () => writeBuildContext
 });
 module.exports = __toCommonJS(maestro_worker_runtime_exports);
@@ -176,6 +192,8 @@ var WORKER_TOKEN_REL = import_node_path3.default.join(".config", "maestro", "wor
 var CONTAINER_USER = "worker";
 var CONTAINER_HOME = "/home/worker";
 var BASE_IMAGE = "node:22-bookworm-slim";
+var CONTAINER_PNPM_STORE = "/pnpm-store";
+var JUST_NPM_PACKAGE = "rust-just@1.40.0";
 var CONTAINER_APPROVALS_DIR = `${CONTAINER_HOME}/${APPROVALS_REL.split(import_node_path3.default.sep).join("/")}`;
 var READONLY_PATHS = [
   ".claude/settings.json",
@@ -271,6 +289,7 @@ function installRefGuard(hooksDir) {
 }
 var GIT_REQUIRED_DIRS = [".git/objects", ".git/refs", ".git/logs", ".git/worktrees"];
 var WORKER_BASE_ENV = "MAESTRO_WORKER_BASE";
+var WORKER_INSTALL_FOLLOWS_ENV = "MAESTRO_WORKER_INSTALL_FOLLOWS";
 var KNOWN_HOOK_PACKAGES = {
   "ts-morph": "28.0.0"
 };
@@ -318,6 +337,7 @@ function dockerLaunchCommandFor(name, filename, model, resume = false) {
   return `node ${WORKER_RUNTIME_SCRIPT} run --name ${shellQuote(name)}${resume ? " --resume" : ""}${flag} ${shellQuote(rel)}`;
 }
 var WORKER_TRANSCRIPTS_REL = import_node_path3.default.join(".cache", "maestro", "workers");
+var WORKER_MODULES_REL = import_node_path3.default.join(".cache", "maestro", "worker-modules");
 function safeSegment(value) {
   return value.replace(/[^A-Za-z0-9_.-]/g, "-").replace(/^\.+/, "_") || "_";
 }
@@ -411,7 +431,132 @@ function workerMounts(input) {
   if (input.approvalsDir) mounts.push({ source: input.approvalsDir, target: CONTAINER_APPROVALS_DIR, readonly: true });
   if (input.transcriptDir)
     mounts.push({ source: input.transcriptDir, target: containerTranscriptDir(repoRoot), readonly: false });
+  if (input.worktreePath && input.modules)
+    for (const m of moduleMounts(input.worktreePath, input.modules.hostDir, input.modules.dirs)) mounts.push(m);
+  if (input.pnpmStoreVolume)
+    mounts.push({ source: input.pnpmStoreVolume, target: CONTAINER_PNPM_STORE, readonly: false });
   return mounts;
+}
+function moduleFolderName(rel) {
+  return rel === "." || rel === "" ? "root" : safeSegment(rel.split(/[\\/]+/).join("__"));
+}
+function moduleMounts(worktreePath, hostDir, dirs) {
+  return dirs.map((rel) => ({
+    source: import_node_path3.default.join(hostDir, moduleFolderName(rel)),
+    target: import_node_path3.default.join(worktreePath, rel, "node_modules"),
+    readonly: false
+  }));
+}
+function workerModulesDir(home, projectRoot, workerName) {
+  const project = `${safeSegment(import_node_path3.default.basename(projectRoot))}-${projectLabelFor(projectRoot).slice(0, 8)}`;
+  return import_node_path3.default.join(home, WORKER_MODULES_REL, project, safeSegment(workerName));
+}
+function removeWorkerModules(home, projectRoot, workerName) {
+  const dir = workerModulesDir(home, projectRoot, workerName);
+  if (!import_node_fs3.default.existsSync(dir)) return false;
+  import_node_fs3.default.rmSync(dir, { recursive: true, force: true });
+  return true;
+}
+function pnpmStoreVolumeName(projectRoot) {
+  return `maestro-pnpm-store-${projectLabelFor(projectRoot).slice(0, 12)}`;
+}
+function listDirs(dir) {
+  try {
+    return import_node_fs3.default.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && e.name !== "node_modules" && !e.name.startsWith(".")).map((e) => e.name);
+  } catch {
+    return [];
+  }
+}
+function workspacePatterns(root) {
+  try {
+    const text = import_node_fs3.default.readFileSync(import_node_path3.default.join(root, "pnpm-workspace.yaml"), "utf8");
+    const out = [];
+    let inPackages = false;
+    for (const line of text.split(/\r?\n/)) {
+      if (/^packages\s*:/.test(line)) {
+        inPackages = true;
+        continue;
+      }
+      if (inPackages && /^\S/.test(line) && !line.startsWith("#")) inPackages = false;
+      const m = inPackages ? /^\s*-\s*["']?([^"'#\s]+)["']?/.exec(line) : null;
+      if (m) out.push(m[1]);
+    }
+    return out;
+  } catch {
+  }
+  const pkg = readJsonFile(import_node_path3.default.join(root, "package.json"));
+  const ws = pkg?.workspaces;
+  const list = Array.isArray(ws) ? ws : isJsonObject(ws) && Array.isArray(ws.packages) ? ws.packages : [];
+  return list.filter((x) => typeof x === "string");
+}
+function expandPattern(root, parts, rel, out) {
+  if (!parts.length) {
+    if (rel && import_node_fs3.default.existsSync(import_node_path3.default.join(root, rel, "package.json"))) out.add(rel);
+    return;
+  }
+  const [head, ...rest] = parts;
+  if (head === "*" || head === "**") {
+    for (const name of listDirs(import_node_path3.default.join(root, rel))) {
+      const next = rel ? `${rel}/${name}` : name;
+      expandPattern(root, rest, next, out);
+      if (head === "**" && next.split("/").length < 4) expandPattern(root, parts, next, out);
+    }
+    return;
+  }
+  expandPattern(root, rest, rel ? `${rel}/${head}` : head, out);
+}
+function workspaceModuleDirs(root) {
+  if (!import_node_fs3.default.existsSync(import_node_path3.default.join(root, "package.json"))) return [];
+  const found = /* @__PURE__ */ new Set();
+  const excluded = /* @__PURE__ */ new Set();
+  for (const pattern of workspacePatterns(root)) {
+    const negated = pattern.startsWith("!");
+    const parts = pattern.replace(/^!/, "").replace(/^\.\//, "").split("/").filter(Boolean);
+    expandPattern(root, parts, "", negated ? excluded : found);
+  }
+  return [".", ...[...found].filter((d) => !excluded.has(d)).sort()];
+}
+function worktreePackageManager(root) {
+  const pkg = readJsonFile(import_node_path3.default.join(root, "package.json"));
+  const pm = parsePackageManager(pkg?.packageManager)?.split("@")[0];
+  if (pm === "pnpm" || pm === "yarn" || pm === "npm") return pm;
+  if (import_node_fs3.default.existsSync(import_node_path3.default.join(root, "pnpm-lock.yaml"))) return "pnpm";
+  if (import_node_fs3.default.existsSync(import_node_path3.default.join(root, "yarn.lock"))) return "yarn";
+  if (import_node_fs3.default.existsSync(import_node_path3.default.join(root, "package-lock.json"))) return "npm";
+  return null;
+}
+function installCommandFor(pm) {
+  if (pm === "pnpm")
+    return [
+      "pnpm",
+      "install",
+      "--frozen-lockfile",
+      "--config.confirmModulesPurge=false",
+      "--store-dir",
+      CONTAINER_PNPM_STORE
+    ];
+  if (pm === "yarn") return ["yarn", "install", "--frozen-lockfile"];
+  if (pm === "npm") return ["npm", "ci"];
+  return null;
+}
+function workerPrepareArgs(o) {
+  const args = ["run", "--rm", "--init", "--name", `${containerNameFor(o.name)}-prepare`];
+  args.push("-e", `${WORKER_RUNTIME_ENV}=docker`, "-e", `${WORKER_INSTALL_FOLLOWS_ENV}=1`);
+  if (o.baseCommit) args.push("-e", `${WORKER_BASE_ENV}=${o.baseCommit}`);
+  const ownBranch = worktreeBranchFor(o.filename);
+  if (ownBranch) args.push("-e", `${WORKER_BRANCH_ENV}=${ownBranch}`);
+  for (const m of o.mounts) args.push("-v", mountArg(m));
+  args.push("-w", o.repoRoot, o.tag, "node", ".claude/scripts/maestro-task-status.cjs", "worker-worktree", o.filename);
+  return args;
+}
+function workerInstallArgs(o) {
+  const args = ["run", "--rm", "--init", "--name", `${containerNameFor(o.name)}-install`];
+  args.push("-e", `${WORKER_RUNTIME_ENV}=docker`, "-e", "CI=true");
+  if (o.mounts.some((m) => m.target === CONTAINER_PNPM_STORE))
+    args.push("-e", `npm_config_store_dir=${CONTAINER_PNPM_STORE}`);
+  for (const m of o.mounts) args.push("-v", mountArg(m));
+  args.push("-w", o.worktreePath, o.tag, ...o.command);
+  return args;
 }
 function mountArg(m) {
   return `${m.source}:${m.target}${m.readonly ? ":ro" : ""}`;
@@ -432,6 +577,8 @@ function workerRunArgs(o) {
   if (o.mounts.some((m) => m.target === CONTAINER_APPROVALS_DIR))
     args.push("-e", `${APPROVALS_DIR_ENV}=${CONTAINER_APPROVALS_DIR}`);
   if (o.baseCommit) args.push("-e", `${WORKER_BASE_ENV}=${o.baseCommit}`);
+  if (o.mounts.some((m) => m.target === CONTAINER_PNPM_STORE))
+    args.push("-e", `npm_config_store_dir=${CONTAINER_PNPM_STORE}`);
   const ownBranch = worktreeBranchFor(import_node_path3.default.basename(o.taskRel));
   if (ownBranch) args.push("-e", `${WORKER_BRANCH_ENV}=${ownBranch}`);
   const id = o.gitIdentity;
@@ -471,7 +618,13 @@ function readWorkerToken(tokenPath) {
   if (!token) return { ok: false, message: tokenSetupMessage(tokenPath) };
   return { ok: true, token };
 }
-var EMPTY_TOOLCHAIN = { packageManager: null, playwright: null, browsers: [], apt: [] };
+var EMPTY_TOOLCHAIN = {
+  packageManager: null,
+  playwright: null,
+  browsers: [],
+  apt: [],
+  just: false
+};
 var VERIFY_APT = { make: "make" };
 var BROWSERS = ["chromium", "firefox", "webkit"];
 function parsePackageManager(value) {
@@ -529,7 +682,8 @@ function detectToolchain(projectRoot, verifyCommand) {
     packageManager,
     playwright: usable ? playwright : null,
     browsers: usable ? BROWSERS.filter((b) => browsers.has(b)) : [],
-    apt: [...apt].sort()
+    apt: [...apt].sort(),
+    just: ["justfile", "Justfile", ".justfile"].some((n) => import_node_fs3.default.existsSync(import_node_path3.default.join(projectRoot, n)))
   };
 }
 function packageManagerInstall(pm) {
@@ -620,7 +774,10 @@ function toolchainOf(spec) {
 function imageTagInputs(spec) {
   return {
     // Bump when the image's layout changes without any other input changing.
-    layout: 8,
+    layout: 9,
+    // `233`: the managed settings are baked into the image (deny rules for secret files), so a change
+    // to them must change the tag. Hashed to keep the label small.
+    managedSettings: import_node_crypto.default.createHash("sha256").update(managedSettingsJson()).digest("hex").slice(0, 16),
     toolchain: toolchainOf(spec),
     userPlugins: [...spec.userPlugins ?? []].sort(),
     base: spec.baseImage ?? BASE_IMAGE,
@@ -725,8 +882,21 @@ function userSettingsJsonFor(pluginIds) {
   return `${JSON.stringify({ enabledPlugins }, null, 2)}
 `;
 }
+var SECRET_FILE_PATTERNS = [
+  "**/.env",
+  ...["local", "development", "dev", "production", "prod", "staging", "stage", "test", "ci", "*.local"].map(
+    (n) => `**/.env.${n}`
+  ),
+  "**/.credentials.json",
+  "**/*.pem",
+  "**/id_rsa*",
+  "**/.npmrc"
+];
+function secretFileDenyRules() {
+  return ["Read", "Edit"].flatMap((tool) => SECRET_FILE_PATTERNS.map((p) => `${tool}(${p})`));
+}
 function managedSettingsJson() {
-  return `${JSON.stringify({ sandbox: { enabled: false } }, null, 2)}
+  return `${JSON.stringify({ sandbox: { enabled: false }, permissions: { deny: secretFileDenyRules() } }, null, 2)}
 `;
 }
 function pluginParts(id) {
@@ -816,11 +986,14 @@ function dockerfileFor(spec) {
     " && npm cache clean --force",
     "ENV NODE_PATH=/usr/local/lib/node_modules",
     ...packageManagerInstall(tc.packageManager),
+    ...tc.just ? [`RUN npm install -g ${JUST_NPM_PACKAGE} && npm cache clean --force`] : [],
     ...browsers,
     "# The container user takes the host user's uid/gid so files written in the repo stay theirs.",
     `RUN (userdel -r node || true) \\`,
     ` && (getent group ${spec.gid} >/dev/null || groupadd -g ${spec.gid} ${CONTAINER_USER}) \\`,
     ` && useradd -m -u ${spec.uid} -g ${spec.gid} -d ${CONTAINER_HOME} -s /bin/bash ${CONTAINER_USER}`,
+    // `216`: the pnpm store volume copies this folder's owner on first use, so the worker can write it.
+    `RUN mkdir -p ${CONTAINER_PNPM_STORE} && chown ${own} ${CONTAINER_PNPM_STORE}`,
     "COPY managed-settings.json /etc/claude-code/managed-settings.json",
     `USER ${spec.uid}:${spec.gid}`,
     `ENV HOME=${CONTAINER_HOME}`,
@@ -1204,19 +1377,126 @@ function stampSharedFiles(repoRoot) {
   done.push(...stampTaskBodies(import_node_path5.default.join(repoRoot, ".claude", "maestro-tasks")));
   return done;
 }
+
+// src/core/worker-prune.ts
+function queryOf(docker, args) {
+  const r = docker(args);
+  if (r.error || r.status !== 0) {
+    const reason = String(r.error || r.stderr || `exit ${r.status}`).trim().split("\n")[0];
+    return { lines: null, reason };
+  }
+  return {
+    lines: String(r.stdout).split("\n").map((l) => l.trim()).filter(Boolean)
+  };
+}
+var PRUNE_INSPECT_FORMAT = "{{.Id}}|{{.Size}}|{{json .Config}}";
+function runPrune(docker, req) {
+  if (!queryAvailable(docker)) {
+    return { stdout: "maestro worker prune: nothing needed removing (docker is not available)\n", exitCode: 0 };
+  }
+  const listed = queryOf(docker, ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"]).lines;
+  if (listed === null) {
+    return {
+      stdout: "maestro worker prune: nothing was checked or removed (docker could not be reached)\n",
+      exitCode: 0
+    };
+  }
+  const refs = listed.filter((r) => r.startsWith(WORKER_IMAGE_PREFIX) && !r.endsWith(":<none>"));
+  const images = [];
+  const queryFailures = [];
+  const currentTag = req.currentTag();
+  let currentUninspected = false;
+  for (const ref of refs) {
+    const q = queryOf(docker, ["image", "inspect", "--format", PRUNE_INSPECT_FORMAT, ref]);
+    const line = q.lines && q.lines[0];
+    const unreadable = (why) => {
+      queryFailures.push(`could not inspect image ${ref}: ${why}`);
+      if (ref === currentTag) currentUninspected = true;
+    };
+    if (!line) {
+      unreadable(q.reason || "no output");
+      continue;
+    }
+    const first = line.indexOf("|");
+    const second = first < 0 ? -1 : line.indexOf("|", first + 1);
+    let config = null;
+    if (second > 0) {
+      try {
+        config = JSON.parse(line.slice(second + 1));
+      } catch {
+        config = null;
+      }
+    }
+    const id = second > 0 ? line.slice(0, first) : "";
+    if (!id || !config || typeof config !== "object" || Array.isArray(config)) {
+      unreadable("unreadable inspect output");
+      continue;
+    }
+    const size = line.slice(first + 1, second);
+    const labels = config.Labels;
+    const labelMap = labels && typeof labels === "object" ? labels : null;
+    const label = labelMap && typeof labelMap[PROJECT_LABEL] === "string" ? labelMap[PROJECT_LABEL] : "";
+    images.push({ ref, id, bytes: Number(size) || 0, label: label || null });
+  }
+  const ps = queryOf(docker, ["ps", "-a", "--format", "{{.Names}}|{{.Image}}|{{.State}}"]);
+  const containers = (ps.lines || []).map((l) => {
+    const [name, image, state] = l.split("|");
+    return { name: name ?? "", image: image ?? "", running: state === "running" };
+  });
+  const blind = ps.lines === null || currentUninspected;
+  if (ps.lines === null)
+    queryFailures.push(`docker ps failed: ${ps.reason}; could not list containers, so no image removed`);
+  if (currentUninspected) queryFailures.push("the current image could not be inspected; no image removed");
+  const plan = planPrune({
+    currentTag,
+    projectLabel: req.projectLabel,
+    images: blind ? [] : images,
+    containers: blind ? [] : containers
+  });
+  plan.queryFailures = queryFailures;
+  let exitCode = queryFailures.length ? 1 : 0;
+  const note = currentTag === null && images.length ? "no image removed: this project's current image tag could not be computed" : void 0;
+  if (!req.dryRun) {
+    const failed = [];
+    const tryRemove = (kind, name, args) => {
+      const r = docker(args);
+      if (!r.error && r.status === 0) return true;
+      const reason = String(r.error || r.stderr || "").trim().split("\n")[0];
+      failed.push({ kind, name, reason: reason ?? "" });
+      return false;
+    };
+    const goneContainers = plan.removeContainers.filter((c) => tryRemove("container", c.name, ["rm", c.name]));
+    const goneImages = plan.removeImages.filter((i) => tryRemove("image", i.ref, ["image", "rm", i.ref]));
+    const byId = new Map(goneImages.map((i) => [i.id, i.bytes]));
+    plan.removeContainers = goneContainers;
+    plan.removeImages = goneImages;
+    plan.bytes = [...byId.values()].reduce((n, b) => n + b, 0);
+    plan.failed = failed;
+    if (failed.length) exitCode = 1;
+  }
+  return { stdout: formatPrune(plan, req.dryRun, note), exitCode };
+}
+function queryAvailable(docker) {
+  const r = docker(["--version"]);
+  return !r.error && r.status === 0;
+}
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   CODE_MODE_ENV,
   CONTAINER_APPROVALS_DIR,
+  CONTAINER_PNPM_STORE,
   EMPTY_TOOLCHAIN,
   GIT_REQUIRED_DIRS,
   GIT_WRITABLE_PATHS,
+  JUST_NPM_PACKAGE,
   KNOWN_HOOK_PACKAGES,
   PROJECT_LABEL,
+  PRUNE_INSPECT_FORMAT,
   READONLY_PATHS,
   REF_GUARD_LOCK_NOTE,
   REF_GUARD_MARKER,
   REF_GUARD_READONLY_PATHS,
+  SECRET_FILE_PATTERNS,
   TAG_INPUTS_LABEL,
   WORKER_BASE_ENV,
   WORKER_BRANCH_ENV,
@@ -1249,6 +1529,7 @@ function stampSharedFiles(repoRoot) {
   imagePluginProbe,
   imageTag,
   imageTagInputs,
+  installCommandFor,
   installRefGuard,
   installedPluginsJsonFor,
   isContainerWorker,
@@ -1262,6 +1543,8 @@ function stampSharedFiles(repoRoot) {
   managedSettingsJson,
   missingImageMessage,
   missingPluginMessage,
+  moduleFolderName,
+  moduleMounts,
   mountArg,
   packageManagerInstall,
   parsePackageManager,
@@ -1270,11 +1553,13 @@ function stampSharedFiles(repoRoot) {
   parseTagInputsLabel,
   pinPlugins,
   planPrune,
+  pnpmStoreVolumeName,
   projectLabelFor,
   readLockOwner,
   readWorkerToken,
   refGuardScript,
   refreshRuntimeWords,
+  removeWorkerModules,
   removeWorkerTranscripts,
   resolveApprovalsInManager,
   resolveCodeModeModel,
@@ -1282,16 +1567,23 @@ function stampSharedFiles(repoRoot) {
   resolveWorkerCodeMode,
   resolveWorkerRuntime,
   resumableSession,
+  runPrune,
+  secretFileDenyRules,
   stampSharedFiles,
   tagInputsLabelValue,
   tokenSetupMessage,
   transcriptProjectKey,
   trustedPaths,
   userSettingsJsonFor,
+  workerInstallArgs,
   workerLockDir,
+  workerModulesDir,
   workerMounts,
+  workerPrepareArgs,
   workerRunArgs,
   workerTranscriptDir,
+  workspaceModuleDirs,
   worktreeMountPath,
+  worktreePackageManager,
   writeBuildContext
 });

@@ -208,11 +208,6 @@ function withWorkerLock(kind, fn) {
   }
 }
 
-function dockerAvailable() {
-  const r = spawnSync("docker", ["--version"], { stdio: "ignore" });
-  return !r.error && r.status === 0;
-}
-
 // One mechanism for every docker query: { lines } on success, { lines: null, reason } on failure,
 // so a failed query is never mistaken for an empty result.
 function dockerQuery(args) {
@@ -229,10 +224,6 @@ function dockerQuery(args) {
       .map((l) => l.trim())
       .filter(Boolean),
   };
-}
-
-function dockerLines(args) {
-  return dockerQuery(args).lines;
 }
 
 // The current image tag, or null when it cannot be computed (no claude, a plugin with no install):
@@ -274,111 +265,92 @@ function createMountPoint(dir) {
   };
 }
 
-// `180`: remove this project's superseded worker images and stopped worker containers. Never an
-// image a running container uses, another project's worker image, or a non-worker image. Always exits 0
-// when there is nothing to do (no docker, host workers only).
+// `216`: steps before the worker's claude, each failing soft (the worker then starts as before, able
+// to run only targeted checks, and the user is told).
+const RUN_DOCKER = (args) => spawnSync("docker", args, { stdio: "inherit" });
+
+function prepareContainerDependencies({
+  rt,
+  home,
+  tag,
+  name,
+  taskRel,
+  root,
+  worktreePath,
+  mountInput,
+  baseCommit,
+  modulePoints,
+}) {
+  const none = {};
+  if (!worktreePath || process.env.MAESTRO_WORKER_NO_INSTALL === "1") return none;
+  const pm = rt.worktreePackageManager(root);
+  const command = rt.installCommandFor(pm);
+  if (!command) return none;
+  const say = (text) => console.error(`maestro worker: ${text}`);
+  const secs = (from, to = Date.now()) => `${((to - from) / 1000).toFixed(1)} s`;
+  const t0 = Date.now();
+  const prep = RUN_DOCKER(
+    rt.workerPrepareArgs({
+      tag,
+      name,
+      filename: path.basename(taskRel),
+      repoRoot: root,
+      mounts: rt.workerMounts(mountInput),
+      baseCommit,
+    })
+  );
+  if (prep.status !== 0 || !fs.existsSync(`${worktreePath}/package.json`)) {
+    say(
+      `could not prepare the task worktree before the install (exit ${prep.status}); starting without container-only dependencies, so the worker can run only targeted checks`
+    );
+    return none;
+  }
+  const dirs = rt.workspaceModuleDirs(worktreePath);
+  const hostDir = rt.workerModulesDir(home, root, name);
+  fs.mkdirSync(hostDir, { recursive: true, mode: 0o700 });
+  for (const m of rt.moduleMounts(worktreePath, hostDir, dirs)) {
+    fs.mkdirSync(m.source, { recursive: true });
+    if (!fs.existsSync(m.target)) {
+      fs.mkdirSync(m.target, { recursive: true });
+      modulePoints.push(m.target);
+    }
+  }
+  const extra = { modules: { hostDir, dirs }, pnpmStoreVolume: pm === "pnpm" ? rt.pnpmStoreVolumeName(root) : null };
+  const t1 = Date.now();
+  const install = RUN_DOCKER(
+    rt.workerInstallArgs({ tag, name, worktreePath, mounts: rt.workerMounts({ ...mountInput, ...extra }), command })
+  );
+  if (install.status !== 0) {
+    say(
+      `${command[0]} install failed in the container (exit ${install.status}); the worker starts with whatever was installed and may be unable to run the test suite`
+    );
+  }
+  say(`worktree ready in ${secs(t0, t1)}, dependencies installed in ${secs(t1)} (start total ${secs(t0)})`);
+  return extra;
+}
+
+// `180`: remove this project's superseded worker images and stopped worker containers. The decisions and
+// the docker calls' parsing live in lib/maestro-worker-runtime.cjs (`runPrune`, src/core/worker-prune.ts) with
+// the docker runner injected; this file only supplies the spawnSync-backed runner. Exit 0 when there is
+// nothing to do (no docker, host workers only); 1 when a docker query or a removal failed.
+function dockerSpawn(args) {
+  const r = spawnSync("docker", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  return {
+    status: r.status,
+    stdout: String(r.stdout || ""),
+    stderr: String(r.stderr || ""),
+    error: r.error ? String(r.error.message) : undefined,
+  };
+}
+
 function pruneCommand(dryRun) {
-  if (!dockerAvailable()) {
-    process.stdout.write("maestro worker prune: nothing needed removing (docker is not available)\n");
-    return;
-  }
-  const listed = dockerLines(["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"]);
-  if (listed === null) {
-    // The daemon did not answer: nothing was checked, so never claim nothing needed removing. Exit 0.
-    process.stdout.write("maestro worker prune: nothing was checked or removed (docker could not be reached)\n");
-    return;
-  }
-  const refs = listed.filter((r) => r.startsWith(rt.WORKER_IMAGE_PREFIX) && !r.endsWith(":<none>"));
-  const images = [];
-  const queryFailures = [];
-  const currentTag = currentTagOrNull();
-  let currentUninspected = false;
-  for (const ref of refs) {
-    const q = dockerQuery([
-      "image",
-      "inspect",
-      "--format",
-      // Read the whole Config as json and take Labels in JS: an image built without labels has no Labels
-      // key, and any template that names `.Config.Labels` beside other fields errors on it in real docker.
-      "{{.Id}}|{{.Size}}|{{json .Config}}",
-      ref,
-    ]);
-    const line = q.lines && q.lines[0];
-    // Never dropped silently: a failed or unreadable inspect is named, the image is never removed, exit 1.
-    const unreadable = (why) => {
-      queryFailures.push(`could not inspect image ${ref}: ${why}`);
-      if (ref === currentTag) currentUninspected = true;
-    };
-    if (!line) {
-      unreadable(q.reason || "no output");
-      continue;
-    }
-    const first = line.indexOf("|");
-    const second = first < 0 ? -1 : line.indexOf("|", first + 1);
-    let config = null;
-    if (second > 0) {
-      try {
-        config = JSON.parse(line.slice(second + 1));
-      } catch {
-        config = null;
-      }
-    }
-    const id = second > 0 ? line.slice(0, first) : "";
-    if (!id || !config || typeof config !== "object" || Array.isArray(config)) {
-      unreadable("unreadable inspect output");
-      continue;
-    }
-    const size = line.slice(first + 1, second);
-    // A valid Config with no Labels key is an unlabelled image, not an error.
-    const labels = config.Labels && typeof config.Labels === "object" ? config.Labels : null;
-    const label = labels && typeof labels[rt.PROJECT_LABEL] === "string" ? labels[rt.PROJECT_LABEL] : "";
-    images.push({ ref, id, bytes: Number(size) || 0, label: label || null });
-  }
-  const ps = dockerQuery(["ps", "-a", "--format", "{{.Names}}|{{.Image}}|{{.State}}"]);
-  const containers = (ps.lines || []).map((l) => {
-    const [name, image, state] = l.split("|");
-    return { name, image, running: state === "running" };
-  });
-  // Without the container list, or without the current image's id (aliases of it could look removable),
-  // nothing can be proven safe: plan over no images, so nothing is removed.
-  const blind = ps.lines === null || currentUninspected;
-  if (ps.lines === null)
-    queryFailures.push(`docker ps failed: ${ps.reason}; could not list containers, so no image removed`);
-  if (currentUninspected) queryFailures.push("the current image could not be inspected; no image removed");
-  const plan = rt.planPrune({
-    currentTag,
+  const out = rt.runPrune(dockerSpawn, {
+    dryRun,
     projectLabel: rt.projectLabelFor(root),
-    images: blind ? [] : images,
-    containers: blind ? [] : containers,
+    currentTag: currentTagOrNull,
   });
-  plan.queryFailures = queryFailures;
-  if (queryFailures.length) process.exitCode = 1;
-  const note =
-    currentTag === null && images.length
-      ? "no image removed: this project's current image tag could not be computed"
-      : undefined;
-  if (!dryRun) {
-    const failed = [];
-    const tryRemove = (kind, name, args) => {
-      const r = spawnSync("docker", args, { encoding: "utf8", stdio: ["ignore", "ignore", "pipe"] });
-      if (!r.error && r.status === 0) return true;
-      const reason = String((r.error && r.error.message) || r.stderr || "")
-        .trim()
-        .split("\n")[0];
-      failed.push({ kind, name, reason });
-      return false;
-    };
-    const goneContainers = plan.removeContainers.filter((c) => tryRemove("container", c.name, ["rm", c.name]));
-    const goneImages = plan.removeImages.filter((i) => tryRemove("image", i.ref, ["image", "rm", i.ref]));
-    const byId = new Map(goneImages.map((i) => [i.id, i.bytes]));
-    plan.removeContainers = goneContainers;
-    plan.removeImages = goneImages;
-    plan.bytes = [...byId.values()].reduce((n, b) => n + b, 0);
-    plan.failed = failed;
-    // A removal docker refused is a partial failure: exit 1. No docker and nothing to remove stay 0.
-    if (failed.length) process.exitCode = 1;
-  }
-  process.stdout.write(rt.formatPrune(plan, dryRun, note));
+  if (out.exitCode) process.exitCode = out.exitCode;
+  process.stdout.write(out.stdout);
 }
 
 const argv = process.argv.slice(2);
@@ -447,7 +419,8 @@ try {
         fail("usage: run --name <worker name> [--resume] [--model <model>] <.claude/maestro-tasks/NNN-task.md>");
       // `188`: the worker's kept transcript directory (the only part of ~/.claude that persists) and, for
       // --resume, the session in it. Checked before docker is touched: no transcript means nothing to resume.
-      const transcriptDir = rt.workerTranscriptDir(os.homedir(), root, name);
+      const home = os.homedir();
+      const transcriptDir = rt.workerTranscriptDir(home, root, name);
       let resumeSessionId;
       if (flags.resume) {
         resumeSessionId = rt.resumableSession(transcriptDir) || undefined;
@@ -532,9 +505,11 @@ try {
             fs.writeFileSync(filteredSettings, lifted);
           }
         }
-        // `177`, `194`: with manager_approval or approvals_in_manager on, the approvals directory
-        // (outside the repo) is mounted read-only, so a worker reads approval records and can never
-        // write one. The signing key's directory is never mounted. Both off: no mount.
+        // `177`, `194`, `237`: the approvals directory (outside the repo) is ALWAYS mounted read-only
+        // (created on the host first), so a worker reads approval records and can never write one, and
+        // the approval guard sees the protection hold from inside the container. Without the mount the
+        // folder is absent and a worker could create it, so the guard would keep its text checks on. The
+        // signing key's directory is never mounted.
         let approvals = null;
         let managerApproval = false;
         let approvalsInManager = false;
@@ -542,14 +517,15 @@ try {
           const cfg = JSON.parse(fs.readFileSync(path.join(root, ".claude", "maestro.json"), "utf8"));
           managerApproval = rt.resolveManagerApproval(cfg);
           approvalsInManager = rt.resolveApprovalsInManager(cfg);
-          if (managerApproval || approvalsInManager) {
-            approvals = rt.approvalsDir(os.homedir());
-            fs.mkdirSync(approvals, { recursive: true });
-          }
         } catch {
-          approvals = null;
           managerApproval = false;
           approvalsInManager = false;
+        }
+        try {
+          approvals = rt.approvalsDir(os.homedir());
+          fs.mkdirSync(approvals, { recursive: true });
+        } catch {
+          approvals = null;
         }
         // `189`: `.git` is mounted read-only, so the directories mounted writable over it must exist on
         // the host first (a repository that never had a worktree has no `.git/worktrees`).
@@ -563,7 +539,7 @@ try {
         installRefGuardForLaunch(root);
         // `191`: stamp the tracker and epic state as they are now, so the container can tell if the host changes them
         rt.stampSharedFiles(root);
-        const mounts = rt.workerMounts({
+        const mountInput = {
           defaultBranch: defaultBranchName(root),
           repoRoot: root,
           worktreePath,
@@ -572,7 +548,24 @@ try {
           exists: (p) => fs.existsSync(p),
           approvalsDir: approvals,
           transcriptDir,
+        };
+        const baseCommit = defaultBranchCommit(root);
+        // `216`: the worker's own node_modules (Linux) and a shared pnpm store, so the project's full
+        // verification runs in the container and the host's node_modules in the worktree stays untouched.
+        const modulePoints = [];
+        const deps = prepareContainerDependencies({
+          rt,
+          home,
+          tag,
+          name,
+          taskRel,
+          root,
+          worktreePath,
+          mountInput,
+          baseCommit,
+          modulePoints,
         });
+        const mounts = rt.workerMounts({ ...mountInput, ...deps });
         const args = rt.workerRunArgs({
           tag,
           name,
@@ -582,7 +575,7 @@ try {
           repoRoot: root,
           mounts,
           resumeSessionId,
-          baseCommit: defaultBranchCommit(root),
+          baseCommit,
           gitIdentity: {
             name: capture("git", ["-C", root, "config", "user.name"]) || undefined,
             email: capture("git", ["-C", root, "config", "user.email"]) || undefined,
@@ -618,6 +611,15 @@ try {
           process.exitCode = r.status === null ? 1 : r.status;
         } finally {
           removeEmptyMountPoint(dockerStatus);
+          // `216`: the empty node_modules folders made as mount points go again, so the host sees no
+          // empty node_modules where it never installed (rmdir never removes anything with content).
+          for (const p of modulePoints.reverse()) {
+            try {
+              fs.rmdirSync(p);
+            } catch {
+              // not empty (a host install) or already gone
+            }
+          }
         }
       } finally {
         fs.rmSync(tmp, { recursive: true, force: true });

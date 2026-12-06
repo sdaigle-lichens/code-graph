@@ -64,6 +64,7 @@ const {
   latestWorkflowHandoff,
   expectedLoopbackPayloads,
   missingLoopbackPayload,
+  fallbackDeliveries,
   dropResolvedMissingPayloads,
   channelFileMtime,
   appendHandoffIssue,
@@ -108,7 +109,9 @@ try {
         // A `missing_payload` the sender has since fixed would send the orchestrator after a file
         // that is already there: drop it before checking again.
         const pending = state.handoff_issues || [];
-        const kept = dropResolvedMissingPayloads(pending, deliveries, (f) => channelFileMtime(projectDir, f));
+        // `223`: an orchestrator-written (unstamped) fallback file also resolves the warning.
+        const delivered = [...deliveries, ...fallbackDeliveries(projectDir, scope, agentType)];
+        const kept = dropResolvedMissingPayloads(pending, delivered, (f) => channelFileMtime(projectDir, f));
         if (kept.length !== pending.length) {
           state = { ...state, handoff_issues: kept };
           if (kept.length === 0) delete state.handoff_issues;
