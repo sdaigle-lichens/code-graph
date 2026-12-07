@@ -38,6 +38,29 @@ Not in scope: removing the last-update stamp, untracking .ast.json, a .gitattrib
 - packages/code-graph/package.json, plugin/.claude-plugin/plugin.json, .claude-plugin/marketplace.json (version; this task bumps)
 - plugin/scripts/code-graph.cjs (generated bundle)
 
+## Manager direction
+
+- 2026-12-06 (user decision, relayed by the manager): remove task 087's per-concept hold-back in this task. The whole-checkout pause makes it effectively unreachable through the hook, and the user wants no dead code. Remove the hold-back module and its call in the update start, its report and hook output (held-back lines, note and notice), its state record if nothing else uses it, its tests, and its mentions in docs/usage.md, plugin/skills/scribe/refresh-hook.md, the update-concept-skills skill and the concept skills. Check first that nothing else (a session's --claim-update, status output) still depends on it; if something does, keep only that part and say why in the report. Behaviour covered by the pause stays tested by the pause tests.
+
 ## Blocked by
 
 None — can start immediately
+
+## Post-Mortem
+
+- **Problem:** The PreToolUse guard refused `maestro-epic.cjs review-request` (twice) and `approval-check` with its manager-only `approve` message, so the manager review fell back to a human review.
+  **Fix:** none
+- **Problem:** The first test round added no tests of its own and left three lock kinds unasserted; the reviewer sent it back.
+  **Fix:** none
+- **Problem:** @test's reviewer payload went to the wrong channel, and the retry's write to the main checkout was denied.
+  **Fix:** none
+- **Problem:** The hold-back removal was added mid-task by manager direction, while the reviewer was running.
+  **Fix:** none
+- **Problem (manager):** The worker wrote its direction brief (`094-....review.md`) into the main checkout's `.claude/maestro-tasks/`, not its worktree, for a host worker that the read-only mount of maestro task 256 (Docker only) will not cover.
+  **Fix:** none
+- **Problem (manager):** The worker's git could not update `refs/heads/task-094` despite the commit grant `worker-worktree` wrote into the worktree's `settings.local.json`, so the user ran the commit by hand.
+  **Fix:** none
+- **Problem (manager):** The first `just verify` the worker reported replayed cached turbo results, so no test actually ran on the reported tree; the done report needed `TURBO_FORCE=true just verify`.
+  **Fix:** none
+- **Problem (manager):** `maestro-epic.cjs note` refuses a sending epic from another repository, so the 256 finding for maestro's containerized-workers manager went as a direct message, with no inbox record on maestro's side.
+  **Fix:** none

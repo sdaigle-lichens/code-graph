@@ -147,12 +147,12 @@
     {
       "name": "concept-skills-auto-update-094",
       "task": "094-pause-code-graph-s-automatic-skill-refresh-while-task-worktrees-have-unmerged-branches-and-make-the-refresh-lock-say-who-holds-it.md",
-      "pane": "w2:p18",
       "added_at": "2026-12-07T00:29:49.360Z",
       "runtime": "host",
       "manager_approval": false,
       "approvals_in_manager": false,
-      "code_mode": false
+      "code_mode": false,
+      "finished_at": "2026-12-07T02:34:53.163Z"
     }
   ],
   "log": [
@@ -709,6 +709,21 @@
       "id": "r019",
       "file": "inbox/r019-094-pause-code-graph-s-automatic-skill-refresh-while-task-worktrees-have-unmerged-branches-and-make-the-refresh-lock-say-who-holds-it.md",
       "at": "2026-12-07T02:25:51.575Z",
+      "by": "maestro-mgr-d44ba39b"
+    },
+    {
+      "kind": "report",
+      "id": "r020",
+      "task": "094-pause-code-graph-s-automatic-skill-refresh-while-task-worktrees-have-unmerged-branches-and-make-the-refresh-lock-say-who-holds-it.md",
+      "file": "inbox/r020-094-pause-code-graph-s-automatic-skill-refresh-while-task-worktrees-have-unmerged-branches-and-make-the-refresh-lock-say-who-holds-it.md",
+      "at": "2026-12-07T02:30:52.674Z",
+      "from": "concept-skills-auto-update-094"
+    },
+    {
+      "kind": "ack",
+      "id": "r020",
+      "file": "inbox/r020-094-pause-code-graph-s-automatic-skill-refresh-while-task-worktrees-have-unmerged-branches-and-make-the-refresh-lock-say-who-holds-it.md",
+      "at": "2026-12-07T02:31:05.949Z",
       "by": "maestro-mgr-d44ba39b"
     }
   ],

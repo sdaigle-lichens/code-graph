@@ -628,6 +628,10 @@
     "status": "done",
     "blockedBy": [],
     "epic": "concept-skills-auto-update",
-    "unmerged": true
+    "landing": {
+      "result": "merged",
+      "sha": "6f424037272c4373cd34e0afa4245042287c477c",
+      "at": "2026-12-07T02:26:30.599Z"
+    }
   }
 }
