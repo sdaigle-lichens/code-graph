@@ -645,9 +645,10 @@
     }
   },
   "096-make-just-eval-measure-a-store-that-matches-the-code-and-make-just-regraph-say-when-it-skipped-a-concept.md": {
-    "status": "ready",
+    "status": "done",
     "blockedBy": [],
-    "epic": "concept-skills-auto-update"
+    "epic": "concept-skills-auto-update",
+    "unmerged": true
   },
   "097-make-the-unattended-update-s-complete-run-commit-include-only-its-own-files-and-report-its-commit-truthfully.md": {
     "status": "ready",
