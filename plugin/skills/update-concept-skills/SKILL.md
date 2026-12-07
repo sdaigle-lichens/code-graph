@@ -99,6 +99,10 @@ concept list (`create-concept-skills`) always ask the user; this mode never crea
   one entry per concept in scope and per concept added (`stamp-only` = reviewed, prose still holds;
   `failed` = you could not produce it). The runner stamps each `stamp-only` concept too, then re-extracts
   and applies every concept it stamped before it commits, so its `.ast.json` matches the stamped SKILL.md.
+  Your `extract` and `apply` write and read `<dir>/.ast/<concept>.ast.json` (the checkout's file stays as
+  committed; the runner extracts the concepts it installs). A concept you removed from `scribe.config.json`
+  (with `delete-concept`) gets an `untouched` entry with the reason `removed`: in an incomplete run, without
+  it the removal stays uncommitted.
   Everything else runs as usual: `scribe.config.json`, extract, apply, enrichment. Enrichment partials go to `<dir>/partials/<concept>.partial.<n>.json` instead of
   `$TMPDIR` (give that path as `outPath` to any enrichment subagent too): the session cannot read its
   environment, and a path outside the project would need a permission prompt. Use only the tools and
@@ -109,8 +113,9 @@ concept list (`create-concept-skills`) always ask the user; this mode never crea
   report it. After the session the runner installs the files, stamps them, re-applies their
   docs, and advances the repo-level record only when every entry succeeded. A missing manifest makes
   the run incomplete, and its report ends with a "To finish" section for each concept left undone. The
-  runner already stamped, without you, any concept whose SKILL.md moved with its code in every commit
-  since its last update; those are left out of your concept scope. The runner never installs a draft over a
+  runner already stamped, without you, any concept whose SKILL.md moved with its code (every commit since its
+  last update that touched its files also made a real update of its SKILL.md); those are left out of your
+  concept scope. Its check covers the concepts you were given, or those behind HEAD when none were given. The runner never installs a draft over a
   SKILL.md edited while you ran: that concept is left to finish (the draft is kept). One it holds no record
   for is installed, and the report says its stale-draft check was skipped.
   If `claude` is not logged in the runner ends the run as a skip (report `result: SKIPPED`), never an
@@ -133,8 +138,10 @@ concept list (`create-concept-skills`) always ask the user; this mode never crea
 - **Never orphan an enrichment entry.** `apply` prints a `note:` line for entries it could not remap:
   copy it into the report. Never run `enrich prune`, and never delete a `scribe-output/*.enriched.json`.
 - **Never commit.** No `git add`, no `git commit`. In the hook's run (`claimed: by the runner`) the
-  runner commits the run's files after you end, only when the run is complete and none of them (a
-  `.ast.json` aside) was uncommitted before it; otherwise, and in a session's own run, the user reviews the
+  runner commits, after you end, the files of the concepts it finished, also when the run is incomplete,
+  and nothing of a concept it did not finish; it commits nothing when a file of a finished concept (a
+  `.ast.json` aside) was uncommitted before the run, and leaves `scribe.config.json` uncommitted when a
+  change in it belongs to no finished concept. Otherwise, and in a session's own run, the user reviews the
   working-tree diff. A command in a report that untracks state files is the user's: never run it.
 - Enrichment sizing (step 6) does not ask: incremental concepts only, within the 20-target cap; list
   first-time builds and the rest under "left to enrich".
@@ -170,7 +177,9 @@ repo-level window. `commits: null` means the window could not be counted (unstam
 commit, not a git repo): treat that skill as stale. `check` lists concepts with no
 SKILL.md, path mismatches, unmarked skills and docs-only skills. **Each skill is diffed from its own
 `lastUpdate`**, not the repo's — a skill deepened by `update-single-concept-skill` is ahead, and
-re-doing it wastes the pass. A concept with `commits: 0` is untouched; skip it.
+re-doing it wastes the pass. A concept with `commits: 0` is untouched; skip it. A commit that made a real
+update of the concept's own SKILL.md (beyond its `metadata.version` and `metadata.last-update` lines) is not
+counted, so `commits` and `files` leave it out; `skills status <skill>` shows its files as `covered`.
 
 `status` also carries `unextracted: { changed, new, removed, files[] }` per concept: source files
 under its globs that were edited, added or removed since the last `extract` (file counts, not
@@ -382,5 +391,5 @@ renames left for a person" (each `ambiguous:` line, with `enrich prune <concept>
 settle it; `--finish-update` prints every unsettled one, from this run or an earlier one); every `note:`
 line about enrichment entries `apply` could not remap; the files the inline large-diff read left
 unread; the proposed `agents` list changes; and one closing line. In the hook's run:
-"the runner commits a complete run's files; its report names the commit or why not". In a session's
+"the runner commits the files of the concepts it finished; its report names the commit or why not". In a session's
 own run: "changes left uncommitted; review the working-tree diff".

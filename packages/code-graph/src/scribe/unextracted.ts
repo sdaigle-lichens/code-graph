@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { minimatch } from "minimatch";
+import { astReadPath } from "./ast-path.js";
 
 /** Per-file content hashes by project-relative posix path: what `meta.files` holds. */
 export type FileHashes = Record<string, string>;
@@ -101,7 +102,7 @@ export function diffFileHashes(recorded: FileHashes, current: FileHashes): Unext
 export function unextractedChanges(configRoot: string, concept: string, globs: string[]): UnextractedChanges | null {
   let recorded: unknown;
   try {
-    recorded = JSON.parse(readFileSync(join(configRoot, "scribe-output", `${concept}.ast.json`), "utf-8"))?.meta?.files;
+    recorded = JSON.parse(readFileSync(astReadPath(configRoot, concept), "utf-8"))?.meta?.files;
   } catch {
     return null;
   }

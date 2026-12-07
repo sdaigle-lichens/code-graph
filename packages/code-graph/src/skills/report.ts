@@ -96,10 +96,15 @@ export async function checkConceptSkills(projectRoot: string): Promise<CheckRepo
 // ---------------------------------------------------------------------------
 
 export interface GitWindow {
-  /** Commits in `<lastUpdate>..HEAD` touching the scope; null when it cannot be counted. */
+  /**
+   * Commits in `<lastUpdate>..HEAD` touching the scope; null when it cannot be counted. For a concept with a
+   * tracked SKILL.md, a commit that made a real update of that SKILL.md is left out (see `conceptWindow`).
+   */
   commitsSince: number | null;
-  /** Files changed in `<lastUpdate>..HEAD` within the scope; `[]` when it cannot be computed. */
+  /** Files changed in `<lastUpdate>..HEAD` within the scope by those commits; `[]` when it cannot be computed. */
   filesChanged: string[];
+  /** Changed files that only commits left out of the count touched; absent when there is none. */
+  filesCovered?: string[];
   /** The same files with the commits touching each since `<lastUpdate>` (`[]` when none or not computable). */
   filesChangedCounts?: { path: string; commits: number }[];
   /** Why `commitsSince` is null: never stamped, a sha git does not know, or not a git repo. */
@@ -216,44 +221,204 @@ export function globPathspecs(globs: string[]): string[] {
   return globs.map((g) => `:(glob)${g}`);
 }
 
+/** One commit of a window, with the files under the scope it changed. */
+interface WindowCommit {
+  full: string;
+  short: string;
+  parents: string[];
+  subject: string;
+  files: string[];
+}
+
+/** A git window with its commits split by the count rule. */
+interface ConceptWindow {
+  window: GitWindow;
+  /** The commits `commitsSince` counts. */
+  counted: WindowCommit[];
+  /** The commits left out because they made a real update of the SKILL.md. */
+  covered: WindowCommit[];
+}
+
 /** The git window `<sha>..HEAD` over `globs` (whole repo when empty). Globs use git's `:(glob)` magic. */
 export function gitWindow(projectRoot: string, sha: string | null | undefined, globs: string[]): GitWindow {
-  if (!sha) return { commitsSince: null, filesChanged: [], reason: "unstamped" };
-  if (!SHA_RE.test(sha)) {
-    return { commitsSince: null, filesChanged: [], reason: "malformed-sha", unknownFreshness: true };
-  }
-  if (git(projectRoot, ["rev-parse", "--git-dir"]) === null) {
-    return { commitsSince: null, filesChanged: [], reason: "not-a-git-repo" };
-  }
-  if (git(projectRoot, ["cat-file", "-e", `${sha}^{commit}`]) === null) {
-    return { commitsSince: null, filesChanged: [], reason: "unknown-commit", unknownFreshness: true };
-  }
+  return conceptWindow(projectRoot, sha, globs, null).window;
+}
+
+/**
+ * The window of one concept: `<sha>..HEAD` over `globs`, counting a commit only when it did not make a real
+ * update of the concept's own SKILL.md (`skillPath`), that is one changing more than the `metadata.version`
+ * and `metadata.last-update` lines. A merge commit counts only when it holds a change of its own under the
+ * globs (a conflict resolution): what it brings in is counted, or not, on the commits that made it. With no
+ * `skillPath`, or one git does not track (a local install: no history to read), every commit counts.
+ */
+function conceptWindow(
+  projectRoot: string,
+  sha: string | null | undefined,
+  globs: string[],
+  skillPath: string | null
+): ConceptWindow {
+  const unusable = (reason: GitWindow["reason"], unknown = false): ConceptWindow => ({
+    window: { commitsSince: null, filesChanged: [], reason, ...(unknown && { unknownFreshness: true as const }) },
+    counted: [],
+    covered: [],
+  });
+  if (!sha) return unusable("unstamped");
+  if (!SHA_RE.test(sha)) return unusable("malformed-sha", true);
+  if (git(projectRoot, ["rev-parse", "--git-dir"]) === null) return unusable("not-a-git-repo");
+  if (git(projectRoot, ["cat-file", "-e", `${sha}^{commit}`]) === null) return unusable("unknown-commit", true);
+
   const pathspecs = globs.length ? ["--", ...globPathspecs(globs)] : [];
-  const count = git(projectRoot, ["rev-list", "--count", `${sha}..HEAD`, ...pathspecs]);
+  const commits = windowCommits(projectRoot, sha, pathspecs);
   const files = git(projectRoot, ["diff", "--name-only", `${sha}..HEAD`, ...pathspecs]);
-  if (count === null || files === null) {
-    return { commitsSince: null, filesChanged: [], reason: "unknown-commit", unknownFreshness: true };
+  if (commits === null || files === null) return unusable("unknown-commit", true);
+
+  const skillRel = skillPath && trackedByGit(projectRoot, skillPath) ? rel(projectRoot, skillPath) : null;
+  const counted: WindowCommit[] = [];
+  const covered: WindowCommit[] = [];
+  if (skillRel === null) counted.push(...commits);
+  else {
+    const changes = skillChanges(projectRoot, sha, skillRel);
+    for (const c of commits) {
+      if (c.parents.length > 1) {
+        c.files = mergeOwnFiles(projectRoot, c.full, pathspecs);
+        if (c.files.length === 0) continue; // brings in only what its parents hold
+        (mergeUpdatedSkill(projectRoot, c, skillRel) ? covered : counted).push(c);
+      } else {
+        const change = changes.get(c.full);
+        (change && isRealUpdate(projectRoot, c, change, skillRel) ? covered : counted).push(c);
+      }
+    }
   }
-  const filesChanged = files.split("\n").filter(Boolean);
+
+  const touches = new Map<string, number>();
+  for (const c of counted) for (const f of c.files) touches.set(f, (touches.get(f) ?? 0) + 1);
+  const onlyCovered = new Set(covered.flatMap((c) => c.files).filter((f) => !touches.has(f)));
+  const changed = files.split("\n").filter(Boolean);
+  const filesChanged = changed.filter((f) => !onlyCovered.has(f));
+  const filesCovered = changed.filter((f) => onlyCovered.has(f));
   return {
-    commitsSince: Number(count.trim()),
-    filesChanged,
-    filesChangedCounts: commitCounts(projectRoot, sha, pathspecs, filesChanged),
+    window: {
+      commitsSince: counted.length,
+      filesChanged,
+      filesChangedCounts: filesChanged.map((p) => ({ path: p, commits: touches.get(p) ?? 1 })),
+      ...(filesCovered.length > 0 && { filesCovered }),
+    },
+    counted,
+    covered,
   };
 }
 
-/** Commits per file in `<sha>..HEAD` (one `git log --name-only` pass), for the files that differ. */
-function commitCounts(
-  projectRoot: string,
-  sha: string,
-  pathspecs: string[],
-  filesChanged: string[]
-): { path: string; commits: number }[] {
-  if (filesChanged.length === 0) return [];
-  const log = git(projectRoot, ["log", "--format=", "--name-only", "--no-renames", `${sha}..HEAD`, ...pathspecs]);
-  const counts = new Map<string, number>();
-  for (const line of (log ?? "").split("\n")) if (line) counts.set(line, (counts.get(line) ?? 0) + 1);
-  return filesChanged.map((p) => ({ path: p, commits: counts.get(p) ?? 1 }));
+/** The commits of `<sha>..HEAD` within `pathspecs`, newest first (a merge lists no files here). Null on failure. */
+function windowCommits(projectRoot: string, sha: string, pathspecs: string[]): WindowCommit[] | null {
+  const log = git(projectRoot, [
+    "log",
+    "--no-show-signature",
+    "--format=%x01%H%x09%h%x09%P%x09%s",
+    "--name-only",
+    "--no-renames",
+    `${sha}..HEAD`,
+    ...pathspecs,
+  ]);
+  if (log === null) return null;
+  return log
+    .split("\x01")
+    .slice(1)
+    .map((block) => {
+      const [header = "", ...names] = block.split("\n");
+      const [full = "", short = "", parents = "", ...subject] = header.split("\t");
+      return {
+        full,
+        short,
+        parents: parents.split(" ").filter(Boolean),
+        subject: subject.join("\t"),
+        files: names.filter(Boolean),
+      };
+    });
+}
+
+/** How one commit changed a file: git's blob ids before and after, and the status letter. */
+interface BlobChange {
+  before: string;
+  after: string;
+  status: string;
+}
+
+const RAW_LINE = /^:\d+ \d+ ([0-9a-f]+) ([0-9a-f]+) ([A-Z])\d*\t(.*)$/;
+
+/** The non-merge commits of `<sha>..HEAD` that changed the SKILL.md, on every side of every merge. */
+function skillChanges(projectRoot: string, sha: string, skillRel: string): Map<string, BlobChange> {
+  const log = git(projectRoot, [
+    "log",
+    "--no-show-signature",
+    "--full-history",
+    "--no-merges",
+    "--format=%x01%H",
+    "--raw",
+    "--no-abbrev",
+    "--no-renames",
+    `${sha}..HEAD`,
+    "--",
+    `:(literal)${skillRel}`,
+  ]);
+  const out = new Map<string, BlobChange>();
+  for (const block of (log ?? "").split("\x01").slice(1)) {
+    const [full = "", ...lines] = block.split("\n");
+    const m = lines.map((l) => RAW_LINE.exec(l)).find(Boolean);
+    if (m) out.set(full, { before: m[1] as string, after: m[2] as string, status: m[3] as string });
+  }
+  return out;
+}
+
+/** Whether a SKILL.md change is more than the stamp lines. A removal never is; a pure move is not either. */
+function isRealUpdate(projectRoot: string, commit: WindowCommit, change: BlobChange, skillRel: string): boolean {
+  if (change.status === "D") return false;
+  let before = change.before;
+  if (change.status === "A") {
+    // Added at this path: it may only have moved here.
+    const parent = commit.parents[0];
+    const diff = parent
+      ? git(projectRoot, ["diff", "--raw", "--no-abbrev", "--find-renames", "--relative", parent, commit.full])
+      : null;
+    const moved = (diff ?? "")
+      .split("\n")
+      .map((l) => RAW_LINE.exec(l))
+      .find((m) => m?.[3] === "R" && m[4]?.split("\t")[1] === skillRel);
+    if (!moved) return true;
+    before = moved[1] as string;
+  }
+  const old = git(projectRoot, ["cat-file", "blob", before]);
+  const now = git(projectRoot, ["cat-file", "blob", change.after]);
+  return old !== null && now !== null && stripMarkerLines(old) !== stripMarkerLines(now);
+}
+
+/** The files under the scope where a merge's result is neither parent's (git's dense combined diff). */
+function mergeOwnFiles(projectRoot: string, merge: string, pathspecs: string[]): string[] {
+  const out = git(projectRoot, [
+    "show",
+    "--no-show-signature",
+    "--cc",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--format=",
+    merge,
+    ...pathspecs,
+  ]);
+  return (out ?? "")
+    .split(/^(?=diff --(?:cc|combined) )/m)
+    .filter((block) => /^(@@@|Binary files )/m.test(block))
+    .map((block) => /^diff --(?:cc|combined) (.*)$/m.exec(block)?.[1] ?? "")
+    .filter(Boolean);
+}
+
+/** Whether a merge's SKILL.md differs, beyond the stamp lines, from that of every parent. */
+function mergeUpdatedSkill(projectRoot: string, merge: WindowCommit, skillRel: string): boolean {
+  const at = (rev: string) => git(projectRoot, ["show", `${rev}:./${skillRel}`]);
+  const result = at(merge.full);
+  if (result === null) return false;
+  return merge.parents.every((p) => {
+    const old = at(p);
+    return old === null || stripMarkerLines(old) !== stripMarkerLines(result);
+  });
 }
 
 /** Files under the concept's globs at HEAD (tracked), for the changed vs. unchanged split. */
@@ -315,11 +480,10 @@ export interface JustifyingCommit {
 }
 
 /**
- * The concepts (among `concepts`) whose SKILL.md already moved with the code: behind HEAD, and every
- * commit since `last-update` that touched a mapped file also touched the SKILL.md, with no uncommitted
- * change under the mapped files. "Touched" is git's own pathspec view, as in `blindStampWarning`. Keyed by
- * concept, valued with the commits that touched the mapped files (all of which also touched the SKILL.md).
- * Anything that cannot be decided (unstamped, no globs, unusable sha, no git) is left out.
+ * The concepts (among `concepts`) whose SKILL.md already moved with the code: commits touched the mapped files
+ * since `last-update`, every one of them made a real update of the SKILL.md (so the count is zero, see
+ * `conceptWindow`), and the mapped files have no uncommitted change. Keyed by concept, valued with those
+ * commits. Anything that cannot be decided (unstamped, no globs, unusable sha, no git, untracked) is left out.
  */
 export async function selfStampable(projectRoot: string, concepts: string[]): Promise<Map<string, JustifyingCommit[]>> {
   const out = new Map<string, JustifyingCommit[]>();
@@ -329,44 +493,27 @@ export async function selfStampable(projectRoot: string, concepts: string[]): Pr
     if (!wanted.has(m.concept)) continue;
     const skill = m.byPath ?? m.byName;
     if (!skill?.lastUpdate || m.config.globs.length === 0) continue;
-    const window = gitWindow(projectRoot, skill.lastUpdate, m.config.globs);
-    if (window.commitsSince === null || window.commitsSince <= 0) continue;
-    const pathspecs = ["--", ...globPathspecs(m.config.globs)];
-    const pending = git(projectRoot, ["status", "--porcelain", ...pathspecs]);
+    const { window, covered } = conceptWindow(projectRoot, skill.lastUpdate, m.config.globs, skill.skillPath);
+    if (window.commitsSince !== 0 || covered.length === 0) continue;
+    const pending = git(projectRoot, ["status", "--porcelain", "--", ...globPathspecs(m.config.globs)]);
     if (pending === null || pending.trim()) continue;
-    const codeLog = git(projectRoot, ["log", "--format=%H%x09%h%x09%s", `${skill.lastUpdate}..HEAD`, ...pathspecs]);
-    const skillLog = git(projectRoot, [
-      "rev-list",
-      `${skill.lastUpdate}..HEAD`,
-      "--",
-      rel(projectRoot, skill.skillPath),
-    ]);
-    if (codeLog === null || skillLog === null) continue;
-    const withSkill = new Set(skillLog.split("\n").filter(Boolean));
-    const commits: JustifyingCommit[] = [];
-    let ok = true;
-    for (const line of codeLog.split("\n").filter(Boolean)) {
-      const [full = "", short = "", ...subject] = line.split("\t");
-      if (!withSkill.has(full)) {
-        ok = false;
-        break;
-      }
-      commits.push({ sha: short, subject: subject.join("\t") });
-    }
-    if (ok && commits.length > 0) out.set(m.concept, commits);
+    out.set(
+      m.concept,
+      covered.map((c) => ({ sha: c.short, subject: c.subject }))
+    );
   }
   return out;
 }
 
 /**
- * The concepts among `concepts` whose every commit since `last-update` that touched a mapped file has a
- * subject starting with `prefix`. The unattended run uses it to ignore its own commits: a concept whose
- * globs match its SKILL.md would otherwise be behind again after each one, forever.
+ * The concepts among `concepts` whose every counted commit since `last-update` has a subject starting with one
+ * of `prefixes`. The unattended run uses it to ignore code-graph's own commits: a concept whose globs match
+ * its SKILL.md would otherwise be behind again after each one, forever.
  */
 export async function behindOnlyBySubject(
   projectRoot: string,
   concepts: string[],
-  prefix: string
+  prefixes: string[]
 ): Promise<Set<string>> {
   const out = new Set<string>();
   const wanted = new Set(concepts);
@@ -375,10 +522,8 @@ export async function behindOnlyBySubject(
     if (!wanted.has(m.concept)) continue;
     const skill = m.byPath ?? m.byName;
     if (!skill?.lastUpdate || m.config.globs.length === 0) continue;
-    const pathspecs = ["--", ...globPathspecs(m.config.globs)];
-    const log = git(projectRoot, ["log", "--format=%s", `${skill.lastUpdate}..HEAD`, ...pathspecs]);
-    const subjects = log?.split("\n").filter(Boolean) ?? [];
-    if (subjects.length > 0 && subjects.every((s) => s.startsWith(prefix))) out.add(m.concept);
+    const { counted } = conceptWindow(projectRoot, skill.lastUpdate, m.config.globs, skill.skillPath);
+    if (counted.length > 0 && counted.every((c) => prefixes.some((p) => c.subject.startsWith(p)))) out.add(m.concept);
   }
   return out;
 }
@@ -420,7 +565,7 @@ export async function conceptSkillsStatus(projectRoot: string): Promise<StatusRe
       lastUpdate: skill ? skill.lastUpdate : null,
       globs: m.config.globs,
       scope: "globs",
-      ...gitWindow(projectRoot, skill?.lastUpdate, m.config.globs),
+      ...conceptWindow(projectRoot, skill?.lastUpdate, m.config.globs, skill?.skillPath ?? null).window,
       ...(skill && trackedByGit(projectRoot, skill.skillPath) === false && { skillUntracked: true as const }),
       ...(unextracted && { unextracted }),
     });

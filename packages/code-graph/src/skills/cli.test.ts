@@ -734,6 +734,8 @@ for (const cli of CLIS) {
       git("commit", "-q", "-m", "base");
       const base = git("rev-parse", "HEAD");
       write(".claude/skills/auth/SKILL.md", marked("auth", "1.2", base));
+      git("add", "-A");
+      git("commit", "-q", "-m", "skill"); // apart: a commit that also writes the SKILL.md is not counted
       write("src/auth/a.ts", "2");
       write("src/other.ts", "2");
       git("add", "-A");
@@ -770,6 +772,8 @@ for (const cli of CLIS) {
       git("commit", "-q", "-m", "base");
       const base = git("rev-parse", "HEAD");
       for (const id of Object.keys(concepts)) write(`.claude/skills/${id}/SKILL.md`, marked(id, "1.2", base));
+      git("add", "-A");
+      git("commit", "-q", "-m", "skills"); // apart: a commit that also writes a SKILL.md is not counted for it
       for (let i = 0; i < 16; i++) write(`src/feature-area-${String(i).padStart(2, "0")}/a.ts`, "2");
       git("add", "-A");
       git("commit", "-q", "-m", "change");

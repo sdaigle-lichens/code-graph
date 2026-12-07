@@ -21,7 +21,8 @@ import {
   resolveConceptSkillPath,
   resolveSkillPath,
 } from "../skills/concept-skills.js";
-import { BASELINE_FILE } from "./state-ignore.js";
+import { BASELINE_FILE, keepAsideCopy } from "./state-ignore.js";
+import { astWritePath } from "./ast-path.js";
 
 /** Next to graph.db; reset before each hook-started run. */
 export const STAGING_DIR = "update-staging";
@@ -31,6 +32,24 @@ export type StagedAction = "revised" | "created" | "stamp-only" | "untouched" | 
 export type StagedConcept = { id: string; action: StagedAction; reason?: string };
 
 const ACTIONS: ReadonlySet<string> = new Set(["revised", "created", "stamp-only", "untouched", "failed"]);
+
+function readOrNull(path: string): Buffer | null {
+  try {
+    return readFileSync(path);
+  } catch {
+    return null;
+  }
+}
+
+/** Puts a generated `.ast.json` back as it was; one that cannot be written is left, the run already failed. */
+function restoreAst(path: string, bytes: Buffer | null): void {
+  try {
+    if (bytes) writeFileSync(path, bytes);
+    else rmSync(path, { force: true });
+  } catch {
+    // reported by the extract or the SKILL.md restore that met the same refusal
+  }
+}
 
 export function stagingDirFor(stateDir: string): string {
   return join(stateDir, STAGING_DIR);
@@ -203,12 +222,16 @@ export type InstallResult = {
   refused?: RefusedWrite[];
   /** The concepts an incomplete run left to finish, for the report's "To finish" section. */
   unfinished?: UnfinishedConcept[];
+  /** scribe.config.json still holds something of a concept left to finish: it must not be committed. */
+  configStuck?: boolean;
+  /** Of an incomplete run: the concepts it finished, which are all it may commit. */
+  finished?: string[];
 };
 
 /**
  * What is left to do for a concept an incomplete run did not finish: `revise` (no revision to trust),
- * `install` (the staged revision still has to be put in place), `stamp` (the SKILL.md is in place),
- * `reviewed` (its prose already holds or moved with the code: only the stamp is missing), `refresh` (it
+ * `install` (the staged revision still has to be put in place), `stamp` (the SKILL.md is in place: it could
+ * not be put back), `reviewed` (its prose already holds or moved with the code: only the stamp is missing), `refresh` (it
  * is stamped: only extract and apply are missing).
  */
 export type UnfinishedStep = "revise" | "install" | "stamp" | "reviewed" | "refresh";
@@ -237,7 +260,8 @@ export function refusedWriteIn(text: string): RefusedWrite | null {
  * Installs `revised`/`created` files, stamps them (`--bump minor` / `--bump initial`) and
  * the `stamp-only` ones (`--reviewed`), runs extract + apply on the installed ones when a store exists
  * (when either fails, each installed SKILL.md is restored as it was, stamp included), then advances the repo-level record (`skills stamp --bump minor`) only when nothing failed. The
- * staging directory is removed on success and kept otherwise.
+ * staging directory is removed on success and kept otherwise. A concept left to finish keeps nothing in
+ * the project: its SKILL.md, .ast.json and scribe.config.json entry are put back, its draft stays staged.
  */
 export async function installStaged(o: {
   config: ScribeConfig;
@@ -381,20 +405,20 @@ export async function installStaged(o: {
   }
 
   const restored = new Set<string>();
-  const restoreInstalled = (id: string) => {
+  const restoreInstalled = (id: string, cause = "the graph refresh failed"): boolean => {
     const prior = before.get(id);
-    if (!prior || restored.has(id)) return;
+    if (!prior || restored.has(id)) return false;
     restored.add(id);
     const dest = join(root, prior.rel);
     try {
       if (prior.bytes) writeFileSync(dest, prior.bytes);
       else rmSync(dest, { force: true });
-      notes.push(
-        `${id}: ${prior.rel} restored, not stamped (the graph refresh failed; the revision is kept in staging)`
-      );
+      notes.push(`${id}: ${prior.rel} restored, not stamped (${cause}; the revision is kept in staging)`);
+      return true;
     } catch (err) {
       if (isWriteBlocked(err)) refused.push({ code: err.code ?? "EPERM", path: dest });
-      problems.push(`${id}: could not restore ${prior.rel} after the failed graph refresh: ${(err as Error).message}`);
+      problems.push(`${id}: could not restore ${prior.rel} (${cause}): ${(err as Error).message}`);
+      return false;
     }
   };
   /** Whether a SKILL.md differs from the bytes remembered before the run touched it. */
@@ -454,22 +478,36 @@ export async function installStaged(o: {
   await stamp(created, ["--bump", "initial"], "stamp");
   await stamp(stampOnly, ["--bump", "minor", "--reviewed"], "reviewed");
   await stamp(selfIds, ["--bump", "minor", "--reviewed"], "reviewed");
+  // A revision that could not be stamped is not left in place: only the staged draft keeps it.
+  for (const id of [...revised, ...created]) {
+    const left = unfinished.get(id);
+    if (left && restoreInstalled(id, "the stamp failed")) unfinished.set(id, { ...left, step: "install" });
+  }
   // Every concept stamped above, extracted after its stamp so its .ast.json matches the stamped SKILL.md.
-  const installed = [...revised, ...created, ...stampOnlyIds, ...selfIds];
+  const installed = [...revised, ...created, ...stampOnlyIds, ...selfIds].filter((id) => !unfinished.has(id));
   if (installed.length > 0 && existsSync(o.dbPath)) {
-    const refreshed =
-      (await step(`extract ${installed.join(" ")}`, ["extract", ...installed])) &&
-      (await step(`apply ${installed.join(" ")}`, ["apply", ...installed, "--approve-unambiguous-renames"]));
+    const astBefore = new Map(installed.map((id) => [id, readOrNull(astWritePath(root, id))]));
+    const refresh = async (ids: string[]) =>
+      (await step(`extract ${ids.join(" ")}`, ["extract", ...ids])) &&
+      (await step(`apply ${ids.join(" ")}`, ["apply", ...ids, "--approve-unambiguous-renames"]));
+    let broken: string[] = [];
+    if (!(await refresh(installed))) {
+      // One concept can fail the batch: each is tried alone, so the others still finish.
+      if (installed.length === 1) broken = installed;
+      else for (const id of installed) if (!(await refresh([id]))) broken.push(id);
+    }
     // The stamp goes in before extract so the store ingests the stamped SKILL.md. When the refresh fails,
     // each installed SKILL.md is put back as it was (the revision stays in the kept staging directory).
-    if (!refreshed) {
-      for (const id of installed) {
+    if (broken.length > 0) {
+      for (const id of broken) {
         restoreInstalled(id);
         unfinished.delete(id); // the restore changed what is left: this reason replaces a stamp failure
         // A self-stamped SKILL.md that could not be put back keeps its stamp. (A revision is copied over
         // from staging again, which replaces any stamp.)
         const self = selfIds.includes(id) || stampOnlyIds.includes(id);
         const kept = self && changedSinceInstall(id);
+        // The extract described the SKILL.md just put back: its .ast.json goes back with it, not left modified.
+        if (!kept) restoreAst(astWritePath(root, id), astBefore.get(id) ?? null);
         leave(id, kept ? "refresh" : self ? "reviewed" : "install", "the graph refresh (extract, apply) failed");
       }
     }
@@ -484,38 +522,42 @@ export async function installStaged(o: {
       // Everything is installed and stamped: a leftover directory (reset by the next run) fails nothing.
       notes.push(`the staging directory could not be removed: ${(err as Error).message}`);
     }
-  } else if (o.configBefore) {
-    // A failed run leaves the config as it found it: a concept it created is undeclared, its SKILL.md put back.
-    const known = new Set(o.configBefore.concepts);
-    const undeclare = created.filter((id) => !known.has(id));
-    for (const id of undeclare) restoreInstalled(id);
-    /** The restore changed what is left for each of them: it replaces any earlier reason. */
-    const leaveCreated = (why: string) => {
-      for (const id of undeclare) {
-        unfinished.delete(id);
-        leave(id, "install", why);
-      }
-    };
-    if (undeclare.length > 0) {
-      const path = join(root, "scribe.config.json");
-      try {
-        const cur = JSON.parse(readFileSync(path, "utf-8")) as { concepts?: Record<string, unknown> };
-        for (const id of undeclare) delete cur.concepts?.[id];
-        const original = JSON.parse(o.configBefore.text) as unknown;
-        // Byte-identical to the pre-run file when removing the concepts gives back the same JSON.
-        const text =
-          JSON.stringify(cur) === JSON.stringify(original) ? o.configBefore.text : `${JSON.stringify(cur, null, 2)}\n`;
-        writeFileSync(path, text);
-        leaveCreated("created by this run, then removed from scribe.config.json because the run failed");
-        notes.push(
-          `${undeclare.join(", ")}: removed from scribe.config.json (the run failed; the revision is kept in staging)`
-        );
-      } catch (err) {
-        if (isWriteBlocked(err)) refused.push({ code: err.code ?? "EPERM", path });
-        leaveCreated("created by this run; its SKILL.md was put back, but scribe.config.json could not be rolled back");
-        problems.push(`could not roll back scribe.config.json: ${(err as Error).message}`);
-      }
+  }
+  let configStuck = false;
+  // A removal is the session's, and finished, only when its manifest names the concept and it did not fail.
+  const removed = entries
+    .filter((e) => e.action === "untouched" && o.configBefore?.concepts.includes(e.id))
+    .map((e) => e.id)
+    .filter((id) => !o.config.concepts[id]);
+  const finished = [...installed, ...removed].filter((id) => !unfinished.has(id));
+  if (!complete && o.configBefore) {
+    const back = rollbackDeclarations({
+      root,
+      stagingDir: o.stagingDir,
+      before: o.configBefore.text,
+      failed: [...unfinished.keys()],
+      finished,
+      session: !o.noSession,
+    });
+    for (const id of back.undeclared) {
+      restoreInstalled(id, "the concept is removed again");
+      unfinished.delete(id); // the rollback changed what is left: this reason replaces any earlier one
+      leave(
+        id,
+        "install",
+        back.error
+          ? "created by this run; its SKILL.md was put back, but scribe.config.json could not be rolled back"
+          : "created by this run, then removed from scribe.config.json because it was not finished"
+      );
     }
+    if (back.error) {
+      configStuck = true;
+      if (isWriteBlocked(back.error)) {
+        refused.push({ code: back.error.code ?? "EPERM", path: join(root, "scribe.config.json") });
+      }
+      problems.push(`could not roll back scribe.config.json: ${back.error.message}`);
+    }
+    notes.push(...rollbackNotes(back));
   }
   const lines = [
     "## Installed by the runner",
@@ -542,8 +584,182 @@ export async function installStaged(o: {
     lines,
     concepts: [...revised, ...created, ...stampOnly, ...selfIds],
     ...(refused.length > 0 ? { refused } : {}),
-    ...(complete ? {} : { unfinished: [...unfinished.values()] }),
+    ...(complete ? {} : { unfinished: [...unfinished.values()], finished }),
+    ...(configStuck ? { configStuck } : {}),
   };
+}
+
+export type DeclarationRollback = {
+  /** Concepts the run declared and did not finish. */
+  undeclared: string[];
+  /** Declared concepts left to finish whose entry the run had changed or removed. */
+  reverted: string[];
+  /** The repo-level record had been advanced and was put back. */
+  record?: boolean;
+  /** The whole file was put back (it no longer loaded). */
+  whole?: boolean;
+  /** Where the file as the run left it was kept, relative to the root. */
+  copy?: string;
+  /** The file (or its copy) could not be written. */
+  error?: NodeJS.ErrnoException;
+};
+
+/**
+ * Whether the run's session can be shown to have added concept `id`: its manifest names it, or it staged a
+ * draft or an extract for it. Anything else may be a person's `add-concept` made while the run was going.
+ */
+function runAdded(stagingDir: string, manifest: StagedConcept[] | null, id: string): boolean {
+  return (
+    (manifest?.some((e) => e.id === id) ?? false) ||
+    existsSync(join(stagingDir, id)) ||
+    existsSync(join(stagingDir, ".ast", `${id}.ast.json`))
+  );
+}
+
+/** `now` plus the `removed` entries of `was`, each at the place it had before the run. */
+function inOldOrder(
+  now: Record<string, unknown>,
+  was: Record<string, unknown>,
+  removed: string[]
+): Record<string, unknown> {
+  const keys = Object.keys(now);
+  const old = Object.keys(was);
+  for (const id of old.filter((k) => removed.includes(k))) {
+    const after = old
+      .slice(0, old.indexOf(id))
+      .reverse()
+      .find((k) => keys.includes(k));
+    keys.splice(after ? keys.indexOf(after) + 1 : 0, 0, id);
+  }
+  return Object.fromEntries(keys.map((k) => [k, removed.includes(k) ? was[k] : now[k]]));
+}
+
+/**
+ * Takes the concepts a run did not finish out of scribe.config.json: one the run added (and did not finish)
+ * is removed, a `failed` one gets its entry from `before` back, in its old place; every other change stays.
+ * With `whole` the file goes back to `before`. The file as the run left it is kept aside first. Never throws.
+ */
+export function rollbackDeclarations(o: {
+  root: string;
+  stagingDir: string;
+  /** scribe.config.json as the run found it. */
+  before: string;
+  failed: string[];
+  finished: string[];
+  /** A session ran, so the staging directory is this run's: without one the run added no concept. */
+  session: boolean;
+  whole?: boolean;
+}): DeclarationRollback {
+  const path = join(o.root, "scribe.config.json");
+  const out: DeclarationRollback = { undeclared: [], reverted: [] };
+  try {
+    const left = readFileSync(path, "utf-8");
+    if (left === o.before) return out;
+    let text = o.before;
+    if (o.whole) out.whole = true;
+    else {
+      const current = JSON.parse(left) as Declared;
+      const original = JSON.parse(o.before) as Declared;
+      const was = original.concepts ?? {};
+      const now = current.concepts ?? {};
+      const manifest = o.session ? readStagingManifest(o.stagingDir) : null;
+      for (const id of Object.keys(now)) {
+        if (Object.hasOwn(was, id) || o.finished.includes(id)) continue;
+        if (o.session && runAdded(o.stagingDir, manifest, id)) {
+          delete now[id];
+          out.undeclared.push(id);
+        }
+      }
+      const removed: string[] = [];
+      for (const id of o.failed) {
+        if (!Object.hasOwn(was, id) || JSON.stringify(now[id]) === JSON.stringify(was[id])) continue;
+        if (Object.hasOwn(now, id)) now[id] = was[id];
+        else removed.push(id);
+        out.reverted.push(id);
+      }
+      out.record = putBackRecord(current, original);
+      if (out.undeclared.length === 0 && out.reverted.length === 0 && !out.record) return out;
+      if (current.concepts || removed.length > 0) current.concepts = inOldOrder(now, was, removed);
+      // Byte-identical to the pre-run file when the rollback gives back the same JSON.
+      if (JSON.stringify(current) !== JSON.stringify(original)) text = `${JSON.stringify(current, null, 2)}\n`;
+    }
+    out.copy = keepAsideCopy(o.root, "scribe.config.json", left);
+    writeFileSync(path, text);
+  } catch (err) {
+    out.error = err as NodeJS.ErrnoException;
+  }
+  return out;
+}
+
+/** The report notes for a rollback. */
+export function rollbackNotes(back: DeclarationRollback): string[] {
+  if (back.error) return [];
+  const kept = `the file as the run left it is in ${back.copy}`;
+  return [
+    ...(back.whole ? [`scribe.config.json: put back as the run found it (it no longer loaded; ${kept})`] : []),
+    ...(back.undeclared.length > 0
+      ? [`${back.undeclared.join(", ")}: removed from scribe.config.json (not finished; ${kept})`]
+      : []),
+    ...(back.reverted.length > 0
+      ? [`${back.reverted.join(", ")}: its scribe.config.json entry was put back (not finished; ${kept})`]
+      : []),
+    ...(back.record
+      ? [`scribe.config.json: the repo-level record was put back (an incomplete run does not advance it; ${kept})`]
+      : []),
+  ];
+}
+
+type Declared = { concepts?: Record<string, unknown>; skills?: Record<string, unknown> } & Record<string, unknown>;
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Gives `current` the repo-level record (`skills.version`, `skills.last_update`) of `original` again. */
+function putBackRecord(current: Declared, original: Declared): boolean {
+  const fields = ["version", "last_update"];
+  if (fields.every((f) => same(current.skills?.[f], original.skills?.[f]))) return false;
+  if (!original.skills) delete current.skills;
+  else current.skills = { ...current.skills, ...Object.fromEntries(fields.map((f) => [f, original.skills?.[f]])) };
+  return true;
+}
+
+export type DeclarationOwnership = {
+  /** Every difference from the pre-run file belongs to a finished concept: it may be committed. */
+  commit: boolean;
+  /** The differences that belong to none, for the report. */
+  unowned: string[];
+  /** Finished concepts whose declaration is among the differences: committed only with the file. */
+  concerned: string[];
+};
+
+/**
+ * Whether an incomplete run may commit scribe.config.json: only when all that differs from `before` is the
+ * entry of a concept in `finished`. Anything else (another concept, the order, another key) is left alone.
+ */
+export function declarationOwnership(root: string, before: string, finished: string[]): DeclarationOwnership {
+  try {
+    const text = readFileSync(join(root, "scribe.config.json"), "utf-8");
+    if (text === before) return { commit: true, unowned: [], concerned: [] };
+    const { concepts: now = {}, ...rest } = JSON.parse(text) as Declared;
+    const { concepts: was = {}, ...restBefore } = JSON.parse(before) as Declared;
+    const unowned = [...new Set([...Object.keys(restBefore), ...Object.keys(rest)])]
+      .filter((k) => !same(rest[k], restBefore[k]))
+      .map((k) => `"${k}"`);
+    const concerned: string[] = [];
+    for (const id of new Set([...Object.keys(was), ...Object.keys(now)])) {
+      if (same(now[id], was[id])) continue;
+      if (finished.includes(id)) concerned.push(id);
+      else {
+        const how = !Object.hasOwn(was, id) ? "added" : !Object.hasOwn(now, id) ? "removed" : "changed";
+        unowned.push(`concept ${id} (${how})`);
+      }
+    }
+    const kept = (a: object, b: object) => Object.keys(a).filter((k) => Object.hasOwn(b, k));
+    if (!same(kept(was, now), kept(now, was))) unowned.push("the order of the concepts");
+    if (unowned.length === 0 && concerned.length === 0) unowned.push("its layout");
+    return { commit: unowned.length === 0, unowned, concerned: unowned.length === 0 ? [] : concerned };
+  } catch (err) {
+    return { commit: false, unowned: [`it could not be read (${(err as Error).message})`], concerned: finished };
+  }
 }
 
 /** The commands that follow an install by hand: the stamp, then extract and apply when a store exists. */

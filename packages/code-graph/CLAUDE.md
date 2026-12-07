@@ -231,6 +231,15 @@ write to stdout, which would crash a host process) and `extract.ts` / `catalog.t
   rename; `releaseLock` removes only its own. The lock file is JSON `{ token, kind, concepts, startedAt, pid }`
   (`parseLock`; a bare pre-0.3.62 token is still read); every held-lock message names that holder (`lockHeldReason`). `EXIT_RENAMES_DEFERRED` lives in `scribe/exit-codes.ts`
   so `apply.ts` never imports `skill-refresh.ts`.
+- **`.ast.json` paths** go through `astReadPath` / `astWritePath` (`scribe/ast-path.ts`), never `join(scribe-output, ...)`.
+  During an unattended session they point into `scribe-output/update-staging/.ast/` (`CODE_GRAPH_AST_STAGING_DIR`), so a
+  session's extract does not touch the checkout's file.
+- **The hook's `.ast.json` commit** (`commitRefresh`, `scribe/update-commit.ts`) runs inside `refresh-skills --hook`, under
+  the refresh lock and before the update trigger; a change to its ordering or lock must keep that.
+- **An incomplete run commits by name only**: `commitRun` gets `finished` and passes no directories, so `sub-concepts/` is never
+  committed; `scribe.config.json` goes in only when `declarationOwnership` (`update-staging.ts`) says every difference is a finished concept's.
+- **Behind count**: a commit whose own SKILL.md change is a real update is not counted (`conceptWindow`, `skills/report.ts`).
+  Every consumer reads that one count; do not count commits again elsewhere.
 - Edits to `extract.ts` change `contentHash`; drift shows "changed" until `apply` runs.
 - A repo-level `skills stamp` without `--bump` **refuses** (exit 1, nothing written) when a
   version exists (config or legacy file); `--bump initial` resets to 1.0 on purpose. Always pass `--bump`.

@@ -51,7 +51,9 @@ $ARGUMENTS
 
 5. **Freshness.** Run `cg skills status --summary`. `list.commits` is how far the list trails HEAD;
    each concept row shows its own `commits` and `files` count. This is a git-diff window over
-   the concept globs, so it works with no tsconfig and no graph. In a local project the SKILL.md files
+   the concept globs, so it works with no tsconfig and no graph. A commit that made a real update of the
+   concept's own SKILL.md (beyond its version and last-update stamp lines) is not counted, so a concept whose
+   skill was updated with its code is not behind. In a local project the SKILL.md files
    are untracked, so a concept row may carry `skillUntracked`/a "not tracked by git" note: the commit
    count is still right, only what needs the SKILL.md's own history (the stamp-without-review check)
    cannot be told; pass that on, never read it as stale or fresh. Offer `update-concept-skills` when

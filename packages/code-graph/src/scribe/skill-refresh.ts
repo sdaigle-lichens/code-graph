@@ -285,7 +285,15 @@ function runCli(cliScript: string, args: string[], cwd: string) {
 export async function refreshSkills(
   cwd: string,
   cliScript: string = process.argv[1] ?? "",
-  kind: "hook refresh" | "manual refresh" = "manual refresh"
+  kind: "hook refresh" | "manual refresh" = "manual refresh",
+  /**
+   * Both run under the lock: `before` the first `extract`, so the caller can record the tree as it was, and
+   * `after` the last `apply` (also when one threw), so what the caller does with the result is not raced.
+   */
+  around?: {
+    before: (config: ScribeConfig, concepts: string[]) => Promise<void>;
+    after: (results: RefreshOutcome[]) => Promise<void>;
+  }
 ): Promise<RefreshReport> {
   const started = Date.now();
   const done = (r: Omit<RefreshReport, "ms">): RefreshReport => ({ ...r, ms: Date.now() - started });
@@ -319,6 +327,10 @@ export async function refreshSkills(
 
   const results: RefreshOutcome[] = [];
   try {
+    await around?.before(
+      config,
+      changed.map((c) => c.concept)
+    );
     for (const { concept } of changed) {
       const ex = runCli(cliScript, ["extract", concept], config.configRoot);
       if (ex.status !== 0) {
@@ -339,7 +351,11 @@ export async function refreshSkills(
       }
     }
   } finally {
-    releaseLock(lockPath, lockToken);
+    try {
+      await around?.after(results);
+    } finally {
+      releaseLock(lockPath, lockToken);
+    }
   }
   return done({ changed: changed.map((c) => c.concept), results });
 }

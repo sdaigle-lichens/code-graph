@@ -215,6 +215,18 @@ including the announcement of a finished run and the other notices a paused stop
 run (`extract`, `apply`, `skills stamp`, `refresh-skills` without `--hook`, `--claim-update`) are never
 paused. A background run already started is not stopped and may still commit.
 
+**The hook's own commit (0.3.63).** When the refresh leaves a concept's `<concept>.ast.json` different from HEAD
+(after a merge, say, when a rebase kept main's copy), the hook commits exactly those files, one commit
+`chore(skills): re-extract <concepts> after merge`, under the refresh lock and before the update trigger, so
+it also commits when an update starts. Its message names the commit, or the reason each file was left
+uncommitted. It is skipped, with that reason, during a rebase, merge, squash merge, cherry-pick or revert, on a
+detached HEAD, with `CODE_GRAPH_AUTO_COMMIT=0` (`false`, `off`, `no`), in a local install, inside an unattended run,
+when the file already had an uncommitted change before the refresh or its removal is staged, when the concept's
+SKILL.md or mapped files had uncommitted changes (its extract read them), when git does not track the file yet,
+and when less than 5 s of the hook's budget is left (105 s of its 120 s timeout; the commit gets at most 60 s).
+A refused commit is reported, not retried, and hooks are never bypassed. No other file goes into it. The pause
+above stops it too.
+
 **Notices for a person (0.3.52).** Three hook messages are meant for you: the rename question above, the
 command that untracks state files, and the skip of a run whose claude is not logged in (all below). Each is shown at most **once per HEAD** (a later stop at a new commit may show it again;
 the records are `.refresh-skills.renames`, `.update-skills.tracked` and `.update-skills.login` beside the
@@ -299,14 +311,19 @@ most once per HEAD (record `.update-skills.login`, never at a SubagentStop). The
 counts from the skipped run's start. A missing `claude` CLI, a linked worktree and a session's own run
 behave as before.
 
-Before it starts `claude`, the runner checks each concept behind HEAD with plain git (no model): when
-every commit since its `last-update` that touched the concept's mapped files also touched its SKILL.md,
-and the mapped files have no uncommitted change, the runner stamps that concept itself (`skills stamp
---bump minor --reviewed`, then `extract` + `apply` when a store exists) and leaves it out of the session.
+Before it starts `claude`, the runner checks each concept in its scope with plain git (no model): the concepts
+it was given, or those behind HEAD when it was given none. When every commit since its `last-update` that
+touched the concept's mapped files made a real update of its SKILL.md (beyond the stamp lines), and the mapped
+files have no uncommitted change, the runner stamps that concept itself (`skills stamp --bump minor --reviewed`,
+then `extract` + `apply` when a store exists) and leaves it out of the session.
 When every behind concept qualifies, no `claude -p` session starts. A concept with a commit that changed
 its files but not its SKILL.md still goes to the session. The report's section "Stamped without a
 session" lists each such concept with the commits that justified it; a failure there leaves the
 repo-level record unadvanced, like a failed install.
+
+The session's `extract` and `apply` write and read its `.ast.json` files under `scribe-output/update-staging/.ast/`
+(an environment variable, `CODE_GRAPH_AST_STAGING_DIR`, names it for that process only), so the checkout's
+`<concept>.ast.json` changes only when the runner extracts an installed concept.
 
 A headless session cannot write under the project's `.claude/` (the sandbox and Claude Code's own
 protection refuse it in every permission mode), so the hook's run writes no SKILL.md itself. The
@@ -340,19 +357,25 @@ complete, a concept the run created is also removed from `scribe.config.json` (i
 staging), so the config ends as it started. The runner reloads
 `scribe.config.json` after the session, so a concept the session added is installed like the others.
 
-**The commit (0.3.50).** A complete run commits its own result. The runner does it (plain git, never the
-session). Before the session starts it records the files each concept's update may write (the SKILL.md and
-its `sub-concepts/`, `scribe.config.json`, `scribe-output/<concept>.ast.json` and `.enriched.json`) and
-what is already uncommitted. After a complete run it commits exactly those files, for the concepts of the
-run (including added and removed ones), that the run changed: one pathspec commit on the current branch,
-never `git add -A`. Ignored files are skipped, and other changes, staged or not, stay as they are. The
+**The commit (0.3.50; an incomplete run too from 0.3.63).** The run commits its own result. The runner does it
+(plain git, never the session). Before the session starts it records the files each concept's update may write
+(the SKILL.md and its `sub-concepts/`, `scribe.config.json`, `scribe-output/<concept>.ast.json` and `.enriched.json`)
+and what is already uncommitted. It commits exactly those files, for the concepts it finished (including added and
+removed ones), that the run changed: one pathspec commit on the current branch, never `git add -A`. A complete run
+finishes all of them. An **incomplete** run commits by name only: a finished concept's SKILL.md, its
+`.enriched.json` and its `.ast.json`, never a file under its `sub-concepts/` (the runner installs SKILL.md only, so
+whatever else sits there is not the run's). `scribe.config.json` is committed only when every difference in it is a
+finished concept's entry; otherwise it stays uncommitted and the report names what it holds. An incomplete run does
+not advance the repo-level record. A failed concept's generated files are put back: a file the session removed is
+restored; an `.enriched.json` it changed, or any `.ast.json` it created, is kept as a copy under
+`scribe-output/deleted/` (where git shows it) and put back, or removed when it did not exist before. Its draft stays
+in the staging folder and the report's "To finish" lists it. Ignored files are skipped, and other changes, staged or not, stay as they are. The
 subject is `docs(skills): unattended update (<concept> <version>, ...)` (`<concept> removed` for a removed
 one) and the body is the report's "Installed by the runner" section. Nothing is committed, and the report
 and the next stop's message say why, when:
 
-- the run is incomplete;
-- one of those files, other than a `<concept>.ast.json`, had an uncommitted change before the run (all of
-  the run's results stay uncommitted). A dirty `.ast.json` is generated output that the run re-extracts
+- one of the files of a finished concept, other than a `<concept>.ast.json`, had an uncommitted change before the run
+  (all of the run's results stay uncommitted). A dirty `.ast.json` is generated output that the run re-extracts
   (`refresh-skills` leaves it modified after a merge), so it does not block and goes into the commit;
 - a rebase, merge, cherry-pick or revert is in progress, a `git merge --squash` waits to be committed
   (`.git/SQUASH_MSG` exists, and any commit would delete it), HEAD is detached, or the checked-out branch
@@ -368,8 +391,18 @@ your removal stays staged, and the rest is committed. The runner's state files (
 whether or not git tracks them. An edit you make to one of the run's files while a run is in progress cannot
 be told apart from the run's own, and goes into its commit. A session's own update (`--claim-update` /
 `--finish-update`) never commits.
-A concept whose globs match its own SKILL.md does not count as behind when only these commits touched its
-files, so a run's commit never starts the next run.
+A run's own commit does not start the next run: a concept whose only counted commits are code-graph's (subjects
+starting `docs(skills): unattended update` or `chore(skills): re-extract`) is not behind.
+
+**Where main can still be left modified.** The hook's commit and the runner's commit cover what they name, and
+nothing else. These leave tracked files modified in the checkout:
+
+- a runner that crashes, or fails before the commit step: nothing is committed or put back;
+- an unowned change in `scribe.config.json`, such as a concept added by hand that no finished concept owns: the file
+  stays uncommitted, and every later run commits nothing until a person commits or reverts it (the run's report
+  names it);
+- a change made by someone else during the run (named in the report as `changed during the run`);
+- a removal that the session's manifest does not list as `untouched`, in an incomplete run.
 
 **State files stay out of git.** code-graph writes a `.gitignore` in the directory that holds its state
 (next to `graph.db`) listing `.update-skills.head`, `.update-skills.json`, `.update-skills.baseline.json`, `.refresh-skills.lock*`,
@@ -652,7 +685,7 @@ the `skills` block of `scribe.config.json`. They work in any repo — no store, 
 | `code-graph skills state`                  | Repo-level list record (`{"present": false}` when none yet)                 |
 | `code-graph skills stamp [skill...] [--bump minor\|major\|initial] [--sha <sha>] [--reviewed] [--print] [--json]` | Stamp skill markers (several share `--bump`/`--sha`); with no skill, the repo-level `skills` block. Warns on a blind stamp (see below) |
 | `code-graph skills check [--json] [--strict]` | Concepts missing a SKILL.md, path mismatches, unmarked and docs-only skills (`--strict` exits 1) |
-| `code-graph skills status [skill] [--json\|--summary]` | Per-concept version, last-update and commits since, over its globs; with a skill, that concept only, naming each changed file with its commit count |
+| `code-graph skills status [skill] [--json\|--summary]` | Per-concept version, last-update and commits since, over its globs, leaving out the commits that updated the concept's own SKILL.md (see "The count" below); with a skill, that concept only, naming each changed file with its commit count and the files only such commits touched (`covered`) |
 | `code-graph skills agents`                 | The agents list agent notes may be written for (JSON array)                 |
 | `code-graph skills agents-discover`        | Agents the project has (`.claude/agents` + maestro.json), read-only         |
 | `code-graph skills agents-set [names...]`  | Replace the agents list (no names empties it)                               |
@@ -663,6 +696,16 @@ Versions are `major.minor`: `initial` writes 1.0, a list-wide update bumps the m
 deep pass bumps the major. **A repo-level `skills stamp` without `--bump` refuses (exit 1, nothing
 written) when a version already exists** in `scribe.config.json` or the legacy `.claude/concept-skills.json`;
 with none it stamps 1.0. Pass `--bump minor|major` explicitly, or `--bump initial` to reset to 1.0 on purpose.
+
+**The count (0.3.63).** A commit counts toward a concept's `commits` and `files` when it touched the concept's
+globs and did **not** make a real update of that concept's own SKILL.md. A real update is a change to the SKILL.md
+of that commit beyond its `metadata.version` and `metadata.last-update` lines; a commit that changes only those
+stamp lines still counts. Each concept checks its own SKILL.md: a commit that updates skill A and changes code
+of concept B still counts for B. A merge commit counts only for a change of its own under the globs (a conflict
+resolution); what it brings in is counted on the commits that made it. The same count drives the hook's update
+trigger and the runner's list of concepts behind HEAD, so a concept whose commits all updated its skill starts no
+run. A local install keeps the old count (its SKILL.md is untracked, so its history cannot be read), and says so
+in its output.
 
 `skills status <skill>` (id, directory or SKILL.md path, resolved like `stamp`) shows that concept only: each
 changed file in `<last-update>..HEAD` with its commit count, then the unchanged mapped files (capped at 10), under

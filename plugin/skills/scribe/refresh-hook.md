@@ -12,6 +12,18 @@ not merged into HEAD, the hook refreshes and starts nothing and writes nothing; 
 worktree paths and branches. Merging the branch or removing the worktree resumes it. Commands you run
 yourself are not paused.
 
+**The hook commits the `.ast.json` files its refresh left different (0.3.63).** When the refresh leaves a
+concept's `<concept>.ast.json` different from HEAD, the hook commits exactly those files, in one commit
+`chore(skills): re-extract <concepts> after merge`, under the refresh lock and before it starts any update
+run (so it also commits when a run starts). Its message names the commit, or the reason nothing was
+committed for each concept. It is skipped, with the reason, during a rebase, merge, squash merge,
+cherry-pick, revert or on a detached HEAD; with `CODE_GRAPH_AUTO_COMMIT=0`; in a local install; inside an
+unattended run; when the file already had an uncommitted change before the refresh, or its removal is
+staged; when its SKILL.md or mapped files had uncommitted changes (the extract read them); when git does
+not track the file yet; or when less than 5 s of the hook's budget is left. The budget is 105 s of the
+hook's 120 s timeout, and the commit gets at most 60 s. A refused commit is reported, not retried, and
+hooks are never bypassed (no `--no-verify`). No other file goes into it.
+
 **The hook never decides a rename.** A concept with rename candidates is left unapplied and named in a
 `code-graph:` system message. Have the user run `code-graph apply <concept>` in a terminal to answer
 the rename prompts; never `--approve-drift` (it records a rename as an insert plus an archive and loses
@@ -20,15 +32,21 @@ SubagentStop, in a subagent or in a non-interactive session: hooks never block a
 
 **The hook also starts the update when concepts are behind HEAD.** When `skills status` shows concepts
 with commits since their `last-update`, the hook starts one background `claude -p` run of
-`update-concept-skills` in its unattended mode for those concepts, and says so in its message. The run
+`update-concept-skills` in its unattended mode for those concepts, and says so in its message. A commit counts
+toward a concept only when it did not make a real update of that concept's own SKILL.md (a change beyond the
+`metadata.version` and `metadata.last-update` lines; a stamp-only change does not count as an update). So a
+task whose commits updated its skills starts no run for them. A merge commit counts only for its own change
+under the globs (a conflict resolution). A local install, whose SKILL.md is untracked, counts every commit. The run
 is detached (the stop is not delayed) and holds the refresh-skills lock while it works; its report is
-`scribe-output/update-skills-report.md`, announced at the next stop after it ends. A complete run commits
-its own files (`docs(skills): unattended update (...)`); the report and that message name the commit, or
-say why the result was left uncommitted (incomplete run, a file of the run already uncommitted, rebase,
-merge, squash merge, cherry-pick, revert or detached HEAD, a refused commit, or `CODE_GRAPH_AUTO_COMMIT=0`).
-A modified `<concept>.ast.json` does not block: the run re-extracts and commits it, unless the user staged
-its removal, which stays staged. The runner's state files are never
-committed; when git tracks one, the report and the hook (under the rename question's once-per-HEAD rule)
+`scribe-output/update-skills-report.md`, announced at the next stop after it ends. The run commits the files
+of the concepts it finished (`docs(skills): unattended update (...)`), also when the run is incomplete, and
+nothing of a concept it did not finish; the report and that message name the commit, or say why nothing was
+committed (a file of a finished concept, other than its `.ast.json`, already uncommitted before the run; a
+rebase, merge, squash merge, cherry-pick, revert or detached HEAD; a refused commit; or `CODE_GRAPH_AUTO_COMMIT=0`).
+A modified `<concept>.ast.json` does not block: the runner re-extracts each concept it stamps and commits it,
+unless the user staged its removal, which stays staged. The session's own extracts go to
+`scribe-output/update-staging/.ast/`, so the checkout's `.ast.json` files do not change during the run. The
+runner's state files are never committed; when git tracks one, the report and the hook (under the rename question's once-per-HEAD rule)
 name the `git rm --cached` command. Only the user runs it. No run starts while the lock is held (the
 message names its holder: kind of run, pid, start time, concepts), while another update (hook- or session-started) is
 unfinished, or within the minimum interval since the last one started (60 minutes;
@@ -45,8 +63,9 @@ failed, or its SKILL.md was edited during the run (the runner does not overwrite
 the command or skill that finishes it; the lock is released however the run ends. A staged file is
 installed with `refresh-skills --install-staged <concept>` (see `update-concept-skills`; it refuses a draft
 whose SKILL.md changed since it was staged). Before starting `claude`, the runner stamps by itself (no session) every concept whose SKILL.md
-already moved with its code (each commit touching its files also touched the SKILL.md, no uncommitted
-change to them); with none left, no `claude -p` session starts. Its prompt carries `claimed: by the runner`: the runner already holds the claim and the lock,
+already moved with its code (every commit since its `last-update` that touched its files made a real update
+of its SKILL.md, and no uncommitted change to them), among the concepts it was given, or those behind HEAD when
+it was given none; with none left, no `claude -p` session starts. Its prompt carries `claimed: by the runner`: the runner already holds the claim and the lock,
 so that session runs neither `--claim-update` nor `--finish-update` (the headless session cannot read
 its environment, so the prompt line is the only signal). A session's own update claims the same lock and
 interval (`refresh-skills --claim-update`), so a scribe run followed by its SubagentStop does the work

@@ -42,6 +42,15 @@ changed, N new, N removed file(s)`): `scribe/unextracted.ts` rescans the globs a
 stay layer-1 safe (fs/crypto/minimatch only; `skills/unextracted-imports.test.ts` guards it). A malformed or
 unknown sha sets `unknownFreshness` (reasons `malformed-sha`, `unknown-commit`).
 
+**The count (task 095, 0.3.63).** `conceptWindow(projectRoot, sha, globs, skillPath)` (`skills/report.ts`) splits the commits
+in `<sha>..HEAD` that touched the globs into counted and covered. A commit is covered when its own SKILL.md change is a real
+update (`isRealUpdate`: the SKILL.md blobs differ after `stripMarkerLines`, which drops the `metadata.version` and
+`metadata.last-update` lines; a delete is never real, an add may be a pure move). Covered commits are left out of `commits`,
+`files` and `filesChangedCounts`; `gitWindow` wraps `conceptWindow`, and `filesCovered` lists the changed files touched only by
+covered commits. Merge commits: `mergeOwnFiles` (`git show --cc`) skips a merge with no change of its own under the globs;
+`mergeUpdatedSkill` decides whether it is covered. A local install (`trackedByGit` false) counts every commit. Every consumer
+(`skills status`, the hook's trigger, `conceptsBehindHead`) reads this one count.
+
 Untracked SKILL.md (local install, task 092): `conceptSkillsStatus` sets `skillUntracked: true` on a concept row (and on a
 repo-level skill) when `trackedByGit` (`skills/report.ts`, `git ls-files --error-unmatch`) says git does not track the SKILL.md.
 The commit window over the globs is unaffected. The blind-stamp check and the stamp-without-session check need the SKILL.md's
@@ -61,7 +70,7 @@ A local install is recorded there, not in `scribe.config.json`. The runner and t
 
 `skills status <skill>` (resolved like `stamp`) shows one concept with per-file commit counts
 (`filesChangedCounts`, from one `git log --name-only` pass in `gitWindow`) and the unchanged mapped files
-(`filesUnchanged`, `mappedFiles`). Those lists are git state since the stamp; the text view adds an
+(`filesUnchanged`, `mappedFiles`). `filesChangedCounts` counts only counted commits; the text view prints each file only covered commits touched as `covered  <file>  (changed with the SKILL.md)`. Those lists are git state since the stamp; the text view adds an
 `unextracted (working tree vs last extract)` section from `unextracted.files` (changed/new/removed, cap 10) and
 drops those paths from the `unchanged` list (JSON `filesUnchanged` stays raw). `skills stamp <skill>` runs `blindStampWarning` first: mapped files changed
 since the previous `last-update`, SKILL.md unchanged in that window and in the working tree. It warns on stderr
@@ -70,10 +79,12 @@ Skipped for unstamped, glob-less or unknown/malformed-sha skills.
 
 `selfStampable(projectRoot, concepts)` (`skills/report.ts`) is the update runner's pre-check, the opposite of
 `blindStampWarning`: a concept qualifies when it is behind HEAD, every commit since its `last-update` that touched
-a mapped file also touched its SKILL.md, and the mapped files have no uncommitted change. `runUpdate` stamps those
+a mapped file made a real update of its SKILL.md (beyond the stamp lines), and the mapped files have no uncommitted change.
+`selfStampable` only checks the concepts it is given; `runUpdate` passes the named concepts, else those behind HEAD. Because
+covered commits are not counted, a concept with no counted commit is not behind (`commits: 0`). `runUpdate` stamps those
 itself (no `claude -p` session) and reports them under "Stamped without a session"; anything undecidable is left out.
 
-`behindOnlyBySubject(projectRoot, concepts, prefix)` (`skills/report.ts`) returns the concepts whose every commit since `last-update` that touched their globs has a subject starting with `prefix`. `conceptsBehindHead` (`scribe/update-run.ts`) drops those for the runner's `COMMIT_SUBJECT` prefix, so the run's own commit does not start the next run. `skills status` still counts those commits.
+`behindOnlyBySubject(projectRoot, concepts, prefixes: string[])` (`skills/report.ts`) returns the concepts whose every counted commit since `last-update` has a subject starting with one of `prefixes`. `conceptsBehindHead` (`scribe/update-run.ts`) drops those for the runner's `[COMMIT_SUBJECT, REFRESH_SUBJECT]` prefixes (the run's commit and the hook's `.ast.json` commit), so neither starts the next run. `skills status` still counts those commits.
 
 `globPathspecs(globs)` (`skills/report.ts`) turns a concept's globs into git `:(glob)` pathspecs. It is the one way a
 changed file is matched to a concept through git: `gitWindow`, `mappedFiles`, `selfStampable`, `behindOnlyBySubject` and

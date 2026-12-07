@@ -509,8 +509,9 @@ describe("a created concept is told --bump initial, whichever step failed", () =
     const finish = finishOf(text, "gamma");
     assert.ok(finish.includes("skills stamp gamma --bump initial"), `created gamma is stamped initial: ${finish}`);
     assert.equal(finish.includes("--bump minor"), false, `never minor for a created concept: ${finish}`);
-    // Follow the printed command after the user restores write access.
-    fs.chmodSync(gammaFile, 0o644);
+    // The unstamped revision is not left in place: it stays in staging until the printed commands install it.
+    assert.equal(fs.existsSync(gammaFile), false);
+    runPrinted(printedArgv(text, "refresh-skills --install-staged gamma"));
     runPrinted(printedArgv(text, "skills stamp gamma --bump initial"));
     assert.equal(versionOf(gammaFile), "1.0", "the printed command gives a created concept 1.0, as the runner would");
     runPrinted(printedArgv(text, "extract gamma"));

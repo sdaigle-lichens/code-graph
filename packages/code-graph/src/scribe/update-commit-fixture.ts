@@ -24,9 +24,12 @@ export const RUN_FILES = [ALPHA_PATH, "scribe-output/alpha.ast.json", "scribe.co
 
 export const lines = (text: string) => text.split("\n").filter(Boolean);
 
+/** The staging directory of the run these claude arguments start. */
+export const stagingFromSession = (args: string[]) => stagingFromPrompt(args[args.indexOf("-p") + 1] as string);
+
 export function session(write: (staging: string) => void, code = 0): ClaudeRun {
   return async (args) => {
-    write(stagingFromPrompt(args[args.indexOf("-p") + 1] as string));
+    write(stagingFromSession(args));
     return { code, stdout: "session output", stderr: "" };
   };
 }

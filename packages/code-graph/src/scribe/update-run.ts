@@ -47,18 +47,27 @@ import {
   writeStagedBaselines,
   stagingDirFor,
   toFinishSection,
+  rollbackDeclarations,
+  declarationOwnership,
+  rollbackNotes,
   type UnfinishedConcept,
 } from "./update-staging.js";
 import {
   AUTO_COMMIT_ENV,
   COMMIT_SUBJECT,
   commitRun,
+  restoreFailedArtifacts,
+  captureArtifacts,
+  type RunArtifacts,
+  changedDuringRun,
+  REFRESH_SUBJECT,
   snapshotBeforeRun,
   type CommitOutcome,
   type RunSnapshot,
 } from "./update-commit.js";
 import { ensureStateIgnore, STATE_IGNORE_FILE, trackedStateFiles, untrackCommand } from "./state-ignore.js";
 import { takeLoginNotice, takeUntrackNotice } from "./hook-notice.js";
+import { AST_STAGING_ENV } from "./ast-path.js";
 import { UNATTENDED_ROOT_ENV } from "./unattended-guard.js";
 import {
   adoptLock,
@@ -514,8 +523,9 @@ async function defaultSelfStamp(root: string, concepts: string[]): Promise<Map<s
 }
 
 /**
- * Concept keys whose skill's `last-update` is behind HEAD over its globs (countable windows only),
- * leaving out those that only the runner's own commits put behind.
+ * Concept keys with a commit since their skill's `last-update` that `skills status` counts (countable windows
+ * only; a commit that updated the SKILL.md is not one), leaving out those that only code-graph's own commits
+ * put behind.
  */
 export async function conceptsBehindHead(root: string): Promise<string[]> {
   const { behindOnlyBySubject, conceptSkillsStatus } = await import("../skills/report.js");
@@ -523,7 +533,7 @@ export async function conceptsBehindHead(root: string): Promise<string[]> {
   const behind = report.concepts
     .filter((c) => c.concept !== null && (c.commitsSince ?? 0) > 0)
     .map((c) => c.concept as string);
-  const own = await behindOnlyBySubject(root, behind, COMMIT_SUBJECT);
+  const own = await behindOnlyBySubject(root, behind, [COMMIT_SUBJECT, REFRESH_SUBJECT]);
   return behind.filter((c) => !own.has(c));
 }
 
@@ -709,7 +719,7 @@ export function updateHookMessage(t: UpdateTrigger, env: NodeJS.ProcessEnv = pro
         `started an unattended update-concept-skills run in the background. ` +
         (t.local
           ? "This is a local install: the run commits nothing and writes no tracked file; "
-          : `A complete run commits its own files (${AUTO_COMMIT_ENV}=0 leaves them uncommitted); `) +
+          : `The run commits the files of the concepts it finishes (${AUTO_COMMIT_ENV}=0 leaves them uncommitted); `) +
         `report in ${t.reportPath} when it ends. ` +
         `Model: ${updateModelLabel(env)}; ${AUTO_UPDATE_OFF_HINT}.`
     );
@@ -839,7 +849,7 @@ export async function runUpdate(
   let snapshot: RunSnapshot = { blocked: "the run ended before it recorded the state of the tree" };
   /** Every concept the run was for or wrote to: their files are the ones it may commit. */
   const runConcepts = new Set<string>(concepts);
-  let committed: CommitOutcome = { reason: "the run is incomplete" };
+  let committed: CommitOutcome = { reason: "the run failed" };
   /** The run's result, decided here only: the report, the state file and any later step ask this. */
   const isComplete = (): boolean => install.complete && !runFailure;
   /** Every concept of the run, left to finish: for the ends where the install never ran. */
@@ -854,6 +864,38 @@ export async function runUpdate(
     lines: ["## Installed by the runner", "", `- status: **incomplete**; ${why}`],
     unfinished: allUnfinished(why),
   });
+  /** The config rollback for a session whose staged files were not installed. */
+  const rolledBack = (result: InstallResult, before?: { text: string }, whole?: boolean): InstallResult => {
+    if (!before) return result;
+    const failed = (result.unfinished ?? []).map((u) => u.id);
+    const back = rollbackDeclarations({
+      root: configRoot,
+      stagingDir,
+      before: before.text,
+      failed,
+      finished: [],
+      session: stagedByThisRun,
+      ...(whole ? { whole } : {}),
+    });
+    const why = "created by this run, then removed from scribe.config.json because it was not finished";
+    return {
+      ...result,
+      lines: [
+        ...result.lines,
+        ...(back.error ? [`- failed: could not roll back scribe.config.json: ${back.error.message}`] : []),
+        ...rollbackNotes(back).map((n) => `- ${n}`),
+      ],
+      unfinished: [
+        ...(result.unfinished ?? []),
+        ...back.undeclared.filter((id) => !failed.includes(id)).map((id) => ({ id, why, step: "revise" as const })),
+      ],
+      ...(back.error ? { configStuck: true } : {}),
+      finished: [],
+    };
+  };
+  /** Each concept's generated files before the session, to put back for one it does not finish. */
+  let artifacts: RunArtifacts = { declared: new Set(), files: null };
+  let configBefore: { text: string; concepts: string[] } | undefined;
   adoptLock(lockPath, lockToken);
   const heartbeat = setInterval(() => {
     try {
@@ -870,6 +912,7 @@ export async function runUpdate(
     try {
       // Before anything is written: the commit afterwards must know what was already uncommitted.
       snapshot = await snapshotBeforeRun(config, env);
+      artifacts = captureArtifacts(config);
       ensureStateIgnore(stateDir, config ? basename(dbPathFor(config)) : undefined);
       try {
         const scope = concepts.length > 0 ? concepts : await conceptsBehindHead(root);
@@ -884,7 +927,6 @@ export async function runUpdate(
       // A runner that cannot even reset its staging dir is sandboxed (or on a read-only tree): claude is
       // not started (no tokens spent on a run whose files could not be installed).
       let refusedStaging: RefusedWrite | null = null;
-      let configBefore: { text: string; concepts: string[] } | undefined;
       try {
         const text = readFileSync(join(configRoot, "scribe.config.json"), "utf-8");
         configBefore = { text, concepts: Object.keys(config?.concepts ?? {}) };
@@ -923,7 +965,12 @@ export async function runUpdate(
           ...unattendedAllowedTools(cliScript, { stagingDir, configRoot }),
         ];
         try {
-          result = await (o.claude ?? runClaude)(args, { cwd: root, env, timeoutMs: MAX_UPDATE_RUN_MINUTES * 60_000 });
+          // The session's extracts go to staging, so the checkout's .ast.json files stay as committed meanwhile.
+          result = await (o.claude ?? runClaude)(args, {
+            cwd: root,
+            env: { ...env, [AST_STAGING_ENV]: join(stagingDir, ".ast") },
+            timeoutMs: MAX_UPDATE_RUN_MINUTES * 60_000,
+          });
         } catch (err) {
           result = { code: null, stdout: "", stderr: (err as Error).message };
         }
@@ -974,12 +1021,19 @@ export async function runUpdate(
           ],
         };
       } else if (result.code !== 0) {
-        install = notInstalled(
-          `claude did not exit 0, so nothing staged was installed (kept in ${relative(configRoot, stagingDir)})`
+        install = rolledBack(
+          notInstalled(
+            `claude did not exit 0, so nothing staged was installed (kept in ${relative(configRoot, stagingDir)})`
+          ),
+          configBefore
         );
       } else if (!(installConfig = tryLoadConfig(root))) {
         // Reloaded after the session: a concept it added to scribe.config.json must be known to the install.
-        install = notInstalled("scribe.config.json is missing or invalid after the session");
+        install = rolledBack(
+          notInstalled("scribe.config.json is missing or invalid after the session"),
+          configBefore,
+          true
+        );
       } else {
         install = await installStaged({
           config: installConfig,
@@ -1002,20 +1056,46 @@ export async function runUpdate(
     }
     // A local install: new concept skills and runner files are excluded, never tracked or committed.
     await refreshLocalExclude(configRoot);
-    if (isComplete()) {
+    // An incomplete run commits the concepts it finished; a skipped or crashed one commits nothing.
+    if (!skipped && !runFailure) {
+      const failed = (install.unfinished ?? []).map((u) => u.id);
+      const dropped = await restoreFailedArtifacts({ before: artifacts, snapshot, configRoot, failed, env });
+      install = { ...install, lines: [...install.lines, ...dropped.map((n) => `- ${n}`)] };
       const after = tryLoadConfig(root);
       // An unattended removal keeps the enriched file under scribe-output/, wherever graph.db is.
       const output = join(configRoot, "scribe-output");
       if (existsSync(output)) ensureStateIgnore(output);
-      committed = await commitRun({
-        snapshot,
-        config: after,
-        concepts: [...runConcepts],
-        ignoreFiles: [stateDir, output].map((dir) => join(dir, STATE_IGNORE_FILE)),
-        dbName: after ? basename(dbPathFor(after)) : "graph.db",
-        summary: install.lines,
-        env,
-      });
+      // An incomplete run commits only what its finished concepts own; the rest is left and named.
+      let finished: { ids: string[]; config: boolean } | undefined;
+      if (!install.complete) {
+        const ids = install.finished ?? [];
+        const owned = configBefore ? declarationOwnership(configRoot, configBefore.text, ids) : null;
+        finished = {
+          ids: ids.filter((id) => !owned?.concerned.includes(id)),
+          config: owned?.commit ?? false,
+        };
+        if (owned && !owned.commit) {
+          const also = owned.concerned.length > 0 ? `, nor is ${owned.concerned.join(", ")}` : "";
+          const note = `scribe.config.json is not committed${also}: it holds changes no finished concept owns (${owned.unowned.join(", ")})`;
+          install = { ...install, lines: [...install.lines, `- ${note}`] };
+        }
+      }
+      committed = install.configStuck
+        ? { reason: "scribe.config.json still declares a concept that was not finished" }
+        : await commitRun({
+            snapshot,
+            config: after,
+            concepts: [...runConcepts],
+            ...(finished ? { finished } : {}),
+            ignoreFiles: [stateDir, output].map((dir) => join(dir, STATE_IGNORE_FILE)),
+            dbName: after ? basename(dbPathFor(after)) : "graph.db",
+            summary: install.lines,
+            env,
+          });
+      if (!install.complete) {
+        const left = await changedDuringRun(snapshot, env);
+        install = { ...install, lines: [...install.lines, ...left.map((n) => `- ${n}`)] };
+      }
     }
     const lines = [
       `# update-concept-skills (unattended)`,
