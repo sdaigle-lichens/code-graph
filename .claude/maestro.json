@@ -1398,5 +1398,9 @@
       "code-graph:refactor-scout"
     ]
   },
-  "worker_model": "sonnet"
+  "worker_model": "sonnet",
+  "approvals_in_manager": true,
+  "worker_runtime": "docker",
+  "manager_approval": true,
+  "worker_code_mode": true
 }
