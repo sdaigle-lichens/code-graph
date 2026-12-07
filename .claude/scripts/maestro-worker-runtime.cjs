@@ -28,7 +28,7 @@
 //       `run --resume ...` starts `claude --resume <newest session id in that folder>` instead of a fresh
 //       /maestro prompt, so the session keeps its id (its worktree pointer and claim match again); with no
 //       kept conversation it stops and says so before starting anything. `finish-worker` removes the folder.
-//   node maestro-worker-runtime.cjs prune [--dry-run]
+//   node maestro-worker-runtime.cjs prune [--dry-run] [--build-cache] [--json]
 //       `180`: removes this project's worker images except the current tag, and stopped worker
 //       containers. Only an image labelled for this project is removed; an unlabelled one (built before
 //       the label) is listed as skipped with its `docker rmi`, in dry-run mode too. Never an image a running container uses, another project's worker image or an
@@ -60,6 +60,8 @@ function parse(args) {
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] === "--print-tag") flags["print-tag"] = true;
     else if (args[i] === "--dry-run") flags["dry-run"] = true;
+    else if (args[i] === "--build-cache") flags["build-cache"] = true;
+    else if (args[i] === "--json") flags.json = true;
     else if (args[i] === "--resume") flags.resume = true;
     else if (args[i] === "--with-package" && i + 1 < args.length) packages.push(args[(i += 1)]);
     else if (args[i].startsWith("--") && i + 1 < args.length) flags[args[i].slice(2)] = args[(i += 1)];
@@ -360,14 +362,36 @@ function dockerSpawn(args) {
   };
 }
 
-function pruneCommand(dryRun) {
+// `263`: free space on the host volume that holds Docker's data (the folder Docker Desktop keeps its disk
+// image in, else the daemon's root dir, else the home folder); null when nothing can be measured.
+function hostFree() {
+  const info = dockerQuery(["info", "--format", "{{.DockerRootDir}}"]);
+  const rootDir = info.lines && info.lines[0] ? info.lines[0] : null;
+  for (const dir of rt.dockerDataDirCandidates(process.platform, os.homedir(), rootDir)) {
+    try {
+      if (!fs.existsSync(dir)) continue;
+      const s = fs.statfsSync(dir);
+      return { path: dir, bytes: Number(s.bavail) * Number(s.bsize) };
+    } catch {
+      // try the next folder
+    }
+  }
+  return null;
+}
+
+// `--build-cache` also runs `docker builder prune -f` (the cache is shared by every project on the machine);
+// `--json` ends the output with one report line the Maestro app reads.
+function pruneCommand(dryRun, buildCache, json) {
   const out = rt.runPrune(dockerSpawn, {
     dryRun,
+    buildCache,
+    hostFree,
     projectLabel: rt.projectLabelFor(root),
     currentTag: currentTagOrNull,
   });
   if (out.exitCode) process.exitCode = out.exitCode;
   process.stdout.write(out.stdout);
+  if (json) process.stdout.write(`${rt.PRUNE_REPORT_MARKER}${JSON.stringify(out.report)}\n`);
 }
 
 const argv = process.argv.slice(2);
@@ -646,13 +670,15 @@ try {
     case "prune": {
       // `181`: a real prune waits for a build in progress (and a build waits for it). A dry run removes
       // nothing, so it never waits and never blocks a build.
-      if (flags["dry-run"] === true) pruneCommand(true);
-      else withWorkerLock("prune", () => pruneCommand(false));
+      const buildCache = flags["build-cache"] === true;
+      const json = flags.json === true;
+      if (flags["dry-run"] === true) pruneCommand(true, buildCache, json);
+      else withWorkerLock("prune", () => pruneCommand(false, buildCache, json));
       break;
     }
     default:
       fail(
-        "usage: image [--with-package <name@version>]... [--print-tag] | run --name <name> [--resume] [--model <m>] <task.md> | prune [--dry-run]"
+        "usage: image [--with-package <name@version>]... [--print-tag] | run --name <name> [--resume] [--model <m>] <task.md> | prune [--dry-run] [--build-cache] [--json]"
       );
   }
 } catch (err) {

@@ -43,6 +43,7 @@ __export(maestro_worker_runtime_exports, {
   KNOWN_HOOK_PACKAGES: () => KNOWN_HOOK_PACKAGES,
   PROJECT_LABEL: () => PROJECT_LABEL,
   PRUNE_INSPECT_FORMAT: () => PRUNE_INSPECT_FORMAT,
+  PRUNE_REPORT_MARKER: () => PRUNE_REPORT_MARKER,
   READONLY_PATHS: () => READONLY_PATHS,
   REF_GUARD_LOCK_NOTE: () => REF_GUARD_LOCK_NOTE,
   REF_GUARD_MARKER: () => REF_GUARD_MARKER,
@@ -68,6 +69,7 @@ __export(maestro_worker_runtime_exports, {
   detectHookPackages: () => detectHookPackages,
   detectToolchain: () => detectToolchain,
   diffTagInputs: () => diffTagInputs,
+  dockerDataDirCandidates: () => dockerDataDirCandidates,
   dockerLaunchCommandFor: () => dockerLaunchCommandFor,
   dockerfileFor: () => dockerfileFor,
   dockerignoreText: () => dockerignoreText,
@@ -1460,13 +1462,18 @@ function queryOf(docker, args) {
 var PRUNE_INSPECT_FORMAT = "{{.Id}}|{{.Size}}|{{json .Config}}";
 function runPrune(docker, req) {
   if (!queryAvailable(docker)) {
-    return { stdout: "maestro worker prune: nothing needed removing (docker is not available)\n", exitCode: 0 };
+    return {
+      stdout: "maestro worker prune: nothing needed removing (docker is not available)\n",
+      exitCode: 0,
+      report: emptyReport(req.dryRun, "missing")
+    };
   }
   const listed = queryOf(docker, ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"]).lines;
   if (listed === null) {
     return {
       stdout: "maestro worker prune: nothing was checked or removed (docker could not be reached)\n",
-      exitCode: 0
+      exitCode: 0,
+      report: emptyReport(req.dryRun, "not-running")
     };
   }
   const refs = listed.filter((r) => r.startsWith(WORKER_IMAGE_PREFIX) && !r.endsWith(":<none>"));
@@ -1542,7 +1549,138 @@ function runPrune(docker, req) {
     plan.failed = failed;
     if (failed.length) exitCode = 1;
   }
-  return { stdout: formatPrune(plan, req.dryRun, note), exitCode };
+  const report = {
+    ...emptyReport(req.dryRun, "ready"),
+    removedContainers: plan.removeContainers.map((c) => c.name),
+    removedImages: plan.removeImages.map((i) => ({ ref: i.ref, bytes: i.bytes })),
+    imageBytes: plan.bytes,
+    freedBytes: plan.bytes,
+    problems: [
+      ...(plan.failed ?? []).map(
+        (f) => `could not remove ${f.kind === "image" ? "image" : "stopped container"} ${f.name}${f.reason ? `: ${f.reason}` : ""}`
+      ),
+      ...queryFailures
+    ]
+  };
+  let text = formatPrune(plan, req.dryRun, note);
+  if (req.buildCache) {
+    report.buildCache.requested = true;
+    if (req.dryRun) {
+      text += "would also clear the Docker build cache, which is shared by every project on this machine\n";
+    } else {
+      const r = docker(["builder", "prune", "-f"]);
+      if (r.error || r.status !== 0) {
+        const reason = String(r.error || r.stderr || `exit ${r.status}`).trim().split("\n")[0];
+        report.buildCache.error = reason;
+        report.problems.push(`could not clear the Docker build cache: ${reason}`);
+        exitCode = 1;
+      } else {
+        report.buildCache.ran = true;
+        report.buildCache.reclaimedBytes = parseBuilderPruneTotal(r.stdout);
+        report.freedBytes = report.buildCache.reclaimedBytes === null ? null : plan.bytes + report.buildCache.reclaimedBytes;
+      }
+    }
+  }
+  if (!req.dryRun) {
+    report.dockerUsage = parseSystemDf(
+      (() => {
+        const r = docker(["system", "df", "--format", "{{json .}}"]);
+        return r.error || r.status !== 0 ? "" : r.stdout;
+      })()
+    );
+    report.hostFree = req.hostFree ? req.hostFree() : null;
+    text += formatExtras(report);
+  }
+  return { stdout: text, exitCode, report };
+}
+var PRUNE_LAG_NOTE = "Docker Desktop's virtual disk may not shrink on the host straight away after a prune, so the host free space can lag.";
+var PRUNE_REPORT_MARKER = "MAESTRO_PRUNE_REPORT ";
+var SIZE_UNITS = {
+  b: 1,
+  kb: 1e3,
+  mb: 1e6,
+  gb: 1e9,
+  tb: 1e12,
+  pb: 1e15,
+  kib: 1024,
+  mib: 1024 ** 2,
+  gib: 1024 ** 3,
+  tib: 1024 ** 4
+};
+function parseDockerSize(text) {
+  const m = /^\s*([0-9]+(?:\.[0-9]+)?)\s*([a-zA-Z]+)\s*$/.exec(text);
+  if (!m) return null;
+  const unit = SIZE_UNITS[m[2].toLowerCase()];
+  return unit === void 0 ? null : Math.round(Number(m[1]) * unit);
+}
+function parseBuilderPruneTotal(stdout) {
+  const m = /^\s*Total:\s*(\S+)\s*$/im.exec(stdout);
+  return m ? parseDockerSize(m[1]) : null;
+}
+function parseSystemDf(stdout) {
+  const usage = { images: null, containers: null, buildCache: null };
+  for (const line of String(stdout).split("\n")) {
+    let row;
+    try {
+      row = JSON.parse(line.trim());
+    } catch {
+      continue;
+    }
+    if (!row || typeof row !== "object") continue;
+    const { Type, Size } = row;
+    if (typeof Type !== "string" || typeof Size !== "string" || !Size) continue;
+    if (Type === "Images") usage.images = Size;
+    else if (Type === "Containers") usage.containers = Size;
+    else if (Type === "Build Cache") usage.buildCache = Size;
+  }
+  return usage;
+}
+function dockerDataDirCandidates(platform, home, rootDir) {
+  const out = [];
+  if (platform === "darwin") out.push(`${home}/Library/Containers/com.docker.docker/Data`);
+  else if (platform === "linux") out.push(`${home}/.docker/desktop`);
+  if (rootDir && platform === "linux") out.push(rootDir);
+  out.push(home);
+  return out;
+}
+function emptyReport(dryRun, docker) {
+  return {
+    docker,
+    dryRun,
+    removedContainers: [],
+    removedImages: [],
+    imageBytes: 0,
+    buildCache: { requested: false, ran: false, reclaimedBytes: null },
+    freedBytes: 0,
+    hostFree: null,
+    dockerUsage: { images: null, containers: null, buildCache: null },
+    problems: [],
+    note: PRUNE_LAG_NOTE
+  };
+}
+function unknownOr(v) {
+  return v ?? "unknown";
+}
+function formatExtras(r) {
+  const lines = [];
+  if (r.buildCache.requested) {
+    if (r.buildCache.ran)
+      lines.push(
+        `cleared Docker build cache (reclaimed ${r.buildCache.reclaimedBytes === null ? "unknown" : formatBytes(r.buildCache.reclaimedBytes)})`
+      );
+    else if (r.buildCache.error) lines.push(`could not clear the Docker build cache: ${r.buildCache.error}`);
+  }
+  if (r.buildCache.requested && r.buildCache.ran)
+    lines.push(`space freed in total: ${r.freedBytes === null ? "unknown" : formatBytes(r.freedBytes)}`);
+  lines.push(
+    `Docker usage (as reported by Docker): images ${unknownOr(r.dockerUsage.images)}, containers ${unknownOr(r.dockerUsage.containers)}, build cache ${unknownOr(r.dockerUsage.buildCache)}`
+  );
+  lines.push(
+    `host disk free space${r.hostFree ? ` (volume of ${r.hostFree.path})` : ""}: ${r.hostFree ? formatBytes(r.hostFree.bytes) : "unknown"}`
+  );
+  lines.push(r.note);
+  return `${lines.join("\n")}
+`;
 }
 function queryAvailable(docker) {
   const r = docker(["--version"]);
@@ -1560,6 +1698,7 @@ function queryAvailable(docker) {
   KNOWN_HOOK_PACKAGES,
   PROJECT_LABEL,
   PRUNE_INSPECT_FORMAT,
+  PRUNE_REPORT_MARKER,
   READONLY_PATHS,
   REF_GUARD_LOCK_NOTE,
   REF_GUARD_MARKER,
@@ -1585,6 +1724,7 @@ function queryAvailable(docker) {
   detectHookPackages,
   detectToolchain,
   diffTagInputs,
+  dockerDataDirCandidates,
   dockerLaunchCommandFor,
   dockerfileFor,
   dockerignoreText,
