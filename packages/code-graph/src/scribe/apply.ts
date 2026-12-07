@@ -59,10 +59,16 @@ function similarity(a: string, b: string): number {
   return maxLen === 0 ? 1 : 1 - dist / maxLen;
 }
 
-async function promptChoice(question: string): Promise<"y" | "n" | "skip-all"> {
+/** The answer, or null when stdin ended without one (no terminal, nobody to ask). */
+async function promptChoice(question: string): Promise<"y" | "n" | "skip-all" | null> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   return new Promise((resolve) => {
+    let answered = false;
+    rl.once("close", () => {
+      if (!answered) resolve(null);
+    });
     rl.question(question, (answer) => {
+      answered = true;
       rl.close();
       const a = answer.trim().toLowerCase();
       if (a === "y" || a === "yes") resolve("y");
@@ -588,6 +594,15 @@ export async function apply(
         const answer = await promptChoice(
           `Approve rename: ${oldV.name} → ${newV.name} (score: ${r.score.toFixed(2)})? [y/n/skip-all] `
         );
+        if (answer === null) {
+          // Nothing can answer (stdin closed: a script, a session without a terminal). Deciding "no" would
+          // apply the concept with every rename rejected, and the process would otherwise exit 0 unapplied.
+          console.log("");
+          fail(
+            `error: ${uniqueRenames.length} rename candidate(s) in "${concept}" need a decision and there is no terminal to ask; the store was not written`,
+            `  run in a terminal: code-graph apply ${concept}`
+          );
+        }
         if (answer === "y") approvedRenames.push(r);
         else if (answer === "skip-all") skipAll = true;
       }

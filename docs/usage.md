@@ -133,7 +133,7 @@ run `extract <concept>` first, then `drift`, to see pending source edits. The JS
 (ticket 060), it also carries `orphans: { remappable, ambiguous, unmatched }` counts; the key is absent when there are none.
 
 With rename candidates, `apply` asks `y`/`n`/skip-all for each one; `--approve-drift` accepts them all
-without asking. `apply --defer-renames` never prompts: when there are rename candidates it prints the
+without asking. Without a terminal (stdin closed, as in a script or a Claude session) and no answer to read, it does not decide: it exits 1 naming `code-graph apply <concept>` and does not write the store (0.3.64; an orphan remap already saved to `.enriched.json` stays), so `just regraph` stops there instead of leaving the concept unapplied. Piped answers (`echo y | code-graph apply <concept>`) still work; a stdin that stays open without an answer still waits. `apply --defer-renames` never prompts: when there are rename candidates it prints the
 drift, leaves the store unwritten and exits 10, so a later `apply <concept>` at a terminal sees the same drift. An orphan remap is persisted before that check: when one was, `scribe-output/<concept>.enriched.json` is updated and the message says so. It
 cannot be combined with `--approve-drift` (exit 1). In a batch a deferred concept does not stop the
 others; the batch exits 10 when any was deferred and none failed (a failure exits 1).

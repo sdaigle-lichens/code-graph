@@ -153,13 +153,15 @@ eval: dist-fresh store-fresh
 eval-as-is: dist-fresh store-fresh
     node packages/code-graph/dist/cli.js --root {{justfile_directory()}} eval --tasks eval/tasks.code-graph.json --store as-is
 
-# Build the graph store (extract + apply) only for concepts it lacks, e.g. in a fresh worktree where
-# scribe-output/graph.db does not exist; no-op when every concept is present, never rewrites a current
-# store. A failed build exits 3 naming `just regraph`.
+# Bring the graph store up to the code: extract + apply only the concepts the store lacks (a fresh worktree has
+# no scribe-output/graph.db) or holds behind the code (source hashes differ from the .ast.json, or the store
+# lags it). A current concept is never rebuilt, so its enriched file is not touched. A rebuild that needs a
+# rename decision, or any failed build, exits 3 naming `just regraph` / `code-graph apply <concept>`.
 store-fresh: dist-fresh
     @node packages/code-graph/scripts/ensure-store.mjs
 
-# Re-extract + re-apply both of this repo's own concepts, then re-run the gate
+# Re-extract + re-apply this repo's own concepts, then re-run the gate. Without a terminal, an `apply` that needs a
+# rename decision fails (exit 1, naming `code-graph apply <concept>`) and stops the recipe: no concept is left unapplied silently
 regraph: dist-fresh
     node packages/code-graph/dist/cli.js extract code-graph-search
     node packages/code-graph/dist/cli.js apply code-graph-search

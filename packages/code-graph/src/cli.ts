@@ -149,7 +149,13 @@ program
       // A stale index is the one failure mode the wholesale rebuild can leave
       // behind, and it is invisible from query results alone.
       const indexed = count("search_fts");
-      const expected = count("vertices") + count("docs");
+      // archived vertices are not indexed (FTS_FORMAT 3)
+      const live = (
+        store.prepare("SELECT count(*) AS c FROM vertices WHERE coalesce(status, 'live') = 'live'").get() as {
+          c: number;
+        }
+      ).c;
+      const expected = live + count("docs");
       indexed === expected
         ? ok(`search index: ${indexed} rows`)
         : fail(`search index has ${indexed} rows, expected ${expected} \u2014 run \`code-graph reindex\``);

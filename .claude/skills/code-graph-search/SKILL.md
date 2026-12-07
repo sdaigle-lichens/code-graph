@@ -4,8 +4,8 @@ description: Reference for how `code-graph search` works — BM25 seed → graph
 allowed-tools: Read
 metadata:
   type: concept-skill
-  version: "1.5"
-  last-update: ad3696951015be5669d0762eacaa3fcf9028fd35
+  version: "1.6"
+  last-update: e3fa6952f6a334794698ec94d7a65a98e98848c2
 ---
 
 ## When to use
@@ -74,7 +74,7 @@ crowded out everything else (maestro eval 2/8 -> 7/8). The row format is `FTS_FO
 `ensureSearchIndexFormat` and rebuilds once when it is missing or older, or prints one stderr line
 telling the user to run `code-graph reindex` when the rebuild hits a lock/busy-type write failure (a truly
 read-only `graph.db` fails earlier, in `bootstrapStore`, so no hint). Bump `FTS_FORMAT` when the
-indexed text changes.
+indexed text changes. `FTS_FORMAT` 3 (0.3.64): `rebuildSearchIndex` indexes **live vertices only**; before, an archived vertex (a deleted function) stayed in `search_fts` and `search` returned and scored it, so an old store could rank differently from a fresh one (`query/index-format.test.ts`; `status` expects live vertices + docs rows).
 
 **Partly enriched stores (ticket 061).** Enriched peers matching only through
 `purpose`/`tags`, with a higher degree, outranked a name hit (eval task 2, `expandDoc` at rank 9).
