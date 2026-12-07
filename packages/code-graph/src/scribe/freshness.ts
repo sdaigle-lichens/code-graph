@@ -12,6 +12,7 @@ import { getStore, resolveDbPath } from "./db.js";
 import { assertStoreNotNewer, exitOnNewerStore } from "./bootstrap.js";
 import { toDocs } from "./rows.js";
 import type { Vertex } from "../schema.js";
+import { astReadPath } from "./ast-path.js";
 
 export interface GraphFreshness {
   /** `<concept>.ast.json` exists; `extractedAt` is its `meta.extracted_at`. */
@@ -63,7 +64,7 @@ export function graphFreshness(projectRoot: string, concepts: string[]): Record<
       );
       if (live.length === 0) continue;
       const dir = join(config.configRoot, "scribe-output");
-      const ast = readJson(join(dir, `${concept}.ast.json`));
+      const ast = readJson(astReadPath(config.configRoot, concept));
       const stored = new Map(live.map((v) => [v._key, v.contentHash]));
       const changed = Array.isArray(ast?.vertices)
         ? (ast.vertices as Vertex[]).filter((v) => stored.has(v._key) && stored.get(v._key) !== v.contentHash).length

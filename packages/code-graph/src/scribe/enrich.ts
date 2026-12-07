@@ -16,6 +16,7 @@ import {
   type EnrichedVertex,
   type Vertex,
 } from "../schema.js";
+import { astReadPath } from "./ast-path.js";
 
 /**
  * Whether an enrichment entry was written against the vertex as it is now.
@@ -65,7 +66,7 @@ function agentEdgeKey(e: AgentEdge): string {
 }
 
 function loadAst(configRoot: string, concept: string): AstDoc {
-  const astPath = join(configRoot, "scribe-output", `${concept}.ast.json`);
+  const astPath = astReadPath(configRoot, concept);
   if (!existsSync(astPath)) fail(`${astPath} not found — run: code-graph extract ${concept}`);
   try {
     const doc = AstDocSchema.parse(JSON.parse(readFileSync(astPath, "utf-8")));
@@ -268,7 +269,7 @@ export function enrichTargetsRollup(opts: Pick<EnrichTargetsOptions, "json" | "a
   const concepts: EnrichRollupConcept[] = [];
   for (const concept of Object.keys(config.concepts)) {
     const applied = isConceptApplied(store, concept);
-    const astPath = join(config.configRoot, "scribe-output", `${concept}.ast.json`);
+    const astPath = astReadPath(config.configRoot, concept);
     if (!existsSync(astPath)) {
       concepts.push({
         concept,

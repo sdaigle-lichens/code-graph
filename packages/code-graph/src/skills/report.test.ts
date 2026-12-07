@@ -336,6 +336,8 @@ describe("conceptSkillsStatus", () => {
 describe("selfStampable", () => {
   // The sha both concepts were stamped at; tests write SKILL.md files that keep it (or move it on purpose).
   let stampSha = "";
+  /** A real update: more than the two marker lines, which alone cover nothing. */
+  const revised = (name: string, note = "Revised.") => `${marked(name, stampSha, "1.1")}\n${note}\n`;
 
   /**
    * auth and billing are stamped at `base` (the SKILL.md last-update names it) and nothing is behind yet.
@@ -359,7 +361,7 @@ describe("selfStampable", () => {
   it("qualifies a concept whose every commit since its stamp touched its files and its SKILL.md", async () => {
     stampedRepo();
     write("src/auth/a.ts", "2");
-    write(".claude/skills/auth/SKILL.md", marked("auth", stampSha, "1.1"));
+    write(".claude/skills/auth/SKILL.md", revised("auth"));
     commitAll("auth: change the code and its skill");
     const sha = git("log", "-1", "--format=%h");
     const r = await selfStampable(tmp, ["auth", "billing"]);
@@ -370,10 +372,10 @@ describe("selfStampable", () => {
   it("lists every justifying commit, newest first, when several each moved the SKILL.md with the code", async () => {
     stampedRepo();
     write("src/auth/a.ts", "2");
-    write(".claude/skills/auth/SKILL.md", marked("auth", stampSha, "1.1"));
+    write(".claude/skills/auth/SKILL.md", revised("auth"));
     commitAll("auth: first");
     write("src/auth/a.ts", "3");
-    write(".claude/skills/auth/SKILL.md", marked("auth", stampSha, "1.1") + "\nMore.\n");
+    write(".claude/skills/auth/SKILL.md", revised("auth", "More."));
     commitAll("auth: second");
     const r = await selfStampable(tmp, ["auth"]);
     assert.deepEqual(
@@ -385,7 +387,7 @@ describe("selfStampable", () => {
   it("disqualifies a concept with a code commit that left its SKILL.md alone", async () => {
     stampedRepo();
     write("src/auth/a.ts", "2");
-    write(".claude/skills/auth/SKILL.md", marked("auth", stampSha, "1.1"));
+    write(".claude/skills/auth/SKILL.md", revised("auth"));
     commitAll("auth: change the code and its skill");
     write("src/auth/a.ts", "3");
     commitAll("auth: code only");
@@ -395,7 +397,7 @@ describe("selfStampable", () => {
   it("disqualifies a concept whose mapped file has an uncommitted change", async () => {
     stampedRepo();
     write("src/auth/a.ts", "2");
-    write(".claude/skills/auth/SKILL.md", marked("auth", stampSha, "1.1"));
+    write(".claude/skills/auth/SKILL.md", revised("auth"));
     commitAll("auth: change the code and its skill");
     write("src/auth/a.ts", "uncommitted");
     assert.equal((await selfStampable(tmp, ["auth"])).has("auth"), false);
@@ -404,7 +406,7 @@ describe("selfStampable", () => {
   it("disqualifies a concept with an untracked file under its globs", async () => {
     stampedRepo();
     write("src/auth/a.ts", "2");
-    write(".claude/skills/auth/SKILL.md", marked("auth", stampSha, "1.1"));
+    write(".claude/skills/auth/SKILL.md", revised("auth"));
     commitAll("auth: change the code and its skill");
     write("src/auth/new.ts", "untracked");
     assert.equal((await selfStampable(tmp, ["auth"])).has("auth"), false);
@@ -413,7 +415,7 @@ describe("selfStampable", () => {
   it("still qualifies when the uncommitted change is outside the concept's globs", async () => {
     stampedRepo();
     write("src/auth/a.ts", "2");
-    write(".claude/skills/auth/SKILL.md", marked("auth", stampSha, "1.1"));
+    write(".claude/skills/auth/SKILL.md", revised("auth"));
     commitAll("auth: change the code and its skill");
     write("src/billing/scratch.ts", "not mapped to auth");
     write("notes.md", "untracked at the root");
@@ -440,7 +442,7 @@ describe("selfStampable", () => {
   it("leaves out a concept with a malformed last-update sha", async () => {
     stampedRepo();
     write("src/auth/a.ts", "2");
-    write(".claude/skills/auth/SKILL.md", marked("auth", stampSha, "1.1"));
+    write(".claude/skills/auth/SKILL.md", revised("auth"));
     commitAll("auth: change the code and its skill");
     write(".claude/skills/auth/SKILL.md", marked("auth", "not-a-sha"));
     commitAll("auth: break the stamp");
@@ -451,7 +453,7 @@ describe("selfStampable", () => {
     stampedRepo();
     config({ auth: { globs: [] }, billing: { globs: ["src/billing/**"] } });
     write("src/auth/a.ts", "2");
-    write(".claude/skills/auth/SKILL.md", marked("auth", stampSha, "1.1"));
+    write(".claude/skills/auth/SKILL.md", revised("auth"));
     commitAll("auth: change the code and its skill");
     assert.equal((await selfStampable(tmp, ["auth"])).has("auth"), false);
   });
@@ -460,8 +462,8 @@ describe("selfStampable", () => {
     stampedRepo();
     write("src/auth/a.ts", "2");
     write("src/billing/b.ts", "2");
-    write(".claude/skills/auth/SKILL.md", marked("auth", stampSha, "1.1"));
-    write(".claude/skills/billing/SKILL.md", marked("billing", stampSha, "1.1"));
+    write(".claude/skills/auth/SKILL.md", revised("auth"));
+    write(".claude/skills/billing/SKILL.md", revised("billing"));
     commitAll("both: change the code and the skill");
     assert.deepEqual([...(await selfStampable(tmp, ["billing"])).keys()], ["billing"]);
     assert.deepEqual([...(await selfStampable(tmp, [])).keys()], []);

@@ -120,6 +120,9 @@ describe("the entries added after the session", () => {
       })
     );
     assert.equal(entries().alpha?.path, ALPHA_PATH);
+    // The unfinished concept's entry is put back; the session's config is kept in staging.
+    assert.equal(JSON.parse(readRel(root, "scribe.config.json")).concepts.alpha.skill, CONCEPTS.alpha.skill);
+    declare({ ...CONCEPTS, alpha: { ...CONCEPTS.alpha, skill: moved } });
     assertSkipped();
   });
 

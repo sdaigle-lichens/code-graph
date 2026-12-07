@@ -6,7 +6,7 @@
 //
 // Node builtins only: the hook path loads this.
 
-import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { GIT_READ_TIMEOUT_MS, gitRead } from "../git-run.js";
 import { addExcludePatterns, anchorPrefix, readInstallMode } from "../install-mode.js";
@@ -29,8 +29,8 @@ export const BASELINE_FILE = ".update-skills.baseline.json";
 
 /**
  * The ignore patterns, anchored to the directory. `.refresh-skills.lock*` covers the names a lock is
- * renamed to while it is taken over or released; `deleted/` holds the enriched files an unattended
- * removal keeps aside.
+ * renamed to while it is taken over or released; `deleted/` holds what an unattended run keeps aside:
+ * the enriched files of removed concepts, and copies of files it put back (`keepAsideCopy`).
  */
 export function stateIgnorePatterns(dbName: string = "graph.db"): string[] {
   return [
@@ -68,6 +68,19 @@ const ROOT_STATE_PATTERNS = [
  */
 export function patternsFor(dir: string, dbName?: string): string[] {
   return existsSync(join(dir, "scribe.config.json")) ? ROOT_STATE_PATTERNS : stateIgnorePatterns(dbName);
+}
+
+/**
+ * Keeps `bytes` under `scribe-output/deleted/`, which no later run empties (the staging directory is reset
+ * by the next one). `name` gets a timestamp, so no earlier copy is replaced. Returns the path relative to
+ * `configRoot`; throws when it cannot be written.
+ */
+export function keepAsideCopy(configRoot: string, name: string, bytes: Uint8Array | string): string {
+  const dir = join(configRoot, "scribe-output", "deleted");
+  mkdirSync(dir, { recursive: true });
+  const file = `${Date.now()}.${name}`;
+  writeFileSync(join(dir, file), bytes, { flag: "wx" });
+  return `scribe-output/deleted/${file}`;
 }
 
 /**

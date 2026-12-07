@@ -391,7 +391,8 @@ export function registerSkillsCommands(program: Command): void {
   skills
     .command("status [skill]")
     .description(
-      "git freshness per concept: version, last-update, commits since last-update over its globs; " +
+      "git freshness per concept: version, last-update, commits since last-update over its globs " +
+        "that did not update its SKILL.md; " +
         "with a skill (id, directory or SKILL.md path) only that concept, naming each changed file and its commit count"
     )
     .option("--json", "machine-readable output")
@@ -407,7 +408,7 @@ export function registerSkillsCommands(program: Command): void {
         const one = findConceptStatus(projectRoot, report, skillPath, target);
         if (!one) die(`no skill or concept "${target}" found under ${projectRoot}`);
         report.concepts = [one];
-        const changed = new Set(one.filesChanged);
+        const changed = new Set([...one.filesChanged, ...(one.filesCovered ?? [])]);
         unchangedFiles = mappedFiles(projectRoot, one.globs).filter((f) => !changed.has(f));
       }
       // Layer 1 stays graph-free: the store is only touched (lazily) when its file exists, and any
@@ -457,11 +458,15 @@ export function registerSkillsCommands(program: Command): void {
         // A file edited since the last extract is listed in the unextracted section, not as plain "unchanged".
         const unextractedPaths = new Set((c.unextracted?.files ?? []).map((f) => f.path));
         const unchanged = unchangedFiles?.filter((f) => !unextractedPaths.has(f)) ?? null;
-        if (c.lastUpdate && (show.length > 0 || (unchanged && unchanged.length > 0))) {
+        // Only in the one-skill view: files changed by commits that also updated the SKILL.md.
+        const covered = unchangedFiles ? (c.filesCovered ?? []) : [];
+        if (c.lastUpdate && (show.length > 0 || covered.length > 0 || (unchanged && unchanged.length > 0))) {
           out(`    since stamp ${c.lastUpdate.slice(0, 8)} (git):`);
         }
         for (const f of show) out(`    changed  ${f.path}  (${f.commits} commit${f.commits === 1 ? "" : "s"})`);
         if (show.length < counts.length) out(`    +${counts.length - show.length} more changed file(s)`);
+        for (const f of covered.slice(0, MAX_LISTED_FILES)) out(`    covered  ${f}  (changed with the SKILL.md)`);
+        if (covered.length > MAX_LISTED_FILES) out(`    +${covered.length - MAX_LISTED_FILES} more covered file(s)`);
         if (unchanged) {
           for (const f of unchanged.slice(0, MAX_LISTED_FILES)) out(`    unchanged  ${f}`);
           if (unchanged.length > MAX_LISTED_FILES) {

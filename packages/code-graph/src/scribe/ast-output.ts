@@ -4,13 +4,14 @@
 
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { ScribeConfig } from "../config.js";
 import { ExtractorDowngradeError, reportAndThrow } from "../concept-batch.js";
 import { resolveConceptSkillPath } from "../skills/concept-skills.js";
 import { packageVersion } from "../version.js";
 import type { Edge, Vertex } from "../schema.js";
 import type { FileHashes } from "./unextracted.js";
+import { astReadPath, astWritePath } from "./ast-path.js";
 
 export type SkillField = { path: string; body: string; contentHash: string };
 
@@ -66,7 +67,7 @@ export function isNewerExtractorVersion(recorded: string, running: string): bool
  * or unversioned file, and a same or older version, pass.
  */
 export function assertAstNotNewer(config: ScribeConfig, conceptName: string): void {
-  const path = join(config.configRoot, "scribe-output", `${conceptName}.ast.json`);
+  const path = astReadPath(config.configRoot, conceptName);
   const recorded = readPrevious(path)?.meta?.extractor_version;
   if (typeof recorded !== "string") return;
   const running = `code-graph@${packageVersion()}`;
@@ -88,8 +89,9 @@ export function writeAstOutput(
   files?: FileHashes
 ): void {
   assertAstNotNewer(config, conceptName);
-  const outputDir = join(config.configRoot, "scribe-output");
-  mkdirSync(outputDir, { recursive: true });
+  const path = astWritePath(config.configRoot, conceptName);
+  const previousPath = astReadPath(config.configRoot, conceptName);
+  mkdirSync(dirname(path), { recursive: true });
   const output = {
     concept: conceptName,
     vertices,
@@ -101,11 +103,10 @@ export function writeAstOutput(
       ...(files && { files }),
     },
   };
-  const path = join(outputDir, `${conceptName}.ast.json`);
   // meta describes the last real change to the content (vertices, edges, skill), not the last run: when
   // the content is unchanged the previous meta is kept whole, extractor_version included, so a plugin
   // upgrade alone leaves the file byte-identical and safe to commit.
-  const previous = readPrevious(path);
+  const previous = readPrevious(previousPath);
   if (
     previous &&
     typeof previous.meta?.extracted_at === "string" &&

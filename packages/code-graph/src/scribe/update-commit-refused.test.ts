@@ -1,5 +1,5 @@
-// Unattended update runs that must not commit (update-commit.ts), on real git repositories: an incomplete
-// run, a dirty file of the run, a merge, rebase, cherry-pick or revert in progress, a detached HEAD,
+// Unattended update runs that must not commit (update-commit.ts), on real git repositories: a run that
+// finished no concept, a dirty file of the run, a merge, rebase, cherry-pick or revert in progress, a detached HEAD,
 // CODE_GRAPH_AUTO_COMMIT=0 and a refused commit (hook, locked index) commit nothing and say why. Also the
 // writing of the state `.gitignore` (state-ignore.ts).
 // Only the claude process is injected.
@@ -36,10 +36,11 @@ const { runOnce, head, staged, status, trackScribeOutput, trackScribeOutputWitho
   commitHelpers(() => root);
 
 describe("a run that must not commit", () => {
-  it("an incomplete run, with the line before To finish", async () => {
+  it("an incomplete run that finished no concept, with the line before To finish", async () => {
     const before = head();
     const r = await runOnce(session((s) => writeManifest(s, [{ id: "alpha", action: "failed" }])));
-    assertUncommitted(r, before, /the run is incomplete/);
+    assertUncommitted(r, before, /nothing to commit/);
+    assert.deepEqual(status(), []);
     assert.ok(r.report.indexOf("left uncommitted") < r.report.indexOf("## To finish"));
   });
 

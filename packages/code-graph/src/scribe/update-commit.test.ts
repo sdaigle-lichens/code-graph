@@ -109,9 +109,10 @@ describe("a complete run whose files were clean", () => {
     });
     assert.equal(trigger.started, false);
 
-    // A person's later commit to the same file counts again.
-    writeRel(root, ALPHA_PATH, readRel(root, ALPHA_PATH) + "\nBy hand.\n");
-    git(root, "commit", "-q", "-am", "alpha: note");
+    // A person's later commit under the same globs, leaving the SKILL.md alone, counts again.
+    writeRel(root, ".claude/skills/alpha/notes.md", "By hand.\n");
+    git(root, "add", "-A", ".claude/skills/alpha");
+    git(root, "commit", "-q", "-m", "alpha: note");
     assert.deepEqual(await conceptsBehindHead(root), ["alpha"]);
   });
 
