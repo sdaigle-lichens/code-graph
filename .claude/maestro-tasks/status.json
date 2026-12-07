@@ -643,5 +643,15 @@
       "sha": "a4cc73e2d1320f9db56482c42ede6405d5b0991d",
       "at": "2026-12-07T19:32:51.244Z"
     }
+  },
+  "096-make-just-eval-measure-a-store-that-matches-the-code-and-make-just-regraph-say-when-it-skipped-a-concept.md": {
+    "status": "ready",
+    "blockedBy": [],
+    "epic": "concept-skills-auto-update"
+  },
+  "097-make-the-unattended-update-s-complete-run-commit-include-only-its-own-files-and-report-its-commit-truthfully.md": {
+    "status": "ready",
+    "blockedBy": [],
+    "epic": "concept-skills-auto-update"
   }
 }
