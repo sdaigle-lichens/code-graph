@@ -7,6 +7,11 @@ unapplied or an update run, and at the end of a task (the scribe flows' step 4).
 when a session or subagent stops, every already-applied concept whose SKILL.md changed is extracted and
 applied. Running the two commands yourself still works and makes the doc searchable before the stop.
 
+**The hook pauses while a task branch is unmerged.** When another worktree of the checkout has a branch
+not merged into HEAD, the hook refreshes and starts nothing and writes nothing; its one line names the
+worktree paths and branches. Merging the branch or removing the worktree resumes it. Commands you run
+yourself are not paused.
+
 **The hook never decides a rename.** A concept with rename candidates is left unapplied and named in a
 `code-graph:` system message. Have the user run `code-graph apply <concept>` in a terminal to answer
 the rename prompts; never `--approve-drift` (it records a rename as an insert plus an archive and loses
@@ -24,7 +29,8 @@ merge, squash merge, cherry-pick, revert or detached HEAD, a refused commit, or 
 A modified `<concept>.ast.json` does not block: the run re-extracts and commits it, unless the user staged
 its removal, which stays staged. The runner's state files are never
 committed; when git tracks one, the report and the hook (under the rename question's once-per-HEAD rule)
-name the `git rm --cached` command. Only the user runs it. No run starts while the lock is held, while another update (hook- or session-started) is
+name the `git rm --cached` command. Only the user runs it. No run starts while the lock is held (the
+message names its holder: kind of run, pid, start time, concepts), while another update (hook- or session-started) is
 unfinished, or within the minimum interval since the last one started (60 minutes;
 `CODE_GRAPH_UPDATE_INTERVAL_MINUTES`). `CODE_GRAPH_AUTO_UPDATE=0` turns the trigger off;
 `CODE_GRAPH_UPDATE_MODEL` picks the run's model (the `claude` CLI's default otherwise). The run is

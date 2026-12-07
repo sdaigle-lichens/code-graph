@@ -3,9 +3,6 @@
 // SKILL.md refresh; a session (the Maestro scribe subagent) calls `claimUpdateRun` through
 // `refresh-skills --claim-update` before it runs the flow itself, and `finishUpdateRun` after.
 //
-// A hook-started run leaves out each concept a branch checked out in another worktree is changing
-// (`worktree-holdback.ts`); a session's claim does not.
-//
 // One run at a time, at most one start per interval: both paths go through `claimUpdateRun`, which
 // takes the refresh-skills lock (`LOCK_FILE`, next to graph.db), reads the state file
 // (`UPDATE_STATE_FILE`, same directory) and refuses while a run is unfinished or started within the
@@ -61,9 +58,17 @@ import {
   type RunSnapshot,
 } from "./update-commit.js";
 import { ensureStateIgnore, STATE_IGNORE_FILE, trackedStateFiles, untrackCommand } from "./state-ignore.js";
-import { takeHeldBackNotice, takeLoginNotice, takeUntrackNotice } from "./hook-notice.js";
+import { takeLoginNotice, takeUntrackNotice } from "./hook-notice.js";
 import { UNATTENDED_ROOT_ENV } from "./unattended-guard.js";
-import { HOOK_TIMEOUT_SECONDS, LOCK_FILE, releaseLock, takeLock } from "./skill-refresh.js";
+import {
+  adoptLock,
+  HOOK_TIMEOUT_SECONDS,
+  LOCK_FILE,
+  lockHeldReason,
+  parseLock,
+  releaseLock,
+  takeLock,
+} from "./skill-refresh.js";
 
 /** Run state next to graph.db: the last claimed run (start, who, concepts, finish). */
 export const UPDATE_STATE_FILE = ".update-skills.json";
@@ -270,14 +275,8 @@ export type UpdateState = {
   uncommitted?: string;
   /** The hook has told a session that this (hook-started) run finished. */
   announced?: boolean;
-  /** Hook runs: one line per concept left out of the run because another worktree's branch changes it. */
-  heldBack?: string[];
-  /** Hook runs: the ids of those concepts; the runner installs and stamps nothing staged for them. */
-  heldBackConcepts?: string[];
   /** Hook runs: the run was skipped, not incomplete: `claude -p` reported that it is not logged in. */
   skipped?: "not-logged-in";
-  /** Hook runs: the line saying git failed during that check. */
-  heldBackNote?: string;
 };
 
 /** The hook's one line for a skipped run: the cause and the three fixes. */
@@ -322,12 +321,6 @@ export type UpdateTrigger = {
   skipped?: "not-logged-in";
   /** Git tracks state files: the command (and where to run it) that untracks them. Told once per HEAD. */
   untrack?: { command: string; root: string };
-  /** One line per behind concept held back for another worktree's branch (`holdBackConcepts`). */
-  heldBack?: string[];
-  /** Git failed during the hold-back check. */
-  heldBackNote?: string;
-  /** Nothing started because every behind concept is held back, and this stop is the one to say so at this HEAD. */
-  heldBackNotice?: boolean;
 };
 
 export type TriggerDeps = {
@@ -413,17 +406,14 @@ export function claimUpdateRun(
     now: number;
     interval: number;
     keepLock: boolean;
-    /** Recorded in the state for the runner: its report lines, and the concepts its install skips. */
-    heldBack?: string[];
-    heldBackConcepts?: string[];
-    heldBackNote?: string;
   }
 ): ClaimResult {
   mkdirSync(stateDir, { recursive: true });
   ensureStateIgnore(stateDir);
   const lockPath = join(stateDir, LOCK_FILE);
-  const token = takeLock(lockPath);
-  if (!token) return { claimed: false, reason: "another refresh-skills or update run holds the lock" };
+  const kind = o.by === "hook" ? "unattended update runner" : "session claim";
+  const token = takeLock(lockPath, { kind, concepts: o.concepts });
+  if (!token) return { claimed: false, reason: lockHeldReason(lockPath) };
   try {
     const busy = updateBusy(readUpdateState(stateDir), o.now, o.interval);
     if (busy) {
@@ -434,9 +424,6 @@ export function claimUpdateRun(
       startedAt: o.now,
       by: o.by,
       concepts: o.concepts,
-      ...(o.heldBack && o.heldBack.length > 0 ? { heldBack: o.heldBack } : {}),
-      ...(o.heldBackConcepts && o.heldBackConcepts.length > 0 ? { heldBackConcepts: o.heldBackConcepts } : {}),
-      ...(o.heldBackNote ? { heldBackNote: o.heldBackNote } : {}),
     };
     writeUpdateState(stateDir, state);
     if (!o.keepLock) releaseLock(lockPath, token);
@@ -589,7 +576,7 @@ function takeFinishedAnnouncement(
   // A skipped run is told once per HEAD, and only to a stop a person can answer (that stop is not spent otherwise).
   if (state.skipped && !allowed) return {};
   const lockPath = join(stateDir, LOCK_FILE);
-  const token = takeLock(lockPath);
+  const token = takeLock(lockPath, { kind: "hook refresh", concepts: [] });
   if (!token) return {};
   try {
     const fresh = readUpdateState(stateDir);
@@ -613,9 +600,7 @@ function takeFinishedAnnouncement(
 /**
  * The hook trigger. When some concept skill is behind HEAD, no run is unfinished or within the
  * interval, the lock is free and a `claude` CLI exists, claims a run (keeping the lock) and hands it to
- * `deps.spawn`. Concepts another worktree's branch is changing are left out (`holdBackConcepts`); when
- * that leaves none, nothing starts and nothing is recorded, so the next trigger asks again. Never throws
- * for an expected condition; every refusal is a `reason`.
+ * `deps.spawn`. Never throws for an expected condition; every refusal is a `reason`.
  */
 export async function maybeStartUpdate(cwd: string, deps: TriggerDeps = {}): Promise<UpdateTrigger> {
   const env = deps.env ?? process.env;
@@ -656,7 +641,7 @@ export async function maybeStartUpdate(cwd: string, deps: TriggerDeps = {}): Pro
   const busy = updateBusy(readUpdateState(stateDir), now, interval);
   if (busy) return none(busy, extra);
   if (lockIsFresh(join(stateDir, LOCK_FILE))) {
-    return none("another refresh-skills or update run holds the lock", extra);
+    return none(lockHeldReason(join(stateDir, LOCK_FILE)), extra);
   }
 
   const head = await (deps.head ?? gitHead)(root);
@@ -675,58 +660,31 @@ export async function maybeStartUpdate(cwd: string, deps: TriggerDeps = {}): Pro
   }
   if (!(deps.claudeAvailable ?? (() => onPath("claude", env)))()) return none("no claude CLI on PATH", extra);
 
-  const { holdBackConcepts } = await import("./worktree-holdback.js");
-  const holdBack = await holdBackConcepts(config, behind);
-  const concepts = behind.filter((c) => !holdBack.held.includes(c));
-  const held = {
-    ...(holdBack.lines.length > 0 ? { heldBack: holdBack.lines } : {}),
-    ...(holdBack.note ? { heldBackNote: holdBack.note } : {}),
-  };
-  if (concepts.length === 0) {
-    const why = [...holdBack.lines, ...(holdBack.note ? [holdBack.note] : [])].join("; ");
-    // Said once per HEAD. UPDATE_HEAD_FILE stays unwritten, so a later trigger asks again.
-    const notice = takeHeldBackNotice(deps.noticesAllowed ?? true, root, stateDir, basename(dbPathFor(config)));
-    return none(`every concept behind HEAD is held back: ${why}`, {
-      ...extra,
-      ...held,
-      ...(notice ? { heldBackNotice: true } : {}),
-    });
-  }
-
-  const claim = claimUpdateRun(stateDir, {
-    by: "hook",
-    concepts,
-    now,
-    interval,
-    keepLock: true,
-    ...held,
-    heldBackConcepts: holdBack.held,
-  });
-  if (!claim.claimed) return none(claim.reason, { ...extra, ...held });
+  const claim = claimUpdateRun(stateDir, { by: "hook", concepts: behind, now, interval, keepLock: true });
+  if (!claim.claimed) return none(claim.reason, extra);
   try {
     (deps.spawn ?? spawnDetachedRunner)({
       root,
       stateDir,
       lockToken: claim.token,
-      concepts,
+      concepts: behind,
       cliScript: deps.cliScript ?? process.argv[1] ?? "",
     });
   } catch (err) {
     finishUpdateRun(stateDir, null, now);
     releaseLock(join(stateDir, LOCK_FILE), claim.token);
-    return none(`could not start the update run: ${(err as Error).message}`, { ...extra, ...held });
+    return none(`could not start the update run: ${(err as Error).message}`, extra);
   }
   return {
     started: true,
-    concepts,
+    concepts: behind,
     reportPath: relative(root, join(stateDir, UPDATE_REPORT_FILE)),
     ...(readInstallMode(root) === "local" ? { local: true as const } : {}),
     ...extra,
-    ...held,
   };
 }
 
-/** The hook's line(s) for the trigger, or null (a refusal is silent, but for `heldBackNotice`). */
+/** The hook's line(s) for the trigger, or null (a refusal is silent). */
 export function updateHookMessage(t: UpdateTrigger, env: NodeJS.ProcessEnv = process.env): string | null {
   const lines: string[] = [];
   if (t.finished) {
@@ -755,10 +713,6 @@ export function updateHookMessage(t: UpdateTrigger, env: NodeJS.ProcessEnv = pro
         `report in ${t.reportPath} when it ends. ` +
         `Model: ${updateModelLabel(env)}; ${AUTO_UPDATE_OFF_HINT}.`
     );
-  }
-  if (t.started || t.heldBackNotice) {
-    for (const line of t.heldBack ?? []) lines.push(`code-graph: ${line}`);
-    if (t.heldBackNote) lines.push(`code-graph: ${t.heldBackNote}`);
   }
   if (t.untrack) {
     lines.push(
@@ -863,12 +817,6 @@ export async function runUpdate(
   const cliScript = o.cliScript ?? process.argv[1] ?? "";
   const lockPath = join(stateDir, LOCK_FILE);
   const stagingDir = stagingDirFor(stateDir);
-  // What the trigger left out of this run, as it recorded it; read before the session can run.
-  const last = readUpdateState(stateDir);
-  const claimed = last?.by === "hook" && last.finishedAt === undefined ? last : null;
-  const heldBackLines = [...(claimed?.heldBack ?? []), ...(claimed?.heldBackNote ? [claimed.heldBackNote] : [])].map(
-    (line) => `- ${line}`
-  );
   // Concepts whose SKILL.md moved with the code are stamped by the runner itself, without a session.
   let selfStamped: { id: string; commits: JustifyingCommit[] }[] = [];
   let noSession = false;
@@ -906,9 +854,10 @@ export async function runUpdate(
     lines: ["## Installed by the runner", "", `- status: **incomplete**; ${why}`],
     unfinished: allUnfinished(why),
   });
+  adoptLock(lockPath, lockToken);
   const heartbeat = setInterval(() => {
     try {
-      if (readFileSync(lockPath, "utf-8") === lockToken) {
+      if (parseLock(readFileSync(lockPath, "utf-8")).token === lockToken) {
         const t = new Date();
         utimesSync(lockPath, t, t);
       }
@@ -1037,7 +986,6 @@ export async function runUpdate(
           stagingDir,
           dbPath: dbPathFor(installConfig),
           inScope: concepts,
-          heldBack: claimed?.heldBackConcepts ?? [],
           cli: o.cli ?? nodeCli(cliScript, configRoot),
           baselines,
           command,
@@ -1075,7 +1023,6 @@ export async function runUpdate(
       `- started by: the code-graph Stop/SubagentStop hook`,
       `- finished: ${new Date().toISOString()}`,
       `- concepts behind HEAD: ${originalConcepts.join(", ") || "(all)"}`,
-      ...heldBackLines,
       `- model: ${updateModelLabel(env)}`,
       `- permissions: ${UNATTENDED_PERMISSION_MODE}; file edits only under ${relative(configRoot, stagingDir)}/ and scribe.config.json; git diff|log|show only through \`${command} git\`, which refuses --output`,
       `- code-graph command: ${command}`,

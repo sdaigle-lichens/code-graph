@@ -143,3 +143,22 @@ describe("--install-staged: a SKILL.md changed since the draft was staged is nev
     assert.equal(readRel(root, ALPHA_REL), REVISED);
   });
 });
+
+describe("--install-staged refusal without a store", () => {
+  it("prints the stamp line alone and leaves the stale-draft record byte for byte", () => {
+    const before = readRel(root, ALPHA_REL);
+    stageSkill(staging, "alpha", REVISED);
+    const entry = { alpha: { path: ALPHA_REL, sha256: sha(before) } };
+    fs.writeFileSync(baselinePathFor(staging), JSON.stringify(entry, null, 2) + "\n");
+    writeRel(root, ALPHA_REL, before + "\nA hand edit.\n");
+    for (const f of ["graph.db", "graph.db-wal", "graph.db-shm"]) {
+      fs.rmSync(path.join(root, "scribe-output", f), { force: true });
+    }
+    const recordBefore = fs.readFileSync(baselinePathFor(staging), "utf8");
+    const r = install();
+    assert.equal(r.code, 1, text(r));
+    assert.match(text(r), / skills stamp alpha --bump minor$/m, text(r));
+    assert.doesNotMatch(text(r), / extract alpha$/m, "no store, so no extract line");
+    assert.equal(fs.readFileSync(baselinePathFor(staging), "utf8"), recordBefore, "the record is unchanged");
+  });
+});

@@ -22,6 +22,7 @@ import {
   refreshSkipReason,
   releaseLock,
   takeLock,
+  parseLock,
   type RefreshReport,
 } from "./skill-refresh.js";
 import { fromSnapshot } from "../fixture-snapshot.js";
@@ -563,7 +564,11 @@ describe("refresh-skills: lock", () => {
 
     const held = refreshJson();
     assert.equal(held.code, 0);
-    assert.equal(held.report.skipped, "another refresh-skills run holds the lock");
+    assert.equal(
+      held.report.skipped,
+      "another refresh-skills or update run holds the lock " +
+        "(held by pid 99999, a lock with no recorded kind or concepts (older code-graph))"
+    );
     assert.deepEqual(held.report.changed, ["guide"]);
     assert.deepEqual(held.report.results, []);
     assert.equal(bodyHash("guide"), before, "nothing applied under a live lock");
@@ -588,7 +593,7 @@ describe("refresh-skills: lock", () => {
     write("scribe-output/.refresh-skills.lock", "1"); // wrong place: ignored
     const lock = write("data/.refresh-skills.lock", "1");
 
-    assert.equal(refreshJson().report.skipped, "another refresh-skills run holds the lock");
+    assert.match(refreshJson().report.skipped ?? "", /holds the lock \(held by pid 1, /);
     fs.rmSync(lock);
     const { report } = refreshJson();
     assert.deepEqual(report.results, [{ concept: "guide", status: "refreshed" }]);
@@ -603,7 +608,7 @@ describe("refresh-skills: lock ownership", () => {
     const lock = path.join(tmp, ".refresh-skills.lock");
     const mine = takeLock(lock);
     assert.ok(mine);
-    assert.equal(fs.readFileSync(lock, "utf8"), mine);
+    assert.equal(parseLock(fs.readFileSync(lock, "utf8")).token, mine);
     assert.equal(takeLock(lock), null, "a live lock is not taken");
     releaseLock(lock, mine);
     assert.equal(fs.existsSync(lock), false);
@@ -618,7 +623,7 @@ describe("refresh-skills: lock ownership", () => {
     const second = takeLock(lock);
     assert.ok(second && second !== first);
     releaseLock(lock, first); // the first run finishes late
-    assert.equal(fs.readFileSync(lock, "utf8"), second, "the second run's lock is untouched");
+    assert.equal(parseLock(fs.readFileSync(lock, "utf8")).token, second, "the second run's lock is untouched");
     releaseLock(lock, second);
     assert.equal(fs.existsSync(lock), false);
   });
@@ -665,7 +670,7 @@ describe("refresh-skills: lock ownership", () => {
     fs.utimesSync(gate, staleDate(), staleDate());
     const mine = takeLock(lock);
     assert.ok(mine, "an old gate is removed and the stale lock is taken");
-    assert.equal(fs.readFileSync(lock, "utf8"), mine);
+    assert.equal(parseLock(fs.readFileSync(lock, "utf8")).token, mine);
     assert.equal(fs.existsSync(gate), false, "the gate is released");
     releaseLock(lock, mine);
     assert.deepEqual(fs.readdirSync(tmp), [], "no helper files left behind");

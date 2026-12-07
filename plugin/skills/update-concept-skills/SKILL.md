@@ -67,12 +67,9 @@ concept list (`create-concept-skills`) always ask the user; this mode never crea
   line (a session-started run, such as the Maestro scribe), claim and finish as above.
 - **Scope**: the concepts you were given (the hook passes the ones behind HEAD; the scribe passes the
   ones its task touched). Do not widen it to the whole list; the Stop hook catches the rest.
-- **What starts the hook's run**: a concept behind HEAD at a stop (at most one run per interval). A behind
-  concept that a branch checked out in another worktree is changing (its SKILL.md or a file under its
-  globs) is held back: it is not in your scope, so leave it alone; the runner installs nothing you stage
-  for it and drops that draft. The hook's message and report name it, and a later stop selects it once that
-  worktree is gone or merged. When every behind concept is held back, no run starts. A session's own run is
-  not filtered this way.
+- **What starts the hook's run**: a concept behind HEAD at a stop (at most one run per interval). While
+  another worktree's branch is unmerged the hook is paused and starts none. A session's own run is not
+  paused.
 - **Step 5 is not a stop.** Revisions, additions and removals are applied in step 6 without asking:
   - **Add** a concept for a directory of core code that no glob covers (a new top-level directory under
     a source root, not a single stray file): new `concepts.<key>` with `globs` and `skill`, a lean

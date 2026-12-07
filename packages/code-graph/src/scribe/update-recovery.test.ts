@@ -26,6 +26,7 @@ import {
   writeManifest,
   writeRel,
 } from "./update-fixture.js";
+import { parseLock } from "./skill-refresh.js";
 import {
   type ClaudeRun,
   type TriggerDeps,
@@ -82,7 +83,7 @@ function deps(over: TriggerDeps = {}): TriggerDeps {
   };
 }
 
-/** One start through the real trigger: the run holds the lock (its token is the lock's content). */
+/** One start through the real trigger: the run holds the lock (the lock records its token). */
 async function startRun(over: TriggerDeps = {}): Promise<UpdateLaunch> {
   const t = await maybeStartUpdate(root, deps(over));
   assert.equal(t.started, true, `expected a start, got: ${t.reason}`);
@@ -243,7 +244,11 @@ describe("the allowlist: the command the session is told to type matches its Bas
 describe("the refresh-skills lock is released after every ending of a run", () => {
   it("an incomplete run (claude exits 0 with no manifest) releases the lock and reports INCOMPLETE", async () => {
     const launch = await startRun();
-    assert.equal(fs.readFileSync(lockPath, "utf8"), launch.lockToken, "the lock is held while the run is live");
+    assert.equal(
+      parseLock(fs.readFileSync(lockPath, "utf8")).token,
+      launch.lockToken,
+      "the lock is held while the run is live"
+    );
     await runUpdate(launch.root, launch.lockToken, launch.concepts, {
       claude: async () => ({ code: 0, stdout: "", stderr: "" }),
       env: cleanEnv(),

@@ -232,8 +232,7 @@ export function refusedWriteIn(text: string): RefusedWrite | null {
 
 /**
  * Installs what the session staged. `inScope` are the concepts the run was started for; each must be in
- * the manifest. An entry for a `heldBack` concept is never installed or stamped: its draft is removed and
- * noted, which alone does not make the install incomplete.A `revised`/`created` target that changed since `baselines` was taken is not overwritten:
+ * the manifest. A `revised`/`created` target that changed since `baselines` was taken is not overwritten:
  * the concept is left to finish (`install`); one without an entry is installed and noted as unchecked.
  * Installs `revised`/`created` files, stamps them (`--bump minor` / `--bump initial`) and
  * the `stamp-only` ones (`--reviewed`), runs extract + apply on the installed ones when a store exists
@@ -245,8 +244,6 @@ export async function installStaged(o: {
   stagingDir: string;
   dbPath: string;
   inScope: string[];
-  /** Concepts the trigger left out for another worktree's branch: a manifest entry for one is skipped, its draft dropped. */
-  heldBack?: string[];
   cli: CliRun;
   /** The runner's in-memory stale-draft record (not re-read from disk, where writing it may have failed). */
   baselines: StagedBaselines;
@@ -290,15 +287,6 @@ export async function installStaged(o: {
   // graph refresh fails, so no concept whose extract or apply failed keeps a fresh stamp.
   const before = new Map<string, { rel: string; bytes: Buffer | null }>();
   for (const e of entries) {
-    if (o.heldBack?.includes(e.id)) {
-      notes.push(`${e.id} held back: staged draft not installed`);
-      try {
-        rmSync(join(o.stagingDir, e.id), { recursive: true, force: true });
-      } catch (err) {
-        notes.push(`${e.id}: its staged draft could not be removed: ${(err as Error).message}`);
-      }
-      continue;
-    }
     const why = e.reason ? `: ${e.reason}` : "";
     if (e.action === "failed") {
       failConcept(e.id, "revise", `the session could not revise it${why}`);

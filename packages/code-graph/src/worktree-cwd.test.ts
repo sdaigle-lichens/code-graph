@@ -229,6 +229,8 @@ describe("refresh-skills --hook in a linked worktree", () => {
 
   it("on the main checkout the hook refreshes a changed SKILL.md as before (control)", () => {
     appliedWithEditedSkill(main);
+    // The unmerged worktree branch would pause the hook (task 094), so the control runs without it.
+    git(main, "worktree", "remove", "--force", wt);
     const r = cli(plain, ["refresh-skills", "--hook"], { CLAUDE_PROJECT_DIR: main }, JSON.stringify({ cwd: main }));
     assert.equal(r.code, 0, r.stderr);
     assert.match(JSON.parse(r.stdout.trim()).systemMessage, /graph refreshed for c/);

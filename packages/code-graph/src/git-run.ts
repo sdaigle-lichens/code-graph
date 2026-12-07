@@ -1,5 +1,5 @@
 // The one git runner (Node builtins only, so the hook path stays graph-free): every synchronous git
-// call (install mode, state-ignore, the skills status report, worktree hold-back) and the update
+// call (install mode, state-ignore, the skills status report, worktree pause) and the update
 // commit's async spawn take their environment from `gitEnv`, so an inherited GIT_DIR / GIT_WORK_TREE /
 // GIT_INDEX_FILE (a git hook running us) never redirects `git -C <cwd>` to another repository.
 
