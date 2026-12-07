@@ -104,6 +104,7 @@ __export(maestro_epic_exports, {
   isValidPaneId: () => isValidPaneId,
   keysDir: () => keysDir,
   landingStops: () => landingStops,
+  lastScriptRefusal: () => lastScriptRefusal,
   launchCommandFor: () => launchCommandFor,
   linkTasks: () => linkTasks,
   listEpicSummaries: () => listEpicSummaries,
@@ -1626,6 +1627,12 @@ function mergeSlice(current, input) {
     const model = resolveWorkerModel({ version: 3, worker_model: input.slice.worker_model });
     if (model === void 0) delete next.worker_model;
     else next.worker_model = model;
+  } else if (input.sliceType === "worker-image") {
+    const image = input.slice.worker_image;
+    const apt = Array.isArray(image?.apt) ? image.apt : [];
+    const rust = typeof image?.rust === "string" && image.rust !== "" ? image.rust : void 0;
+    if (apt.length === 0 && rust === void 0) delete next.worker_image;
+    else next.worker_image = { ...apt.length ? { apt } : {}, ...rust !== void 0 ? { rust } : {} };
   } else if (input.sliceType === "worker-runtime") {
     const inManager = input.slice.approvals_in_manager;
     if (inManager === true) next.approvals_in_manager = true;
@@ -3910,22 +3917,64 @@ function withoutComments(text2, file) {
 }
 var CLI_NAME = ["maestro", "epic.cjs"].join("-");
 var SHIPPED_SCRIPT = /^(?:maestro-sandbox-allow\.cjs|maestro-install\.js)$/;
-function installedPluginScripts() {
-  try {
-    const record = JSON.parse(
-      import_node_fs20.default.readFileSync(import_node_path19.default.join(scriptBase.home, ".claude", "plugins", "installed_plugins.json"), "utf8")
-    );
-    const out = [];
-    for (const [key, entries] of Object.entries(record?.plugins ?? {})) {
-      if (!key.startsWith("maestro@") || !Array.isArray(entries)) continue;
-      for (const e of entries)
-        if (typeof e?.installPath === "string" && import_node_path19.default.isAbsolute(e.installPath))
-          out.push(import_node_path19.default.join(e.installPath, "scripts"));
-    }
-    return out;
-  } catch {
-    return [];
+function installedMaestro() {
+  const record = readJson3(import_node_path19.default.join(scriptBase.home, ".claude", "plugins", "installed_plugins.json"));
+  const out = [];
+  for (const [key, entries] of Object.entries(record?.plugins ?? {})) {
+    if (!key.startsWith("maestro@") || !Array.isArray(entries)) continue;
+    for (const e of entries)
+      if (typeof e?.installPath === "string" && import_node_path19.default.isAbsolute(e.installPath))
+        out.push({ marketplace: key.slice("maestro@".length), scripts: import_node_path19.default.join(e.installPath, "scripts") });
   }
+  return out;
+}
+function readJson3(file) {
+  try {
+    return JSON.parse(import_node_fs20.default.readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+}
+function installedPluginScripts() {
+  return installedMaestro().map((e) => e.scripts);
+}
+function sourceScriptFolders() {
+  const known = readJson3(import_node_path19.default.join(scriptBase.home, ".claude", "plugins", "known_marketplaces.json"));
+  const out = [];
+  for (const e of installedMaestro()) {
+    const src = known?.[e.marketplace]?.source;
+    if (src?.source === "directory" && typeof src.path === "string" && import_node_path19.default.isAbsolute(src.path))
+      out.push({ source: import_node_path19.default.join(src.path, "plugins", "maestro", "scripts"), cache: e.scripts });
+  }
+  return out;
+}
+function libsMatch(source, cache) {
+  let names2;
+  try {
+    names2 = import_node_fs20.default.readdirSync(import_node_path19.default.join(source, "lib"), { withFileTypes: true });
+  } catch {
+    return true;
+  }
+  try {
+    return names2.every(
+      (d) => d.isFile() && import_node_fs20.default.readFileSync(import_node_path19.default.join(source, "lib", d.name), "utf8") === import_node_fs20.default.readFileSync(import_node_path19.default.join(cache, "lib", d.name), "utf8")
+    );
+  } catch {
+    return false;
+  }
+}
+function sourceFolderTrust(name, text2, at) {
+  const here = realTarget(at, scriptBase.cwd, scriptBase.home);
+  for (const { source, cache } of sourceScriptFolders()) {
+    if (import_node_path19.default.join(realTarget(source, "/", ""), name) !== here) continue;
+    try {
+      if (import_node_fs20.default.readFileSync(import_node_path19.default.join(cache, name), "utf8") !== text2) return "differs";
+    } catch {
+      return "differs";
+    }
+    return libsMatch(source, cache) ? "ok" : "lib";
+  }
+  return null;
 }
 function realScriptPlaces(name) {
   const folders = installedPluginScripts();
@@ -3947,18 +3996,58 @@ function isRealShippedScript(name, text2, at) {
     } catch {
     }
   }
-  return false;
+  return at !== void 0 && sourceFolderTrust(name, text2, at) === "ok";
 }
+function untrustedBecause(name, text2, at) {
+  const places = realScriptPlaces(name);
+  const folders = [.../* @__PURE__ */ new Set([...places.map((p) => import_node_path19.default.dirname(p)), ...sourceScriptFolders().map((f) => f.source)])];
+  if (at !== void 0) {
+    const source = sourceFolderTrust(name, text2, at);
+    if (source === "lib")
+      return `it sits in the local marketplace's source folder and matches the installed plugin's ${name}, but a file in its lib folder differs from the installed plugin's lib`;
+    if (source === "differs")
+      return `it sits in the local marketplace's source folder but is not byte-identical to the installed plugin's ${name} (edited, or the source is ahead of the installed version: update the plugin)`;
+  }
+  const same = places.some((p) => {
+    try {
+      return import_node_fs20.default.readFileSync(p, "utf8") === text2;
+    } catch {
+      return false;
+    }
+  });
+  if (at !== void 0 && same)
+    return `it is byte-identical to the shipped ${name} but sits outside the trusted places (${folders.join(", ")})`;
+  return `it is not byte-identical to the shipped ${name} (the copy beside the guard, in the installed plugin's scripts folder, or in the marketplace source folder), and a file named like it is judged by its text`;
+}
+var scriptRefusal = null;
+var lastScriptRefusal = () => scriptRefusal;
 function judgeScriptFile(file, shell, depth, args = "") {
   if (depth > 4) return null;
   const text2 = readScript(file);
   if (text2 === null) return null;
   const name = baseName(file);
-  if ((EPIC_CLI.test(name) || SHIPPED_SCRIPT.test(name)) && (EPIC_CLI.test(name) ? isRealShippedScript(CLI_NAME, text2) : isRealShippedScript(name, text2, file)))
-    return null;
-  if (shell) return judgeShell(text2, text2.replace(/\\\n|[\\'"]/g, ""), depth + 1);
-  const code = withoutComments(text2, file);
-  return judgeProgram(code, code.replace(/\\\n|[\\'"]/g, ""), args);
+  const epicNamed = EPIC_CLI.test(name);
+  let why = null;
+  if (epicNamed || SHIPPED_SCRIPT.test(name)) {
+    if (epicNamed ? isRealShippedScript(CLI_NAME, text2) : isRealShippedScript(name, text2, file)) return null;
+    why = untrustedBecause(epicNamed ? CLI_NAME : name, text2, epicNamed ? void 0 : file);
+  }
+  let hit;
+  if (shell) hit = judgeShell(text2, text2.replace(/\\\n|[\\'"]/g, ""), depth + 1);
+  else {
+    const code = withoutComments(text2, file);
+    hit = judgeProgram(code, code.replace(/\\\n|[\\'"]/g, ""), args);
+  }
+  if (hit && scriptRefusal === null) {
+    const expanded = file === "~" || file.startsWith("~/") ? import_node_path19.default.join(scriptBase.home, file.slice(1)) : file;
+    const what = hit === "recorder" ? "names the recording hook or a record writer" : "runs the epic CLI's manager-only `approve` or `approval-escalate`";
+    scriptRefusal = {
+      file: import_node_path19.default.resolve(scriptBase.cwd, expanded),
+      hit,
+      check: `${why ? why + "; so " : ""}its text ${what}`
+    };
+  }
+  return hit;
 }
 var WRITES = /(?:^|[\s;&|(`])(?:rm|mv|cp|tee|touch|mkdir|rmdir|ln|install|dd|rsync|truncate|chmod|chown|sed|perl|python3?|node|ruby|sh|bash|zsh)(?=$|[\s;&|)`])|>/;
 function realTarget(file, cwd, home) {
@@ -4190,6 +4279,7 @@ function approvalGuardHit(toolName, toolInput, cwd, dirs) {
   if (typeof toolName !== "string") return null;
   scriptBase.cwd = cwd;
   scriptBase.home = dirs.home;
+  scriptRefusal = null;
   if (process.env.MAESTRO_WORKER_RUNTIME?.trim().toLowerCase() === "docker" && (toolName === "REPL" || SHELL_TOOLS.has(toolName)) && containerProtections(dirs).holds)
     return pathOnlyHit(toolName, input, dirs);
   if (toolName === "REPL") {
@@ -4298,8 +4388,9 @@ function renamedManagerHint(sessionName, epics) {
   const slug = epics.length === 1 ? epics[0].slug : "<slug>";
   return `This session is named "${sessionName}"; ${recorded}. If this session should manage ${epics.length === 1 ? "that epic" : "one of them"}, ask the user to confirm, then run \`maestro-epic.cjs set-manager ${slug}\` (a renamed manager must re-run it).`;
 }
-function approvalGuardReason(hit, note = "") {
-  return `Maestro approval guard: ${GUARD_REASONS[hit]}. Do not work around this.${note ? ` ${note}` : ""}`;
+function approvalGuardReason(hit, note = "", refusal = null) {
+  const why = refusal && refusal.hit === hit ? `the script ${refusal.file} was refused: ${refusal.check}. The guard reads a script an interpreter runs and judges its text; \`maestro-epic.cjs approve\` and \`approval-escalate\` stay the epic manager's, and a worker asks with \`approval-request\`` : GUARD_REASONS[hit];
+  return `Maestro approval guard: ${why}. Do not work around this.${note ? ` ${note}` : ""}`;
 }
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
@@ -4374,6 +4465,7 @@ function approvalGuardReason(hit, note = "") {
   isValidPaneId,
   keysDir,
   landingStops,
+  lastScriptRefusal,
   launchCommandFor,
   linkTasks,
   listEpicSummaries,

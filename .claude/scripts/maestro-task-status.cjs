@@ -653,7 +653,9 @@ function containerBaseCommit() {
 }
 
 function git(cwd, args) {
-  return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  // `244`: a file listing can pass the 1 MiB default.
+  const maxBuffer = 64 * 1024 * 1024;
+  return execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer, stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
 function branchExists(branch) {
@@ -837,6 +839,13 @@ function provisionWorktree({ sessionId, why, branch, wtPath, subject, pointerTas
     const topLevel = gitTopLevel(gitTry, projectDir);
     const inRepo = topLevel ? path.relative(topLevel, path.join(projectDir, rel)).split(path.sep).join("/") : rel;
     const onStart = gitTry(projectDir, ["cat-file", "-e", `${startPoint}:${inRepo}`]).ok;
+    if (!onStart && !fs.existsSync(path.join(projectDir, rel))) {
+      process.stdout.write(
+        `Maestro tasks: worker worktree for ${subject} REFUSED — ${rel} does not exist in ${projectDir}, and it is not committed on ${startPoint}. ` +
+          "Nothing was created. Check the task file's name.\n"
+      );
+      return;
+    }
     if (!onStart && !isIgnoredFile(gitTry, projectDir, rel)) {
       process.stdout.write(
         `Maestro tasks: worker worktree for ${subject} REFUSED — ${rel} is not committed on ${startPoint}, so a worktree started from it would not contain the task file. ` +
@@ -1040,6 +1049,13 @@ function finishPrepare({ branch, wtPath, subject, created, claudeDir, startedFro
       `Maestro tasks: worker worktree for ${subject} is NOT ready: git ignores ${rel}, and it could not be copied into ${wtPath} ` +
         `(it could not be written, or the branch checked out there does not ignore it). The worktree and branch ${branch} were left in place. ` +
         "Do not launch the worker; tell the user.\n"
+    );
+    return;
+  }
+  if (ignored.unlisted) {
+    process.stdout.write(
+      `Maestro tasks: worker worktree for ${subject} is NOT ready: git could not list the ignored .claude files, so none of the scripts, skills or settings were copied into ${wtPath}. ` +
+        `The worktree and branch ${branch} were left in place. Do not launch the worker; tell the user.\n`
     );
     return;
   }

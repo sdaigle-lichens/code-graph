@@ -175,15 +175,31 @@ function verifyCommandOf(root) {
   }
 }
 
+// `262`: the project's own `worker_image` setting (extra apt packages, a pinned Rust version), as written.
+function workerImageOf(root) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(root, ".claude", "maestro.json"), "utf8")).worker_image;
+  } catch {
+    return undefined;
+  }
+}
+
 function specFor(root, extraPackages) {
-  const { spec, missing } = rt.gatherImageSpec(root, {
-    verifyCommand: verifyCommandOf(root),
-    home: os.homedir(),
-    uid: process.getuid(),
-    gid: process.getgid(),
-    claudeVersion: claudeVersion(),
-    extraPackages,
-  });
+  let gathered;
+  try {
+    gathered = rt.gatherImageSpec(root, {
+      verifyCommand: verifyCommandOf(root),
+      workerImage: workerImageOf(root),
+      home: os.homedir(),
+      uid: process.getuid(),
+      gid: process.getgid(),
+      claudeVersion: claudeVersion(),
+      extraPackages,
+    });
+  } catch (e) {
+    return fail(e instanceof Error ? e.message : String(e));
+  }
+  const { spec, missing } = gathered;
   if (missing.length)
     fail(`these enabled plugins have no install on this host: ${missing.join(", ")}. Install them with /plugin first.`);
   return spec;
@@ -235,6 +251,7 @@ function currentTagOrNull() {
     if (!m) return null;
     const { spec, missing } = rt.gatherImageSpec(root, {
       verifyCommand: verifyCommandOf(root),
+      workerImage: workerImageOf(root),
       home: os.homedir(),
       uid: process.getuid(),
       gid: process.getgid(),

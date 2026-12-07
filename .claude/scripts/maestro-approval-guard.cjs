@@ -166,7 +166,9 @@ function renamedHint(p, epics) {
         : "";
       reason = epics.approvalGuardReason(
         hit,
-        [note, hit === "command" ? renamedHint(p, epics) : ""].filter(Boolean).join(" ")
+        [note, hit === "command" ? renamedHint(p, epics) : ""].filter(Boolean).join(" "),
+        // 260: a script judged by its text is named in the refusal, with the check that failed.
+        typeof epics.lastScriptRefusal === "function" ? epics.lastScriptRefusal() : null
       );
     }
   } catch (err) {

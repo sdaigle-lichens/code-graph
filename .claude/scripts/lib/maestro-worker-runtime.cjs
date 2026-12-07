@@ -193,7 +193,7 @@ var CONTAINER_USER = "worker";
 var CONTAINER_HOME = "/home/worker";
 var BASE_IMAGE = "node:22-bookworm-slim";
 var CONTAINER_PNPM_STORE = "/pnpm-store";
-var JUST_NPM_PACKAGE = "rust-just@1.40.0";
+var JUST_NPM_PACKAGE = "rust-just@1.59.0";
 var CONTAINER_APPROVALS_DIR = `${CONTAINER_HOME}/${APPROVALS_REL.split(import_node_path3.default.sep).join("/")}`;
 var READONLY_PATHS = [
   ".claude/settings.json",
@@ -622,6 +622,42 @@ function readWorkerToken(tokenPath) {
   if (!token) return { ok: false, message: tokenSetupMessage(tokenPath) };
   return { ok: true, token };
 }
+var APT_NAME = /^[a-z0-9][a-z0-9+.-]+$/;
+var RUST_VERSION = /^\d+\.\d+\.\d+$/;
+function parseWorkerImage(value) {
+  const empty = { ok: true, setting: { apt: [], rust: null } };
+  if (value === void 0 || value === null) return empty;
+  const fix = 'Fix `worker_image` in .claude/maestro.json, for example { "apt": ["jq"], "rust": "1.80.0" }.';
+  if (typeof value !== "object" || Array.isArray(value))
+    return { ok: false, message: `worker_image must be an object with optional "apt" and "rust" keys. ${fix}` };
+  const { apt, rust, ...rest } = value;
+  const unknownKeys = Object.keys(rest);
+  if (unknownKeys.length)
+    return { ok: false, message: `worker_image has an unknown key: ${unknownKeys.join(", ")}. ${fix}` };
+  const names = [];
+  if (apt !== void 0) {
+    if (!Array.isArray(apt))
+      return { ok: false, message: `worker_image.apt must be a list of Debian package names. ${fix}` };
+    for (const n of apt) {
+      if (typeof n !== "string" || !APT_NAME.test(n))
+        return {
+          ok: false,
+          message: `worker_image.apt entry ${JSON.stringify(n)} is not a plain Debian package name (lowercase letters, digits and + - . only, at least two characters). ${fix}`
+        };
+      names.push(n);
+    }
+  }
+  let rustVersion = null;
+  if (rust !== void 0 && rust !== null) {
+    if (typeof rust !== "string" || !RUST_VERSION.test(rust))
+      return {
+        ok: false,
+        message: `worker_image.rust ${JSON.stringify(rust)} is not an exact Rust version such as 1.80.0. ${fix}`
+      };
+    rustVersion = rust;
+  }
+  return { ok: true, setting: { apt: [...new Set(names)].sort(), rust: rustVersion } };
+}
 var EMPTY_TOOLCHAIN = {
   packageManager: null,
   playwright: null,
@@ -688,6 +724,13 @@ function detectToolchain(projectRoot, verifyCommand) {
     browsers: usable ? BROWSERS.filter((b) => browsers.has(b)) : [],
     apt: [...apt].sort(),
     just: ["justfile", "Justfile", ".justfile"].some((n) => import_node_fs3.default.existsSync(import_node_path3.default.join(projectRoot, n)))
+  };
+}
+function withWorkerImage(tc, setting) {
+  return {
+    ...tc,
+    ...setting.apt.length ? { extraApt: setting.apt } : {},
+    ...setting.rust ? { rust: setting.rust } : {}
   };
 }
 function packageManagerInstall(pm) {
@@ -773,7 +816,12 @@ function hookPackagesFor(roots, extra = {}) {
 }
 function toolchainOf(spec) {
   const t = spec.toolchain ?? EMPTY_TOOLCHAIN;
-  return { ...t, browsers: [...t.browsers].sort(), apt: [...t.apt].sort() };
+  return {
+    ...t,
+    browsers: [...t.browsers].sort(),
+    apt: [...t.apt].sort(),
+    ...t.extraApt ? { extraApt: [...t.extraApt].sort() } : {}
+  };
 }
 function imageTagInputs(spec) {
   return {
@@ -925,6 +973,8 @@ function readJsonFile(p) {
   }
 }
 function gatherImageSpec(projectRoot, g) {
+  const image = parseWorkerImage(g.workerImage);
+  if (!image.ok) throw new Error(image.message);
   const userPlugins = [
     ...new Set(enabledPluginIds(readJsonFile(import_node_path3.default.join(g.home, ".claude", "settings.json"))))
   ].sort();
@@ -958,7 +1008,7 @@ function gatherImageSpec(projectRoot, g) {
       plugins: pins,
       marketplaces,
       userPlugins: userPlugins.filter((id) => pins.some((p) => p.id === id)),
-      toolchain: detectToolchain(projectRoot, g.verifyCommand),
+      toolchain: withWorkerImage(detectToolchain(projectRoot, g.verifyCommand), image.setting),
       npmPackages: hookPackagesFor(
         [
           ...pins.flatMap((p) => [import_node_path3.default.join(p.installPath, "hooks"), import_node_path3.default.join(p.installPath, "scripts")]),
@@ -975,7 +1025,20 @@ function dockerfileFor(spec) {
   const pkgs = Object.entries(spec.npmPackages).sort(([a], [b]) => a.localeCompare(b)).map(([n, v]) => ` ${n}@${v}`).join("");
   const own = `${spec.uid}:${spec.gid}`;
   const tc = toolchainOf(spec);
-  const apt = ["git", "ca-certificates", "bash", "python3", ...tc.apt].join(" ");
+  const image = parseWorkerImage({
+    ...tc.extraApt ? { apt: tc.extraApt } : {},
+    ...tc.rust ? { rust: tc.rust } : {}
+  });
+  if (!image.ok) throw new Error(image.message);
+  const rustApt = image.setting.rust ? ["curl", "gcc", "libc6-dev"] : [];
+  const apt = [
+    .../* @__PURE__ */ new Set(["git", "ca-certificates", "bash", "python3", ...tc.apt, ...rustApt, ...image.setting.apt])
+  ].join(" ");
+  const rust = image.setting.rust ? [
+    "ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/cargo/bin:${PATH}",
+    `RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain ${image.setting.rust} \\`,
+    " && chmod -R a+rwX /usr/local/rustup /usr/local/cargo"
+  ] : [];
   const browsers = tc.playwright && tc.browsers.length ? [
     "ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright",
     `RUN npm exec --yes playwright@${tc.playwright} -- install --with-deps ${tc.browsers.join(" ")} \\`,
@@ -991,6 +1054,7 @@ function dockerfileFor(spec) {
     "ENV NODE_PATH=/usr/local/lib/node_modules",
     ...packageManagerInstall(tc.packageManager),
     ...tc.just ? [`RUN npm install -g ${JUST_NPM_PACKAGE} && npm cache clean --force`] : [],
+    ...rust,
     ...browsers,
     "# The container user takes the host user's uid/gid so files written in the repo stay theirs.",
     `RUN (userdel -r node || true) \\`,
