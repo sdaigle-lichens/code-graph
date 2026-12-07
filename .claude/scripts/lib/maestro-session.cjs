@@ -133,6 +133,7 @@ __export(maestro_session_exports, {
   foldRun: () => foldRun,
   formatExcludedProvision: () => formatExcludedProvision,
   formatIgnoredNotice: () => formatIgnoredNotice,
+  formatIgnoredTaskProvision: () => formatIgnoredTaskProvision,
   formatOverwriteRefusal: () => formatOverwriteRefusal,
   formatStampedContent: () => formatStampedContent,
   formatVerifyResult: () => formatVerifyResult,
@@ -162,6 +163,7 @@ __export(maestro_session_exports, {
   isFreeformBranch: () => isFreeformBranch,
   isGapReport: () => isGapReport,
   isGeneratedSessionName: () => isGeneratedSessionName,
+  isIgnoredFile: () => isIgnoredFile,
   isInMaestroRun: () => isInMaestroRun,
   isInterimStop: () => isInterimStop,
   isLinkedWorktree: () => isLinkedWorktree,
@@ -185,6 +187,7 @@ __export(maestro_session_exports, {
   listSessionIds: () => listSessionIds,
   locallyModifiedPaths: () => locallyModifiedPaths,
   locateSessions: () => locateSessions,
+  lockHolder: () => lockHolder,
   logChannelWriteAttempt: () => logChannelWriteAttempt,
   mainCheckoutRoot: () => mainCheckoutRoot,
   meetingDirFor: () => meetingDirFor,
@@ -227,6 +230,7 @@ __export(maestro_session_exports, {
   projectRootCandidates: () => projectRootCandidates,
   promptEntranceRole: () => promptEntranceRole,
   provisionExcludedDirs: () => provisionExcludedDirs,
+  provisionIgnoredTask: () => provisionIgnoredTask,
   reachableFromDefault: () => reachableFromDefault,
   readConsumed: () => readConsumed,
   readGlobalHandoff: () => readGlobalHandoff,
@@ -3953,6 +3957,74 @@ function provisionExcludedDirs(git, mainRoot, wtPath) {
   }
   return { copied, warned };
 }
+function isIgnoredFile(git, root, rel) {
+  return import_node_fs18.default.existsSync(import_node_path16.default.join(root, rel)) && git(root, ["check-ignore", "-q", "--", rel]).ok;
+}
+var SESSION_RUNTIME_ENTRIES = [
+  "scripts",
+  "skills",
+  "agents",
+  "commands",
+  "rules",
+  "hooks",
+  "handoffs",
+  "reports",
+  "output-styles",
+  "settings.json",
+  "CLAUDE.md"
+];
+function copyIgnored(git, mainRoot, wtPath, rel) {
+  const dest = import_node_path16.default.join(wtPath, rel);
+  if (import_node_fs18.default.existsSync(dest)) return "present";
+  try {
+    import_node_fs18.default.mkdirSync(import_node_path16.default.dirname(dest), { recursive: true });
+    import_node_fs18.default.cpSync(import_node_path16.default.join(mainRoot, rel), dest, { dereference: false });
+    if (git(wtPath, ["check-ignore", "-q", "--", rel]).ok) return "copied";
+  } catch {
+  }
+  try {
+    import_node_fs18.default.rmSync(dest, { force: true });
+  } catch {
+  }
+  return "failed";
+}
+function provisionIgnoredTask(git, mainRoot, wtPath, taskRel) {
+  if (!isIgnoredFile(git, mainRoot, taskRel)) return { task: "not-ignored", runtime: 0, warned: [] };
+  const task = copyIgnored(git, mainRoot, wtPath, taskRel);
+  let runtime = 0;
+  const warned = [];
+  const specs = SESSION_RUNTIME_ENTRIES.map((e) => `.claude/${e}`);
+  const listed = git(mainRoot, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", ...specs]);
+  for (const rel of listed.ok ? listed.out.split("\0").filter((p) => p !== "") : []) {
+    if (rel.split("/").includes("node_modules")) continue;
+    const result = copyIgnored(git, mainRoot, wtPath, rel);
+    if (result === "copied") runtime += 1;
+    else if (result === "failed") warned.push(rel);
+  }
+  return { task, runtime, warned };
+}
+function formatIgnoredTaskProvision(r, taskRel) {
+  const lines = [];
+  if (r.task === "copied") {
+    lines.push(
+      `Maestro tasks: copied the ignored task file ${taskRel} into the worktree (git ignores it, so it never reaches a commit; the main checkout's copy stays the record).`
+    );
+  }
+  if (r.runtime) {
+    lines.push(
+      `Maestro tasks: copied ${r.runtime} ignored .claude file(s) (scripts, skills, settings) the worker's session needs. Edits to them in the worktree are not kept.`
+    );
+  }
+  if (r.warned.length) {
+    const shown2 = r.warned.slice(0, 20).join(", ");
+    const more = r.warned.length > 20 ? `, and ${r.warned.length - 20} more` : "";
+    lines.push(
+      `Maestro tasks: NOT copied (could not be written, or git would not ignore the copy): ${shown2}${more}. The worker runs without them; tell the user before launching.`
+    );
+  }
+  return lines.length ? `${lines.join("\n")}
+` : "";
+}
 function formatExcludedProvision(r) {
   const lines = [];
   if (r.copied.length) {
@@ -4597,12 +4669,37 @@ function isNeverCommitPath(rel, prefix, settings) {
 function isAutoCommitPath(rel, prefix, settings) {
   return isConfigured(rel, prefix, settings, settings.autoCommitPaths) && !isNeverCommitPath(rel, prefix, settings);
 }
+function lockHolder(text2) {
+  if (!text2) return "";
+  let rec;
+  try {
+    rec = JSON.parse(text2);
+  } catch {
+    return "";
+  }
+  if (!rec || typeof rec !== "object" || Array.isArray(rec)) return "";
+  const { kind, concepts, startedAt, pid } = rec;
+  if (typeof kind !== "string" || typeof startedAt !== "string" || typeof pid !== "number") return "";
+  const named = Array.isArray(concepts) ? concepts.filter((c) => typeof c === "string") : [];
+  return `${kind}, pid ${pid}, started ${startedAt}${named.length ? `, concepts: ${named.join(", ")}` : ""}`;
+}
 function waitForLocks(input) {
   const held = () => input.files.filter((f) => input.exists(f));
   let current = held();
   if (!current.length) return { ok: true, waited: false };
+  const holders = () => current.map((f) => {
+    let text2;
+    try {
+      text2 = input.read?.(f);
+    } catch {
+      text2 = void 0;
+    }
+    const who = lockHolder(text2);
+    return who ? `${f} held by ${who}` : "";
+  }).filter(Boolean);
+  const named = holders();
   input.log(
-    `waiting up to ${input.timeoutSeconds}s for ${current.length} lock file(s) to be released: ${current.join(", ")}`
+    `waiting up to ${input.timeoutSeconds}s for ${current.length} lock file(s) to be released: ${current.join(", ")}` + (named.length ? ` (${named.join(" | ")})` : "")
   );
   const deadline = input.now() + input.timeoutSeconds * 1e3;
   while (current.length) {
@@ -5739,6 +5836,7 @@ function meetingNotice(meeting, agentType) {
   foldRun,
   formatExcludedProvision,
   formatIgnoredNotice,
+  formatIgnoredTaskProvision,
   formatOverwriteRefusal,
   formatStampedContent,
   formatVerifyResult,
@@ -5768,6 +5866,7 @@ function meetingNotice(meeting, agentType) {
   isFreeformBranch,
   isGapReport,
   isGeneratedSessionName,
+  isIgnoredFile,
   isInMaestroRun,
   isInterimStop,
   isLinkedWorktree,
@@ -5791,6 +5890,7 @@ function meetingNotice(meeting, agentType) {
   listSessionIds,
   locallyModifiedPaths,
   locateSessions,
+  lockHolder,
   logChannelWriteAttempt,
   mainCheckoutRoot,
   meetingDirFor,
@@ -5833,6 +5933,7 @@ function meetingNotice(meeting, agentType) {
   projectRootCandidates,
   promptEntranceRole,
   provisionExcludedDirs,
+  provisionIgnoredTask,
   reachableFromDefault,
   readConsumed,
   readGlobalHandoff,

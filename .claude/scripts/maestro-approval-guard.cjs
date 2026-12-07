@@ -113,6 +113,32 @@ function isManagerSession(p, epics) {
   );
 }
 
+// `241`: for a refused approve / approval-escalate, the renamed-manager hint: the epic the call's --task
+// names (every epic when it cannot tell), the recorded managers, and this session's stored name.
+function renamedHint(p, epics) {
+  try {
+    const lib = require("./lib/maestro-session.cjs");
+    const id = lib.resolveSessionId(p);
+    if (!id) return "";
+    const candidates = lib.projectRootCandidates([p.cwd, process.env.CLAUDE_PROJECT_DIR]);
+    const stored = candidates.map((c) => ({ c, name: lib.storedSessionName(path.join(c, ".claude"), id)?.name }));
+    const own = stored.find((s) => s.name);
+    if (!own) return "";
+    const text = String(p.tool_input?.command ?? p.tool_input?.code ?? "");
+    const task = /--task[=\s]+["']?([^\s"']+)/.exec(text)?.[1];
+    const root = own.c;
+    const slugs = epics.listEpics(root);
+    const named = task ? epics.epicOfTask(root, path.basename(task)) : null;
+    const list = (named ? [named] : slugs).map((slug) => {
+      const s = epics.readEpicState(root, slug);
+      return { slug, manager: s?.manager?.name ?? null, workers: (s?.workers ?? []).map((w) => w.name) };
+    });
+    return epics.renamedManagerHint(own.name, list);
+  } catch {
+    return "";
+  }
+}
+
 (async () => {
   let p = {};
   try {
@@ -138,7 +164,10 @@ function isManagerSession(p, epics) {
       const note = epics.isContainerWorker()
         ? epics.textChecksNote(p.tool_name, { home, approvals: epics.approvalsDir(home), keys: epics.keysDir(home) })
         : "";
-      reason = epics.approvalGuardReason(hit, note);
+      reason = epics.approvalGuardReason(
+        hit,
+        [note, hit === "command" ? renamedHint(p, epics) : ""].filter(Boolean).join(" ")
+      );
     }
   } catch (err) {
     // Fail closed only for a call that visibly names the records or the key.

@@ -296,8 +296,12 @@ var KNOWN_HOOK_PACKAGES = {
 function isContainerWorker(env = process.env) {
   return env[WORKER_RUNTIME_ENV]?.trim().toLowerCase() === "docker";
 }
-function refreshRuntimeWords(env = process.env) {
-  return isContainerWorker(env) ? "run `pnpm refresh:runtime` on the HOST, not in this container: `.claude/scripts` and `.claude/settings.json` are read-only here by design. Ask the user to run exactly `pnpm refresh:runtime` in their own terminal in this repository (the container's repo is the same folder), then continue" : "run `pnpm refresh:runtime` (a sandboxed agent hands the user `! pnpm refresh:runtime`)";
+function refreshRuntimeWords(env = process.env, worktree) {
+  if (!isContainerWorker(env))
+    return "run `pnpm refresh:runtime` (a sandboxed agent hands the user `! pnpm refresh:runtime`)";
+  const where = worktree?.trim();
+  const command = where ? `\`pnpm --dir ${where} refresh:runtime\`` : "`pnpm --dir <worktree> refresh:runtime` with <worktree> the absolute path `git rev-parse --show-toplevel` prints in this session";
+  return `run \`pnpm refresh:runtime\` on the HOST, not in this container: \`.claude/scripts\` and \`.claude/settings.json\` are read-only here by design. Ask once, when your plugin changes are complete and BEFORE the commit stop, for exactly ${command} (the user pastes it with the \`!\` prefix; never plain \`pnpm refresh:runtime\`, which would refresh the main checkout). Under manager approval send that request to the manager, who relays it; with no manager, ask the user in your own pane. Wait until it is said to have run, then re-run the parity test and the full verification, and only then send the commit request with the green result. A parity failure caused only by the missing refresh is never reported as a red suite`;
 }
 function shellQuote(value) {
   return `'${value.replace(/'/g, `'\\''`)}'`;

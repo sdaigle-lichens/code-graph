@@ -85,7 +85,9 @@
 //       the worktree's config.worktree, gitdir and commondir. The file is first SEEDED from the main
 //       checkout's .claude/settings.local.json (absent keys copied, existing keys and list entries kept,
 //       so the worker keeps the channel Edit rule); main's file is only read. Refuses, creating
-//       nothing, when the task file is not committed on the branch the worktree would start from. A
+//       nothing, when the task file is not committed on the branch the worktree would start from, unless
+//       git ignores it (`244`, an ignored-mode install): then the file, and the ignored .claude scripts,
+//       skills and settings the worker's session needs, are copied into the worktree with a notice. A
 //       sandbox-blocked `git worktree add` prints the `!` command and names this command to run again.
 //       The worker's session then starts with the worktree as its working folder; its `worktree` run
 //       adopts it (no second worktree). Any command run from such a session first leaves the
@@ -242,6 +244,9 @@ const {
   formatIgnoredNotice,
   provisionExcludedDirs,
   formatExcludedProvision,
+  isIgnoredFile,
+  provisionIgnoredTask,
+  formatIgnoredTaskProvision,
   settleInterimStops,
   interimSettleEntry,
   appendSessionLog,
@@ -753,7 +758,7 @@ function provisionWorktree({ sessionId, why, branch, wtPath, subject, pointerTas
   // `204`: `prepare` is the manager making a host worker's worktree BEFORE the worker's session exists:
   // no session is bound, a worktree that is already registered on the branch is simply confirmed.
   if (prepare && fs.existsSync(wtPath) && branchExists(branch) && isRegisteredWorktree(wtPath, branch)) {
-    finishPrepare({ branch, wtPath, subject, created: false, claudeDir });
+    finishPrepare({ branch, wtPath, subject, created: false, claudeDir, taskFile: pointerTask });
     return;
   }
   // `186`: in a worker container the launcher's bind mount already made the path, as an empty
@@ -825,15 +830,17 @@ function provisionWorktree({ sessionId, why, branch, wtPath, subject, pointerTas
   const fetchCmd = `! git -C ${shellQuote(projectDir)} fetch origin ${branch}`;
   const startPoint = pushed ? remoteRef : hostBase || (branchExists(def) ? def : `origin/${def}`);
   // `204`: the worker's session starts in the worktree, so the task file must already be committed on
-  // the branch the worktree starts from; otherwise `/maestro <task file>` finds nothing there.
+  // the branch the worktree starts from; otherwise `/maestro <task file>` finds nothing there. `244`:
+  // a file git ignores can never be committed, so `finishPrepare` copies it in instead.
   if (prepare) {
-    const rel = path.posix.join(".claude", "maestro-tasks", path.basename(pointerTask));
+    const rel = taskRelFor(pointerTask);
     const topLevel = gitTopLevel(gitTry, projectDir);
     const inRepo = topLevel ? path.relative(topLevel, path.join(projectDir, rel)).split(path.sep).join("/") : rel;
-    if (!gitTry(projectDir, ["cat-file", "-e", `${startPoint}:${inRepo}`]).ok) {
+    const onStart = gitTry(projectDir, ["cat-file", "-e", `${startPoint}:${inRepo}`]).ok;
+    if (!onStart && !isIgnoredFile(gitTry, projectDir, rel)) {
       process.stdout.write(
         `Maestro tasks: worker worktree for ${subject} REFUSED — ${rel} is not committed on ${startPoint}, so a worktree started from it would not contain the task file. ` +
-          `Nothing was created. Commit the task file on ${def} first, then run this again.\n`
+          `Nothing was created. Git does not ignore the file, so it is not copied. Commit the task file on ${def} first, then run this again.\n`
       );
       return;
     }
@@ -906,7 +913,8 @@ function provisionWorktree({ sessionId, why, branch, wtPath, subject, pointerTas
   }
 
   if (prepare) {
-    finishPrepare({ branch, wtPath, subject, created: true, claudeDir, startedFrom, excludedNotice });
+    const prepared = { branch, wtPath, subject, claudeDir, startedFrom, excludedNotice };
+    finishPrepare({ ...prepared, created: true, taskFile: pointerTask });
     return;
   }
 
@@ -932,6 +940,11 @@ function copyProjectConfig(claudeDir, wtPath) {
     fs.mkdirSync(path.dirname(wtCfg), { recursive: true });
     fs.copyFileSync(mainCfg, wtCfg);
   }
+}
+
+// A task file's path below the project, as the worker's launch command names it.
+function taskRelFor(filename) {
+  return path.posix.join(".claude", "maestro-tasks", path.basename(filename));
 }
 
 // `204`: the sandbox grant for a task worktree (claude-tools "Task worktree commits"), as the
@@ -1017,8 +1030,19 @@ function writeWorktreeGrant(wtPath, branch) {
 }
 
 // `204`: the end of `worker-worktree`: confirm the worktree, write its grant, say where to launch from.
-function finishPrepare({ branch, wtPath, subject, created, claudeDir, startedFrom, excludedNotice }) {
+function finishPrepare({ branch, wtPath, subject, created, claudeDir, startedFrom, excludedNotice, taskFile }) {
   copyProjectConfig(claudeDir, wtPath);
+  // `244`: also on a re-run, so a worktree the user made with the `!` command gets the files too.
+  const rel = taskRelFor(taskFile);
+  const ignored = provisionIgnoredTask(gitTry, projectDir, wtPath, rel);
+  if (ignored.task === "failed") {
+    process.stdout.write(
+      `Maestro tasks: worker worktree for ${subject} is NOT ready: git ignores ${rel}, and it could not be copied into ${wtPath} ` +
+        `(it could not be written, or the branch checked out there does not ignore it). The worktree and branch ${branch} were left in place. ` +
+        "Do not launch the worker; tell the user.\n"
+    );
+    return;
+  }
   const written = writeWorktreeGrant(wtPath, branch);
   let out =
     `Maestro tasks: worker worktree for ${subject} is ready${created ? "" : " (it already existed on its branch; nothing was recreated)"}.\n` +
@@ -1039,6 +1063,7 @@ function finishPrepare({ branch, wtPath, subject, created, claudeDir, startedFro
     "  Start the worker's claude session with the worktree as its working folder: its orchestrator adopts this worktree and creates no other. " +
     "The grant is loaded when the session starts, so launch only now, not before.\n";
   process.stdout.write(out);
+  process.stdout.write(formatIgnoredTaskProvision(ignored, rel));
   if (excludedNotice) process.stdout.write(excludedNotice);
   // `220`: the Docker launcher's prepare step runs only when its own in-container install follows, so
   // the host-only "ask the user to run ! pnpm install" block would be wrong here.
@@ -1672,6 +1697,7 @@ function mergeWorktreeTask(arg) {
     files: settings.lockFiles.map((f) => path.join(projectDir, f)),
     timeoutSeconds: settings.lockTimeoutSeconds,
     exists: (f) => fs.existsSync(f),
+    read: (f) => fs.readFileSync(f, "utf8"),
     now: () => Date.now(),
     sleep: sleepMs,
     log: say,
