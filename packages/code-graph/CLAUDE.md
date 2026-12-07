@@ -228,7 +228,8 @@ write to stdout, which would crash a host process) and `extract.ts` / `catalog.t
   tsconfig for the process life; long-lived callers use `clearProjectCache()`.
 - `refresh-skills` uses `isConceptApplied` (`scribe/enrich.ts`, shared with drift, apply and the enrich
   roll-up). Its lock is owner-checked: `takeLock` returns a token, takes a stale lock over by atomic
-  rename; `releaseLock` removes only its own. `EXIT_RENAMES_DEFERRED` lives in `scribe/exit-codes.ts`
+  rename; `releaseLock` removes only its own. The lock file is JSON `{ token, kind, concepts, startedAt, pid }`
+  (`parseLock`; a bare pre-0.3.62 token is still read); every held-lock message names that holder (`lockHeldReason`). `EXIT_RENAMES_DEFERRED` lives in `scribe/exit-codes.ts`
   so `apply.ts` never imports `skill-refresh.ts`.
 - Edits to `extract.ts` change `contentHash`; drift shows "changed" until `apply` runs.
 - A repo-level `skills stamp` without `--bump` **refuses** (exit 1, nothing written) when a

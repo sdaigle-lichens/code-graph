@@ -19,8 +19,6 @@ export const STATE_IGNORE_HEADER = "# code-graph: runner state, never committed 
 export const UNTRACK_NOTICE_FILE = ".update-skills.tracked";
 /** The HEAD at which the hook last asked for a decision on deferred renames. */
 export const RENAME_NOTICE_FILE = ".refresh-skills.renames";
-/** The HEAD at which the hook last said that every concept behind HEAD is held back for another worktree. */
-export const HELD_NOTICE_FILE = ".update-skills.held";
 /** The HEAD at which the hook last said that the unattended update was skipped because claude is not logged in. */
 export const LOGIN_NOTICE_FILE = ".update-skills.login";
 
@@ -41,7 +39,6 @@ export function stateIgnorePatterns(dbName: string = "graph.db"): string[] {
     `/${BASELINE_FILE}`,
     `/${UNTRACK_NOTICE_FILE}`,
     `/${RENAME_NOTICE_FILE}`,
-    `/${HELD_NOTICE_FILE}`,
     `/${LOGIN_NOTICE_FILE}`,
     "/.refresh-skills.lock*",
     "/update-staging/",
@@ -59,7 +56,6 @@ const ROOT_STATE_PATTERNS = [
   `/${BASELINE_FILE}`,
   `/${UNTRACK_NOTICE_FILE}`,
   `/${RENAME_NOTICE_FILE}`,
-  `/${HELD_NOTICE_FILE}`,
   `/${LOGIN_NOTICE_FILE}`,
   "/.refresh-skills.lock",
   "/ambiguous-renames.json",

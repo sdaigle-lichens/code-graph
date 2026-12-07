@@ -343,7 +343,8 @@ program
   .option(
     "--hook",
     "Claude Code hook mode: read the hook payload on stdin, refresh, start an unattended update-concept-skills " +
-      "run when concept skills are behind HEAD, print only a systemMessage JSON, exit 0"
+      "run when concept skills are behind HEAD (neither while another worktree's branch is unmerged), " +
+      "print only a systemMessage JSON, exit 0"
   )
   .option("--json", "print the report as JSON")
   .option(
@@ -471,11 +472,20 @@ program
         // A session in a linked worktree: its own scribe step owns that branch's concept skills and main
         // catches up after the merge. No refresh, no update run, no output, nothing written anywhere.
         if (inLinkedWorktree(cwd)) return;
+        // Task worktrees with unmerged branches: a run here would collide with their merge. Say so, write nothing.
+        const { pausedHookLine } = await import("./scribe/worktree-pause.js");
+        const paused = pausedHookLine(cwd);
+        if (paused) {
+          console.log(JSON.stringify({ systemMessage: paused }));
+          return;
+        }
         const { noticesAllowed } = await import("./scribe/hook-notice.js");
         const allowed = noticesAllowed(stdin);
         const lines: string[] = [];
         try {
-          const message = hookMessage(gateRenameNotice(await refreshSkills(cwd), cwd, allowed));
+          const message = hookMessage(
+            gateRenameNotice(await refreshSkills(cwd, process.argv[1], "hook refresh"), cwd, allowed)
+          );
           if (message) lines.push(message);
         } catch (err) {
           lines.push(`code-graph: refresh-skills failed: ${(err as Error).message}`);

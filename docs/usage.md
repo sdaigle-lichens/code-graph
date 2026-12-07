@@ -176,6 +176,12 @@ Runs `extract` then `apply --defer-renames` for every concept whose SKILL.md dif
 applied to the store (its `docs/<concept>::skill` row). A concept never applied is left to
 `add-concept`. Exit codes: 1 if any concept failed, 10 if any was deferred, 3 if the store was written by a newer code-graph (left unchanged), else 0. A lock file
 `.refresh-skills.lock` next to `graph.db` stops two runs at once; a lock older than 120 s is taken over.
+Since 0.3.62 the lock records its holder, as JSON: the token, the kind of run (`hook refresh`,
+`manual refresh`, `unattended update runner` or `session claim`), the concepts, the start time and the pid.
+Every message about a held lock names it, for example
+`held by unattended update runner, pid 4242, started 2026-01-05T10:00:00.000Z, concepts: scribe-pipeline`
+(the `refresh-skills` skip reason, and the `update run not claimed:` line and `--json` `reason` of exit 14).
+An older lock file holding only a token is still read, taken over when stale and released.
 
 The plugin runs `refresh-skills --hook` on **Stop** and **SubagentStop** (`plugin/hooks/hooks.json`,
 timeout 120 s), so the "extract + apply after a SKILL.md" rule no longer depends on an agent
@@ -191,10 +197,27 @@ someone applies it, but the hook asks only once per HEAD, and only a stop somebo
 **Notices for a person**); `refresh-skills` run by hand names it every time. Measured on a copy of a 16-concept repo (0.3.30): 0.07 s with no change,
 about 15 s to refresh 11 concepts (about 1.4 s per concept).
 
-**Notices for a person (0.3.52).** Four hook messages are meant for you: the rename question above, the
-command that untracks state files, since 0.3.55 the concepts held back when they leave no update run to
-start, and the skip of a run whose claude is not logged in (all below). Each is shown at most **once per HEAD** (a later stop at a new commit may show it again;
-the records are `.refresh-skills.renames`, `.update-skills.tracked` and `.update-skills.held` beside the
+**Paused while a task branch is unmerged (0.3.62).** When the checkout the hook runs in has another
+worktree whose branch is not merged into the current HEAD, the hook starts neither the refresh nor the
+unattended update and writes nothing (no SKILL.md, `.ast.json`, store, state record or commit). It prints
+one line at every such stop, SubagentStop included:
+
+```
+code-graph: automatic skill refresh and update paused, nothing written: unmerged worktree branch(es) task-094 (/path/to/repo-task-094). Merge the branch or remove its worktree (git worktree remove <path>) to resume.
+```
+
+A worktree whose branch is already merged (or has no commit of its own) does not pause, nor does a
+prunable worktree or a detached one, except during a rebase, when the rebased branch counts. A
+squash-merged branch is not an ancestor of HEAD, so it pauses until its worktree is removed. A worktree on a branch
+with unrelated history (a `gh-pages` checkout, say) pauses the hook too, until that worktree is removed. A failing git
+command pauses nothing. The next stop after the last such branch is merged or removed behaves as usual,
+including the announcement of a finished run and the other notices a paused stop did not show. Commands you
+run (`extract`, `apply`, `skills stamp`, `refresh-skills` without `--hook`, `--claim-update`) are never
+paused. A background run already started is not stopped and may still commit.
+
+**Notices for a person (0.3.52).** Three hook messages are meant for you: the rename question above, the
+command that untracks state files, and the skip of a run whose claude is not logged in (all below). Each is shown at most **once per HEAD** (a later stop at a new commit may show it again;
+the records are `.refresh-skills.renames`, `.update-skills.tracked` and `.update-skills.login` beside the
 lock) and never at a stop nobody can answer: a **SubagentStop**; a hook input with an `agent_id` (a
 subagent) or `permission_mode: "dontAsk"`; an unattended update run; or a non-interactive session
 (`CLAUDE_CODE_SESSION_ATTENDED=0`, or a `CLAUDE_CODE_ENTRYPOINT` starting `sdk-`, as for `claude -p`; Claude
@@ -254,6 +277,7 @@ The run writes its report to `scribe-output/update-skills-report.md` (next to
 `graph.db`); the next stop after it ends announces it once, naming the commit the run made or why its result
 was left uncommitted (see "The commit" below). No run starts when:
 
+- a worktree branch is unmerged (the whole hook is paused, above);
 - the refresh-skills lock is held (the background run holds it, with a heartbeat, until it ends);
 - another update run, hook- or session-started, has not finished (an unfinished run older than 2 h is
   treated as dead);
@@ -261,8 +285,7 @@ was left uncommitted (see "The commit" below). No run starts when:
   or `refresh-skills --hook --update-interval <minutes>`);
 - HEAD is the one already checked, the repo is not a git repository, or `claude` is not on `PATH`;
 - `CODE_GRAPH_AUTO_UPDATE=0` (also `false`, `off`, `no`), or the hook runs inside an unattended run
-  (`CODE_GRAPH_UNATTENDED=1`);
-- every concept behind HEAD is held back for another worktree (below).
+  (`CODE_GRAPH_UNATTENDED=1`).
 
 **`claude` is not logged in.** A hook-started run whose `claude -p` exits non-zero with the short output
 `Not logged in` (a Docker worker, a machine never logged in) ends as a **skip**, not an incomplete run: the
@@ -275,34 +298,6 @@ logged in, with the fixes (log in, `claude setup-token` for a container, or `COD
 most once per HEAD (record `.update-skills.login`, never at a SubagentStop). The minimum interval still
 counts from the skipped run's start. A missing `claude` CLI, a linked worktree and a session's own run
 behave as before.
-
-**Held back for another worktree (0.3.55).** Before a hook-started run claims its concepts, the hook lists
-the repository's worktrees (`git worktree list --porcelain`, read-only). For every other worktree with a
-branch checked out, it takes the files that branch changed since its merge base with HEAD
-(`git diff --name-only HEAD...<branch>`). A behind concept whose SKILL.md or globs (matched by git, as for
-"behind HEAD") one of them matches is left out of the run: revising it here would conflict with that branch at
-merge time. The hook's message and the run's report each carry one line per held-back concept:
-
-```
-scribe-pipeline held back: task-085 (../code-graph-task-085) changes it
-```
-
-The path is relative to the project root; several branches are named on the same line. When every behind
-concept is held back, no run starts and nothing is claimed: the hook prints those lines as a notice for a
-person (above), once per HEAD and never at a SubagentStop (recorded in `.update-skills.held`), and
-`.update-skills.head` is not written, so a later stop asks again. Once the
-worktree is removed, or the branch no longer differs, the concept is selected. After a merge it is still
-behind, since the branch's `last-update` commit does not have the other side's commits as ancestors, so the
-next run picks those changes up on the merged skill. Only committed changes on a checked-out branch count: a
-plain local branch, a detached or prunable worktree, the current worktree and a branch with no merge base
-hold nothing back. A failing git command holds nothing back for what it was asked about and adds one
-`worktree check:` line to the hook message and the report; it never stops the trigger. "Other worktree"
-includes the main checkout when the stop happens in a task worktree. A session's own run
-(`--claim-update`) and the commands you type are not affected.
-
-The run's install skips a manifest entry for a concept held back when the run was claimed: nothing is
-installed or stamped for it, its staged draft is removed, and the report says
-`<concept> held back: staged draft not installed`. That alone does not make the run incomplete.
 
 Before it starts `claude`, the runner checks each concept behind HEAD with plain git (no model): when
 every commit since its `last-update` that touched the concept's mapped files also touched its SKILL.md,
@@ -378,7 +373,7 @@ files, so a run's commit never starts the next run.
 
 **State files stay out of git.** code-graph writes a `.gitignore` in the directory that holds its state
 (next to `graph.db`) listing `.update-skills.head`, `.update-skills.json`, `.update-skills.baseline.json`, `.refresh-skills.lock*`,
-`.update-skills.tracked`, `.refresh-skills.renames`, `.update-skills.held`, `update-staging/`, `update-skills-report.md`, `ambiguous-renames.json`,
+`.update-skills.tracked`, `.refresh-skills.renames`, `update-staging/`, `update-skills-report.md`, `ambiguous-renames.json`,
 `deleted/` and `graph.db*`. It is created when missing and only appended to; your own lines are kept. The
 folder itself stays tracked, so `.ast.json` and `.enriched.json` can be committed. The new `.gitignore` goes
 into the next run's commit when code-graph's lines for that directory are its only change and you have
@@ -386,7 +381,7 @@ nothing staged for it (a staged change or removal is left as you staged it). If 
 project root, the state files live there and the lines are appended to the project's own root `.gitignore`.
 In the root, where any other name may be yours, only the runner's own file names count as state files
 (`.update-skills.head`, `.update-skills.json`, `.update-skills.baseline.json`, `.update-skills.tracked`,
-`.refresh-skills.renames`, `.update-skills.held`, `.refresh-skills.lock`,
+`.refresh-skills.renames`, `.refresh-skills.lock`,
 `ambiguous-renames.json`, `update-skills-report.md`): no directory and not `graph.db*`, which you ignore
 yourself.
 

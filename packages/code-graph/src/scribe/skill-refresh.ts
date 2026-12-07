@@ -35,6 +35,19 @@ export const HOOK_TIMEOUT_SECONDS = 120;
 /** The per-store lock, next to graph.db; shared with the update-concept-skills trigger (`update-run.ts`). */
 export const LOCK_FILE = ".refresh-skills.lock";
 
+/** What kind of run holds the lock. */
+export type LockKind = "hook refresh" | "manual refresh" | "unattended update runner" | "session claim";
+
+/** What the lock file records beside its ownership token. */
+export type LockHolder = {
+  kind: LockKind;
+  /** `[]` = none named (for an update run: every concept behind HEAD). */
+  concepts: string[];
+  /** ISO 8601. */
+  startedAt: string;
+  pid: number;
+};
+
 export type ChangedSkill = { concept: string; skillPath: string };
 
 export type RefreshOutcome =
@@ -91,8 +104,61 @@ function lockAge(path: string): number {
 }
 
 /**
- * Takes the per-store lock. Returns an ownership token (also the lock file's content) or null when
- * a live run holds it.
+ * The ownership token and holder in a lock file's content: one JSON object `{ token, kind, concepts,
+ * startedAt, pid }`. Content that is not that is a lock written by an older version, whose whole content
+ * is the token (`<pid>-<random>`) and which records no holder.
+ */
+export function parseLock(content: string): { token: string; holder: LockHolder | null } {
+  try {
+    const { token, ...holder } = JSON.parse(content) as LockHolder & { token?: unknown };
+    if (typeof token === "string" && typeof holder.kind === "string" && Array.isArray(holder.concepts)) {
+      return { token, holder };
+    }
+  } catch {
+    // an older version's bare token
+  }
+  return { token: content, holder: null };
+}
+
+/** Who holds the lock at `lockPath`. Never throws. */
+function describeLockHolder(lockPath: string): string {
+  let content: string;
+  try {
+    content = readFileSync(lockPath, "utf-8");
+  } catch {
+    return "holder unknown: the lock file could not be read";
+  }
+  const { token, holder } = parseLock(content);
+  if (!holder) {
+    const pid = /^(\d+)(-|\s*$)/.exec(token)?.[1];
+    return `held by ${pid ? `pid ${pid}` : "an unknown process"}, a lock with no recorded kind or concepts (older code-graph)`;
+  }
+  const concepts = holder.concepts.length > 0 ? `, concepts: ${holder.concepts.join(", ")}` : "";
+  return `held by ${holder.kind}, pid ${holder.pid}, started ${holder.startedAt}${concepts}`;
+}
+
+/** The one message for a lock someone else holds, naming the holder. */
+export function lockHeldReason(lockPath: string): string {
+  return `another refresh-skills or update run holds the lock (${describeLockHolder(lockPath)})`;
+}
+
+/**
+ * Records this process as the holder's pid when `token` owns the lock: the detached update runner takes
+ * over a lock the hook process claimed for it. A lock with no holder, or another's, is left as it is.
+ */
+export function adoptLock(lockPath: string, token: string): void {
+  try {
+    const lock = parseLock(readFileSync(lockPath, "utf-8"));
+    if (lock.token !== token || !lock.holder) return;
+    replaceLock(lockPath, token, JSON.stringify({ token, ...lock.holder, pid: process.pid }));
+  } catch {
+    // lock gone or unwritable: it keeps the claiming process's pid
+  }
+}
+
+/**
+ * Takes the per-store lock, recording `what` holds it. Returns an ownership token (`parseLock` reads it
+ * back from the file) or null when a live run holds it.
  *
  * A stale lock (older than the hook timeout) is replaced in place, never moved away: moving it first left
  * `lockPath` empty for a moment, and a third racer's first create() could take that slot, so two racers
@@ -100,11 +166,15 @@ function lockAge(path: string): number {
  * with wx): only the gate holder re-checks the age and replaces the stale file, with a rename over it (atomic),
  * so the slot is never empty while a takeover runs. Takers that lose the gate return null.
  */
-export function takeLock(lockPath: string): string | null {
+export function takeLock(
+  lockPath: string,
+  what: Pick<LockHolder, "kind" | "concepts"> = { kind: "manual refresh", concepts: [] }
+): string | null {
   const token = `${process.pid}-${randomBytes(6).toString("hex")}`;
+  const content = JSON.stringify({ token, ...what, startedAt: new Date().toISOString(), pid: process.pid });
   const create = (): boolean => {
     try {
-      writeFileSync(lockPath, token, { flag: "wx" });
+      writeFileSync(lockPath, content, { flag: "wx" });
       return true;
     } catch {
       return false;
@@ -121,7 +191,7 @@ export function takeLock(lockPath: string): string | null {
       const again = lockAgeOrNull(lockPath); // re-checked under the gate: an earlier takeover may have replaced it
       if (again === null) return create() ? token : null;
       if (again < HOOK_TIMEOUT_SECONDS * 1000) return null;
-      replaceLock(lockPath, token);
+      replaceLock(lockPath, token, content);
       return token;
     } finally {
       rmSync(gate, { force: true });
@@ -156,10 +226,10 @@ function takeGate(gate: string, token: string): boolean {
   return attempt();
 }
 
-/** Replaces the stale lock's content with `token` in one rename, so the lock path never holds a half-written file. */
-function replaceLock(lockPath: string, token: string): void {
+/** Replaces the lock's content in one rename, so the lock path never holds a half-written file. */
+function replaceLock(lockPath: string, token: string, content: string): void {
   const staging = `${lockPath}.new.${token}`;
-  writeFileSync(staging, token);
+  writeFileSync(staging, content);
   try {
     renameSync(staging, lockPath);
   } catch (err) {
@@ -181,7 +251,7 @@ export function releaseLock(lockPath: string, token: string): void {
     return; // already gone
   }
   try {
-    if (readFileSync(mine, "utf-8") !== token) {
+    if (parseLock(readFileSync(mine, "utf-8")).token !== token) {
       try {
         linkSync(mine, lockPath);
       } catch {
@@ -212,7 +282,11 @@ function runCli(cliScript: string, args: string[], cwd: string) {
  * Detect changed SKILL.md files under the config found from `cwd` and refresh each concept.
  * Never throws for an expected condition: a missing config, store or tsconfig is `skipped`.
  */
-export async function refreshSkills(cwd: string, cliScript: string = process.argv[1] ?? ""): Promise<RefreshReport> {
+export async function refreshSkills(
+  cwd: string,
+  cliScript: string = process.argv[1] ?? "",
+  kind: "hook refresh" | "manual refresh" = "manual refresh"
+): Promise<RefreshReport> {
   const started = Date.now();
   const done = (r: Omit<RefreshReport, "ms">): RefreshReport => ({ ...r, ms: Date.now() - started });
 
@@ -234,10 +308,10 @@ export async function refreshSkills(cwd: string, cliScript: string = process.arg
 
   const lockPath = join(dirname(dbPath), LOCK_FILE);
   ensureStateIgnore(dirname(dbPath), basename(dbPath));
-  const lockToken = takeLock(lockPath);
+  const lockToken = takeLock(lockPath, { kind, concepts: changed.map((c) => c.concept) });
   if (!lockToken) {
     return done({
-      skipped: "another refresh-skills run holds the lock",
+      skipped: lockHeldReason(lockPath),
       changed: changed.map((c) => c.concept),
       results: [],
     });

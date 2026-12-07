@@ -29,7 +29,7 @@ import {
   updateHookMessage,
 } from "./update-run.js";
 import { refusedWriteIn, stagingDirFor } from "./update-staging.js";
-import { HOOK_TIMEOUT_SECONDS, LOCK_FILE, releaseLock, takeLock } from "./skill-refresh.js";
+import { HOOK_TIMEOUT_SECONDS, LOCK_FILE, parseLock, releaseLock, takeLock } from "./skill-refresh.js";
 import { EXIT_UPDATE_NOT_CLAIMED } from "./exit-codes.js";
 import {
   DIST,
@@ -68,7 +68,7 @@ beforeEach(() => {
     "scribe.config.json",
     JSON.stringify({ project: "t", concepts: { alpha: { globs: ["src/alpha/**"] }, beta: { globs: ["src/beta/**"] } } })
   );
-  // A repository with no commit: the trigger's worktree check asks git, the head stays injected.
+  // A repository with no commit: git can be asked about it, the head stays injected.
   git(root, "init", "-q");
   clock = Date.now();
   launches = [];
@@ -116,7 +116,11 @@ describe("Stop hook trigger: when a run starts", () => {
     assert.equal(launch.root, root);
     assert.equal(launch.stateDir, stateDir);
     assert.equal(launch.cliScript, DIST);
-    assert.equal(fs.readFileSync(lockPath, "utf8"), launch.lockToken, "the lock holds the runner's token");
+    assert.equal(
+      parseLock(fs.readFileSync(lockPath, "utf8")).token,
+      launch.lockToken,
+      "the lock holds the runner's token"
+    );
     assert.deepEqual(stateOf(root), { startedAt: clock, by: "hook", concepts: ["alpha"] });
     assert.equal(t.reportPath, "scribe-output/update-skills-report.md");
   });
@@ -161,7 +165,7 @@ describe("Stop hook trigger: when a run starts", () => {
     assert.equal(t.started, false);
     assert.match(t.reason ?? "", /holds the lock/);
     assert.equal(launches.length, 0);
-    assert.equal(fs.readFileSync(lockPath, "utf8"), token);
+    assert.equal(parseLock(fs.readFileSync(lockPath, "utf8")).token, token);
     assert.equal(readUpdateState(stateDir), null, "no claim was recorded");
   });
 
@@ -331,7 +335,11 @@ describe("interval and the session claim", () => {
     assert.match(fin.stdout, /no unfinished session run/);
     assert.deepEqual(readUpdateState(stateDir), before, "the hook run is still unfinished");
     assert.equal(fs.readFileSync(reportPath, "utf8"), "previous report\n", "the report is untouched");
-    assert.equal(fs.readFileSync(lockPath, "utf8"), launch.lockToken, "the runner still holds the lock");
+    assert.equal(
+      parseLock(fs.readFileSync(lockPath, "utf8")).token,
+      launch.lockToken,
+      "the runner still holds the lock"
+    );
   });
 });
 
