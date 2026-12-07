@@ -143,6 +143,16 @@
       "approvals_in_manager": false,
       "code_mode": false,
       "finished_at": "2026-12-02T13:18:10.487Z"
+    },
+    {
+      "name": "concept-skills-auto-update-094",
+      "task": "094-pause-code-graph-s-automatic-skill-refresh-while-task-worktrees-have-unmerged-branches-and-make-the-refresh-lock-say-who-holds-it.md",
+      "pane": "w2:p18",
+      "added_at": "2026-12-07T00:29:49.360Z",
+      "runtime": "host",
+      "manager_approval": false,
+      "approvals_in_manager": false,
+      "code_mode": false
     }
   ],
   "log": [
@@ -667,6 +677,39 @@
       "file": "inbox/r018-093-share-one-git-runner-and-one-store-path-rule-across-the-update-install-mode-and-status-code.md",
       "at": "2026-12-02T13:16:26.432Z",
       "by": "maestro-mgr-0f75354b"
+    },
+    {
+      "kind": "review",
+      "id": "m003",
+      "task": "081-make-the-unattended-update-session-able-to-run-code-graph-after-a-plugin-update-and-leave-an-incomplete-run-finishable.md",
+      "round": 1,
+      "file": ".claude/maestro-tasks/081-make-the-unattended-update-session-able-to-run-code-graph-after-a-plugin-update-and-leave-an-incomplete-run-finishable.review.md",
+      "at": "2026-11-29T01:52:10.823Z",
+      "from": "concept-skills-auto-update-081"
+    },
+    {
+      "kind": "verdict",
+      "id": "m003",
+      "task": "081-make-the-unattended-update-session-able-to-run-code-graph-after-a-plugin-update-and-leave-an-incomplete-run-finishable.md",
+      "verdict": "on-track",
+      "effective": "on-track",
+      "at": "2026-12-07T00:29:31.555Z",
+      "by": "maestro-mgr-d44ba39b"
+    },
+    {
+      "kind": "report",
+      "id": "r019",
+      "task": "094-pause-code-graph-s-automatic-skill-refresh-while-task-worktrees-have-unmerged-branches-and-make-the-refresh-lock-say-who-holds-it.md",
+      "file": "inbox/r019-094-pause-code-graph-s-automatic-skill-refresh-while-task-worktrees-have-unmerged-branches-and-make-the-refresh-lock-say-who-holds-it.md",
+      "at": "2026-12-07T02:25:39.678Z",
+      "from": "concept-skills-auto-update-094"
+    },
+    {
+      "kind": "ack",
+      "id": "r019",
+      "file": "inbox/r019-094-pause-code-graph-s-automatic-skill-refresh-while-task-worktrees-have-unmerged-branches-and-make-the-refresh-lock-say-who-holds-it.md",
+      "at": "2026-12-07T02:25:51.575Z",
+      "by": "maestro-mgr-d44ba39b"
     }
   ],
   "boundaries": {

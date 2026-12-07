@@ -625,8 +625,9 @@
     }
   },
   "094-pause-code-graph-s-automatic-skill-refresh-while-task-worktrees-have-unmerged-branches-and-make-the-refresh-lock-say-who-holds-it.md": {
-    "status": "ready",
+    "status": "done",
     "blockedBy": [],
-    "epic": "concept-skills-auto-update"
+    "epic": "concept-skills-auto-update",
+    "unmerged": true
   }
 }
