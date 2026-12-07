@@ -3,8 +3,8 @@ name: scribe-pipeline
 description: How the code-graph write path works — extract a concept to an .ast.json, apply it into the SQLite store with drift detection, and ingest the concept's SKILL.md as a doc vertex. Read before changing packages/code-graph/src/scribe.
 metadata:
   type: concept-skill
-  version: "1.30"
-  last-update: 6f424037272c4373cd34e0afa4245042287c477c
+  version: "1.31"
+  last-update: e3fa6952f6a334794698ec94d7a65a98e98848c2
 ---
 
 # Scribe pipeline
@@ -110,6 +110,8 @@ The read path (`src/query/`) is the `code-graph-search` skill's concern.
   any was deferred, else 0. A deferred concept stays unapplied until applied by hand; the hook names it once per
   HEAD, and only at a stop a person can answer (`hook-notice.ts`). The refresh itself runs at every stop.
   `refresh-skills` run by hand always names it.
+- **`apply` without a terminal (task 096, 0.3.64).** The interactive rename prompt (`promptChoice`) returns null when stdin ends without an answer; `apply` then exits 1 (`fail`; the store is not written, an orphan remap already saved to `.enriched.json` stays) naming `code-graph apply <concept>`. Known gap: a stdin that stays open without an answer still waits. Before, the unanswered prompt left the concept unapplied with exit 0. Piped answers still work. `just regraph` therefore stops at that concept.
+- **`ensure-store.mjs` (`just store-fresh`, task 096).** Builds a concept the store lacks AND one that is behind the code: its `.ast.json` is unreadable, has no `meta.files`, `unextractedChanges` (dist `scribe/unextracted.js`) reports a changed/new/removed file, or the store's live `key -> contentHash` differs from the `.ast.json` (extracted, not applied). A current concept is never rebuilt (enriched file untouched). It applies with `--defer-renames`: exit 10 makes it exit 3 naming `just regraph` / `code-graph apply <concept>`, before any score. The `store:` line names each concept and why. Known gap: a docs-only concept whose only change is its SKILL.md is not seen as behind (no code vertices to compare), so eval does not rebuild it.
 - `.ast.json` is byte-stable for unchanged code: no per-item `ast.extracted_at` in the file (`apply`
   stamps it into the store), and the whole `meta` (`extractor_version` + `extracted_at`) is kept when
   vertices, edges and skill are unchanged. So `meta.extractor_version` = the version that last

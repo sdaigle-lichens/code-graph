@@ -17,7 +17,7 @@ import {
   SCHEMA_VERSION,
 } from "../scribe/bootstrap.js";
 import { closeStores } from "../scribe/db.js";
-import { search } from "./search.js";
+import { search, searchStore } from "./search.js";
 
 const vertex = {
   _key: "v1",
@@ -101,6 +101,45 @@ describe("ensureSearchIndexFormat", () => {
     assert.equal(ensureSearchIndexFormat(db), "unwritable");
     assert.deepEqual(ftsNames(db), ["setIndexValue"], "rolled back: the old index is untouched");
     assert.equal(storedFtsFormat(db), 0);
+  });
+});
+
+describe("archived vertices (FTS_FORMAT 3)", () => {
+  const archived = { ...vertex, _key: "gone", name: "vanishedHelper", status: "archived" };
+  const live = { ...vertex, _key: "kept", name: "vanishedHelperKept", status: "live" };
+
+  function seeded(): DatabaseSync {
+    const db = new DatabaseSync(":memory:");
+    applySchema(db);
+    for (const v of [archived, live])
+      db.prepare("INSERT INTO vertices(key, doc) VALUES(?, ?)").run(v._key, JSON.stringify(v));
+    return db;
+  }
+
+  it("does not index an archived vertex, so search neither returns nor scores it", async () => {
+    const db = seeded();
+    rebuildSearchIndex(db);
+    const refs = (db.prepare("SELECT ref_key FROM search_fts").all() as { ref_key: string }[]).map((r) => r.ref_key);
+    assert.deepEqual(refs, ["kept"]);
+    const result = await searchStore(db, "vanished helper", { maxTokens: 2000, json: true });
+    assert.deepEqual(
+      result.hits.map((h) => h.vertex._key),
+      ["kept"]
+    );
+  });
+
+  it("drops an archived vertex from an index built before format 3 on the one-time rebuild", () => {
+    const db = seeded();
+    rebuildSearchIndex(db);
+    db.prepare(
+      "INSERT INTO search_fts(ref_kind, ref_key, name, purpose, tags, body_md) VALUES ('vertex','gone','vanishedHelper','','','')"
+    ).run();
+    db.exec("UPDATE meta SET value = '2' WHERE key = 'fts_format'");
+    assert.equal(ensureSearchIndexFormat(db), "rebuilt");
+    assert.deepEqual(
+      (db.prepare("SELECT ref_key FROM search_fts").all() as { ref_key: string }[]).map((r) => r.ref_key),
+      ["kept"]
+    );
   });
 });
 

@@ -233,4 +233,123 @@ describe("ensure-store.mjs against the real dist/cli.js", () => {
       );
     }
   );
+
+  it(
+    "re-extracts and re-applies a present concept whose code changed, naming it and why, and leaves a current one alone",
+    { timeout: TIMEOUT_MS },
+    () => {
+      fixture(["a", "b"]);
+      assert.equal(ensureStore().status, 0);
+      const bEnriched = path.join(root, "scribe-output", "b.enriched.json");
+      const ast = JSON.parse(fs.readFileSync(path.join(root, "scribe-output", "b.ast.json"), "utf8")) as {
+        vertices: { _key: string }[];
+      };
+      const partial = path.join(tmp, "b-partial.json");
+      fs.writeFileSync(
+        partial,
+        JSON.stringify({ concept: "b", vertices: [{ _key: ast.vertices[0]!._key, purpose: "doubles" }], edges: [] })
+      );
+      cli(["enrich", "merge", "b", partial]);
+      const bEnrichedBefore = fs.readFileSync(bEnriched);
+      const bAstBefore = fs.readFileSync(path.join(root, "scribe-output", "b.ast.json"));
+      const bRowsBefore = conceptRows("b");
+      const aHashBefore = conceptRows("a").vertices.join("\n");
+
+      // Code change to a present concept: the store still holds the old body.
+      fs.writeFileSync(
+        path.join(root, "src", "a.ts"),
+        "export function aFn(x: number): number {\n  return x * 3;\n}\n"
+      );
+      const r = ensureStore();
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(
+        r.stdout,
+        /store: a: code changed since its last extract \(src\/a\.ts changed\); rebuilding 1 concept\(s\) \(a\)/
+      );
+      assert.ok(r.stdout.includes(`store: built just now from ${root} (a; extract + apply)`), r.stdout);
+      assert.notEqual(conceptRows("a").vertices.join("\n"), aHashBefore, "a was re-applied");
+      assert.deepEqual(conceptRows("b"), bRowsBefore, "b's rows are unchanged");
+      assert.ok(fs.readFileSync(bEnriched).equals(bEnrichedBefore), "b.enriched.json is byte-identical");
+      assert.ok(
+        fs.readFileSync(path.join(root, "scribe-output", "b.ast.json")).equals(bAstBefore),
+        "b not re-extracted"
+      );
+
+      // Now current: a second run does nothing.
+      const again = ensureStore();
+      assert.equal(again.status, 0, again.stderr);
+      assert.equal(again.stdout, "");
+    }
+  );
+
+  it(
+    "rebuilds a concept that was extracted but not applied (the store lags its .ast.json)",
+    { timeout: TIMEOUT_MS },
+    () => {
+      fixture(["a"]);
+      assert.equal(ensureStore().status, 0);
+      fs.writeFileSync(
+        path.join(root, "src", "a.ts"),
+        "export function aFn(x: number): number {\n  return x * 4;\n}\n"
+      );
+      cli(["extract", "a"]);
+      const r = ensureStore(["--check"]);
+      assert.equal(r.status, 1);
+      assert.match(r.stderr, /a: the store differs from its \.ast\.json/);
+      const built = ensureStore();
+      assert.equal(built.status, 0, built.stderr);
+      assert.equal(ensureStore(["--check"]).status, 0);
+    }
+  );
+
+  it(
+    "a rebuild that needs a rename decision exits 3 naming the command, prints no 'built just now', and leaves the store as it was",
+    { timeout: TIMEOUT_MS },
+    () => {
+      fixture(["a"]);
+      assert.equal(ensureStore().status, 0);
+      const rowsBefore = conceptRows("a");
+      fs.writeFileSync(
+        path.join(root, "src", "a.ts"),
+        "export function aFn2(x: number): number {\n  return x * 2;\n}\n"
+      );
+      const r = ensureStore();
+      assert.equal(r.status, 3, r.stdout + r.stderr);
+      assert.ok(!r.stdout.includes("built just now"));
+      assert.match(r.stderr, /apply a needs a rename decision.*just regraph.*code-graph apply a/);
+      assert.deepEqual(conceptRows("a"), rowsBefore, "the store was not written");
+      // The next run still sees it as behind: it is never reported current.
+      assert.equal(ensureStore(["--check"]).status, 1);
+    }
+  );
+
+  it(
+    "apply without a terminal and a rename to decide fails (exit 1) naming the command, and writes nothing",
+    { timeout: TIMEOUT_MS },
+    () => {
+      fixture(["a"]);
+      assert.equal(ensureStore().status, 0);
+      const rowsBefore = conceptRows("a");
+      fs.writeFileSync(
+        path.join(root, "src", "a.ts"),
+        "export function aFn2(x: number): number {\n  return x * 2;\n}\n"
+      );
+      cli(["extract", "a"]);
+      const env: NodeJS.ProcessEnv = { ...process.env, XDG_CACHE_HOME: path.join(tmp, "empty-cache") };
+      delete env.CLAUDE_PLUGIN_DATA;
+      delete env.NODE_OPTIONS;
+      delete env.CLAUDE_PROJECT_DIR;
+      const r = spawnSync(process.execPath, [CLI, "--root", root, "apply", "a"], {
+        cwd: root,
+        encoding: "utf8",
+        env,
+        input: "",
+        timeout: TIMEOUT_MS,
+      });
+      assert.equal(r.status, 1, r.stdout + r.stderr);
+      assert.match(r.stderr, /need a decision and there is no terminal/);
+      assert.match(r.stderr, /code-graph apply a/);
+      assert.deepEqual(conceptRows("a"), rowsBefore);
+    }
+  );
 });

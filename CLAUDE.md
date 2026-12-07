@@ -38,10 +38,14 @@ The store is `<configRoot>/scribe-output/graph.db` (gitignored; override with `d
   package tsc, no pnpm, sandbox-safe) to rebuild a `dist/` older than `src/`; `--check` only
   reports. Eval's `build:` line names the build it measured.
 - `just eval` / `just eval-as-is` then run `just store-fresh` (`packages/code-graph/scripts/ensure-store.mjs`, node
-  only, sandbox-safe): when `graph.db` is missing, empty or lacks a concept of `scribe.config.json` (a fresh worktree:
-  the store is gitignored) it runs `extract` + `apply` for the missing concepts only and prints `store: built just
-  now from <root> (...)`. A store with every concept is never touched (no rebuild, no enriched-file rewrite); a failed
-  build exits 3 naming `just regraph`, so a missing store never shows up as 0/7. The recipes pass
+  only, sandbox-safe): when `graph.db` is missing, empty, lacks a concept of `scribe.config.json` (a fresh worktree:
+  the store is gitignored) or holds a concept **behind the code** (source hashes differ from its `.ast.json`
+  `meta.files`, no usable `.ast.json`, or the store lags the `.ast.json`; the `unextracted.ts` check) it runs `extract` +
+  `apply --defer-renames` for those concepts only; its `store:` line names each and why, then `store: built just now
+  from <root> (...)`. A current concept is never rebuilt (no enriched-file rewrite). A failed build, or a rebuild that
+  needs a rename decision, exits 3 naming `just regraph` / `code-graph apply <concept>` and prints no score, so a
+  stale or missing store never shows up as a pass. `just regraph` without a terminal: `apply` with a rename to decide
+  exits 1 naming `code-graph apply <concept>` (it no longer leaves the concept unapplied silently). Known gaps: a stdin that never closes still waits; a SKILL.md-only edit to a docs-only concept (no code vertices) is not seen as behind, so eval does not rebuild it. The recipes pass
   `--root {{justfile_directory()}}`, so store and `eval/results-*.json` belong to the invoking checkout. A bare
   `code-graph eval` (outside `just`) has no such guard: it scores whatever store it finds and prints 0/7 for an empty one.
 - **`just format` invalidates the graph**: rewritten bodies change `contentHash` and mark

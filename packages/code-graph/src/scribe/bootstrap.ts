@@ -83,10 +83,10 @@ export const SCHEMA_VERSION = 1;
 
 /**
  * Format of the `search_fts` rows, stored in `meta` (`fts_format`) by `rebuildSearchIndex`. Bump it
- * whenever the indexed text changes (1 = raw names; 2 = names split into words, 0.3.16). `search`
+ * whenever the indexed text changes (1 = raw names; 2 = names split into words, 0.3.16; 3 = live vertices only, archived ones are no longer indexed). `search`
  * reindexes once when the store holds a lower value. Not a schema change: no SCHEMA_VERSION bump.
  */
-export const FTS_FORMAT = 2;
+export const FTS_FORMAT = 3;
 
 /** Column weights for bm25(), mirroring the boosts the ArangoSearch view used. */
 export const FTS_WEIGHTS = { name: 3.0, purpose: 2.0, tags: 1.5, body_md: 1.0 };
@@ -135,7 +135,8 @@ export function rebuildSearchIndex(store: DatabaseSync): void {
               coalesce(json_extract(doc, '$.name'), '') AS name,
               coalesce(json_extract(doc, '$.purpose'), '') AS purpose,
               coalesce((SELECT group_concat(value, ' ') FROM json_each(doc, '$.tags')), '') AS tags
-         FROM vertices`
+         FROM vertices
+        WHERE coalesce(json_extract(doc, '$.status'), 'live') = 'live'`
     )
     .all() as Array<{ key: string; name: string; purpose: string; tags: string }>;
   const insertVertex = store.prepare(

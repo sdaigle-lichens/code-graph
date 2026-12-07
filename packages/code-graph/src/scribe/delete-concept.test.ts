@@ -243,7 +243,7 @@ describe("integration: archiveConcept", () => {
   it("drops the concept's rows from the search index", () => {
     archiveConcept(store, concept, now);
     const rows = store.prepare("SELECT ref_key FROM search_fts WHERE search_fts MATCH ?").all('"fn1"');
-    assert.equal(rows.length, 1, "archived vertices stay searchable, as they did before");
+    assert.equal(rows.length, 0, "archived vertices are not indexed (FTS_FORMAT 3)");
   });
 
   it("rolls back entirely if the transaction fails", () => {

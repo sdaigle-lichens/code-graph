@@ -39,12 +39,21 @@ function writeStore(vertexConcepts: string[], docConcepts: string[] = [], rel = 
   vertexConcepts.forEach((c, i) =>
     db
       .prepare("INSERT INTO vertices(key, doc) VALUES (?, ?)")
-      .run(`v${i}`, JSON.stringify({ concept: c, status: "live" }))
+      .run(`v${i}`, JSON.stringify({ concept: c, status: "live", contentHash: "h" }))
   );
   docConcepts.forEach((c, i) =>
     db.prepare("INSERT INTO docs(key, doc) VALUES (?, ?)").run(`d${i}`, JSON.stringify({ concept: c }))
   );
   db.close();
+  // A current store has an .ast.json per concept that matches it (same keys and hashes, no source files).
+  for (const c of new Set([...vertexConcepts, ...docConcepts])) {
+    const vertices = vertexConcepts.flatMap((vc, i) => (vc === c ? [{ _key: `v${i}`, contentHash: "h" }] : []));
+    fs.mkdirSync(path.join(root, "scribe-output"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, "scribe-output", `${c}.ast.json`),
+      JSON.stringify({ concept: c, vertices, edges: [], meta: { files: {} } })
+    );
+  }
   return file;
 }
 
@@ -82,6 +91,8 @@ beforeEach(() => {
   fs.mkdirSync(path.join(root, "packages/code-graph/scripts"), { recursive: true });
   fs.copyFileSync(SCRIPT, path.join(root, "packages/code-graph/scripts/ensure-store.mjs"));
   writeStubCli();
+  // The drift check imports the built unextracted.js (the real one, as in the repo).
+  fs.symlinkSync(path.join(here, "..", "dist", "scribe"), path.join(root, "packages/code-graph/dist/scribe"), "dir");
 });
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
@@ -119,9 +130,9 @@ describe("ensure-store.mjs", () => {
     assert.ok(r.stdout.includes(`store: built just now from ${root} (a, b; extract + apply)`), r.stdout);
     assert.deepEqual(calls(), [
       `--root ${root} extract a`,
-      `--root ${root} apply a`,
+      `--root ${root} apply --defer-renames a`,
       `--root ${root} extract b`,
-      `--root ${root} apply b`,
+      `--root ${root} apply --defer-renames b`,
     ]);
     assert.ok(!fs.existsSync(path.join(root, "scribe-output/graph.db")), "the script itself never creates the db");
   });
@@ -160,7 +171,7 @@ describe("ensure-store.mjs", () => {
     const r = run();
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /the store has no b; building 1 concept\(s\) \(b\)/);
-    assert.deepEqual(calls(), [`--root ${root} extract b`, `--root ${root} apply b`]);
+    assert.deepEqual(calls(), [`--root ${root} extract b`, `--root ${root} apply --defer-renames b`]);
     assert.ok(fs.readFileSync(file).equals(before), "the stub changed nothing and the script did not write");
   });
 
@@ -189,7 +200,7 @@ describe("ensure-store.mjs", () => {
 
   it("a failing build exits 3 with one line naming just regraph, never printing 'built just now'", () => {
     writeConfig(["a", "b"]);
-    fs.writeFileSync(path.join(root, "stub-fail"), "apply a");
+    fs.writeFileSync(path.join(root, "stub-fail"), "defer-renames a");
     const r = run();
     assert.equal(r.status, 3);
     assert.ok(!r.stdout.includes("built just now"));
@@ -198,7 +209,7 @@ describe("ensure-store.mjs", () => {
     assert.match(lines[0], /could not build the graph store \(.*apply a exited 1\).*just regraph/);
     assert.deepEqual(
       calls(),
-      [`--root ${root} extract a`, `--root ${root} apply a`],
+      [`--root ${root} extract a`, `--root ${root} apply --defer-renames a`],
       "stops at the first failing step"
     );
   });
