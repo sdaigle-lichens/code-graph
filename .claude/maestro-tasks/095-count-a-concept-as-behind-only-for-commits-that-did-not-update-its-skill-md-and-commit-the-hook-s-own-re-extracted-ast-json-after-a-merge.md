@@ -49,6 +49,15 @@ Added 2026-12-07: the user agreed, in the worker session, with a request from th
 - Observed in /home/superadmin/gits/maestro with code-graph 0.3.62: after merge 0ae151f (task-258, 09:08), `scribe-output/maestro-architecture.ast.json` and `scribe-output/plugin-libs-parity.ast.json` were modified and uncommitted; committed by hand in fc88cbf (09:14); code-graph's unattended commit b553e6d (09:17) touched them again. Which write left them is not traced: trace it first.
 - Maestro will not commit code-graph's files.
 
+## Manager post-mortem notes
+
+- Guardrails hook missing in the worktree: `.claude/hooks/guardrails.mjs` is excluded in `.git/info/exclude`, so `git worktree add` does not copy it and every worker Bash call failed the PreToolUse hook (and ran unchecked) until the user copied it in. Same gap in 094.
+- `just eval` showed 7/7 on a stale store through review; after re-extraction it was 6/7 (new short names containing "config" beat eval task 3), fixed by renaming. Eval does not re-extract a concept already in the store.
+- Merge refused on 8 uncommitted Maestro runtime files (0.16.27 -> 0.16.31, written 09:41 by an unknown session); the user chose to commit them separately (217ce7a).
+- The post-merge verify was a full turbo cache replay; the manager re-ran `TURBO_FORCE=true just verify` on main a4cc73e: green, 0 of 14 cached.
+- The worker's sandboxed `git commit` failed again (refs/heads/task-095), as in 094; the user ran it.
+- A test agent's `just eval` prompted because the worker session blocks reads of `/tmp/claude-1000`.
+
 ## Manager direction
 
 - 2026-12-07 (user's answer to the brief's question, asked in the manager session): an incomplete unattended run commits the concepts that finished (their SKILL.md, stamp and `.ast.json`) and leaves nothing of the failed concepts in tracked files: a failed concept's draft stays only in the staging folder and is named in the report's "To finish" list. Main stays clean. The repo-level record is still not advanced by an incomplete run. The existing reasons not to commit (rebase/merge in progress, detached HEAD, CODE_GRAPH_AUTO_COMMIT=0, local install, a refused commit) still apply.

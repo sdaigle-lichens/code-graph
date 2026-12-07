@@ -638,11 +638,10 @@
     "status": "done",
     "blockedBy": [],
     "epic": "concept-skills-auto-update",
-    "unmerged": true,
     "landing": {
-      "result": "refused",
-      "reason": "the main checkout (/home/superadmin/gits/code-graph) has uncommitted changes to 8 tracked path(s) (e.g. .claude/maestro.json) — commit, stash or discard them first (Maestro's .claude/maestro-tasks/ and .claude/epics/ files and scribe-output/ do not count)",
-      "at": "2026-12-07T19:29:14.093Z"
+      "result": "merged",
+      "sha": "a4cc73e2d1320f9db56482c42ede6405d5b0991d",
+      "at": "2026-12-07T19:32:51.244Z"
     }
   }
 }
