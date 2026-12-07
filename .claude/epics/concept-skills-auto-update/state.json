@@ -153,6 +153,16 @@
       "approvals_in_manager": false,
       "code_mode": false,
       "finished_at": "2026-12-07T02:34:53.163Z"
+    },
+    {
+      "name": "concept-skills-auto-update-095",
+      "task": "095-count-a-concept-as-behind-only-for-commits-that-did-not-update-its-skill-md-and-commit-the-hook-s-own-re-extracted-ast-json-after-a-merge.md",
+      "pane": "w2:p19",
+      "added_at": "2026-12-07T14:25:45.510Z",
+      "runtime": "host",
+      "manager_approval": false,
+      "approvals_in_manager": false,
+      "code_mode": false
     }
   ],
   "log": [
@@ -724,6 +734,39 @@
       "id": "r020",
       "file": "inbox/r020-094-pause-code-graph-s-automatic-skill-refresh-while-task-worktrees-have-unmerged-branches-and-make-the-refresh-lock-say-who-holds-it.md",
       "at": "2026-12-07T02:31:05.949Z",
+      "by": "maestro-mgr-d44ba39b"
+    },
+    {
+      "kind": "review",
+      "id": "m016",
+      "task": "095-count-a-concept-as-behind-only-for-commits-that-did-not-update-its-skill-md-and-commit-the-hook-s-own-re-extracted-ast-json-after-a-merge.md",
+      "round": 1,
+      "file": ".claude/maestro-tasks/095-count-a-concept-as-behind-only-for-commits-that-did-not-update-its-skill-md-and-commit-the-hook-s-own-re-extracted-ast-json-after-a-merge.review.md",
+      "at": "2026-12-07T14:50:21.493Z",
+      "from": "concept-skills-auto-update-095"
+    },
+    {
+      "kind": "verdict",
+      "id": "m016",
+      "task": "095-count-a-concept-as-behind-only-for-commits-that-did-not-update-its-skill-md-and-commit-the-hook-s-own-re-extracted-ast-json-after-a-merge.md",
+      "verdict": "on-track",
+      "effective": "on-track",
+      "at": "2026-12-07T14:57:53.701Z",
+      "by": "maestro-mgr-d44ba39b"
+    },
+    {
+      "kind": "report",
+      "id": "r021",
+      "task": "095-count-a-concept-as-behind-only-for-commits-that-did-not-update-its-skill-md-and-commit-the-hook-s-own-re-extracted-ast-json-after-a-merge.md",
+      "file": "inbox/r021-095-count-a-concept-as-behind-only-for-commits-that-did-not-update-its-skill-md-and-commit-the-hook-s-own-re-extracted-ast-json-after-a-merge.md",
+      "at": "2026-12-07T19:28:08.597Z",
+      "from": "concept-skills-auto-update-095"
+    },
+    {
+      "kind": "ack",
+      "id": "r021",
+      "file": "inbox/r021-095-count-a-concept-as-behind-only-for-commits-that-did-not-update-its-skill-md-and-commit-the-hook-s-own-re-extracted-ast-json-after-a-merge.md",
+      "at": "2026-12-07T19:28:30.667Z",
       "by": "maestro-mgr-d44ba39b"
     }
   ],

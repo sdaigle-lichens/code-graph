@@ -40,3 +40,24 @@ Docs: docs/usage.md (the count rule, the hook's commit), plugin/skills/scribe/re
 ## Blocked by
 
 None — can start immediately
+
+## User direction
+
+Added 2026-12-07: the user agreed, in the worker session, with a request from the maestro repo's manager session.
+
+- Main is clean after a merge: every `.ast.json` write code-graph makes there is either committed by code-graph or not left behind, also when an unattended update starts.
+- Observed in /home/superadmin/gits/maestro with code-graph 0.3.62: after merge 0ae151f (task-258, 09:08), `scribe-output/maestro-architecture.ast.json` and `scribe-output/plugin-libs-parity.ast.json` were modified and uncommitted; committed by hand in fc88cbf (09:14); code-graph's unattended commit b553e6d (09:17) touched them again. Which write left them is not traced: trace it first.
+- Maestro will not commit code-graph's files.
+
+## Manager direction
+
+- 2026-12-07 (user's answer to the brief's question, asked in the manager session): an incomplete unattended run commits the concepts that finished (their SKILL.md, stamp and `.ast.json`) and leaves nothing of the failed concepts in tracked files: a failed concept's draft stays only in the staging folder and is named in the report's "To finish" list. Main stays clean. The repo-level record is still not advanced by an incomplete run. The existing reasons not to commit (rebase/merge in progress, detached HEAD, CODE_GRAPH_AUTO_COMMIT=0, local install, a refused commit) still apply.
+
+## Post-Mortem
+
+- **Problem:** The incomplete-run commit, added to the ticket mid-task, failed two reviews and one test pass (concept deletion, deleted `.ast.json`, commits of files no finished concept owned) before passing.
+  **Fix:** none
+- **Problem:** `just eval` reported 7/7 through every backend, test and review pass while the store was stale; the final run after re-extraction was 6/7 (new names containing "config" displaced the expected result) and needed a rename.
+  **Fix:** none
+- **Problem:** Subagents re-sent finished reports several times, and one repeat raised a false "no payload" handoff warning.
+  **Fix:** none

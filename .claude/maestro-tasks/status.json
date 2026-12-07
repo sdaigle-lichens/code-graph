@@ -635,8 +635,14 @@
     }
   },
   "095-count-a-concept-as-behind-only-for-commits-that-did-not-update-its-skill-md-and-commit-the-hook-s-own-re-extracted-ast-json-after-a-merge.md": {
-    "status": "ready",
+    "status": "done",
     "blockedBy": [],
-    "epic": "concept-skills-auto-update"
+    "epic": "concept-skills-auto-update",
+    "unmerged": true,
+    "landing": {
+      "result": "refused",
+      "reason": "the main checkout (/home/superadmin/gits/code-graph) has uncommitted changes to 8 tracked path(s) (e.g. .claude/maestro.json) — commit, stash or discard them first (Maestro's .claude/maestro-tasks/ and .claude/epics/ files and scribe-output/ do not count)",
+      "at": "2026-12-07T19:29:14.093Z"
+    }
   }
 }
