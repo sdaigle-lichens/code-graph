@@ -633,5 +633,10 @@
       "sha": "6f424037272c4373cd34e0afa4245042287c477c",
       "at": "2026-12-07T02:26:30.599Z"
     }
+  },
+  "095-count-a-concept-as-behind-only-for-commits-that-did-not-update-its-skill-md-and-commit-the-hook-s-own-re-extracted-ast-json-after-a-merge.md": {
+    "status": "ready",
+    "blockedBy": [],
+    "epic": "concept-skills-auto-update"
   }
 }
