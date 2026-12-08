@@ -93,6 +93,8 @@ beforeEach(() => {
   writeStubCli();
   // The drift check imports the built unextracted.js (the real one, as in the repo).
   fs.symlinkSync(path.join(here, "..", "dist", "scribe"), path.join(root, "packages/code-graph/dist/scribe"), "dir");
+  // ... and so does the SKILL.md check (dist/config.js + dist/scribe/skill-refresh.js).
+  fs.symlinkSync(path.join(here, "..", "dist", "config.js"), path.join(root, "packages/code-graph/dist/config.js"));
 });
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
@@ -190,6 +192,46 @@ describe("ensure-store.mjs", () => {
     const r = run(["--check"]);
     assert.equal(r.status, 0);
     assert.equal(r.stderr, "");
+  });
+
+  it("says on stderr that the SKILL.md check was skipped when dist cannot load it, and still checks the rest", () => {
+    writeConfig(["a"]);
+    writeStore(["a"]);
+    fs.rmSync(path.join(root, "packages/code-graph/dist/config.js"));
+    const r = run(["--check"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /^store: SKILL\.md check skipped \(.*config\.js.*\)/m);
+    // the code checks still run: a concept missing from the store is still reported
+    writeConfig(["a", "b"]);
+    const r2 = run(["--check"]);
+    assert.equal(r2.status, 1);
+    assert.match(r2.stderr, /SKILL\.md check skipped/);
+    assert.match(r2.stderr, /would build b/);
+  });
+
+  it("says on stderr that the SKILL.md check was skipped when the config does not load, and still checks the code", () => {
+    writeConfig(["a"]);
+    writeStore(["a"]);
+    // no `project`: the config fails the schema, so tryLoadConfig cannot load it
+    fs.writeFileSync(
+      path.join(root, "scribe.config.json"),
+      JSON.stringify({ concepts: { a: { globs: [] }, b: { globs: [] } } })
+    );
+    const r = run(["--check"]);
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stderr, /^store: SKILL\.md check skipped \(/m);
+    assert.match(r.stderr, /would build b/);
+  });
+
+  it("says on stderr why the SKILL.md check was skipped when its module throws on load, and still checks the code", () => {
+    writeConfig(["a"]);
+    writeStore(["a"]);
+    const cfg = path.join(root, "packages/code-graph/dist/config.js");
+    fs.rmSync(cfg); // the symlink only; the real dist file is untouched
+    fs.writeFileSync(cfg, 'throw new Error("broken dist: config.js");\n');
+    const r = run(["--check"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /^store: SKILL\.md check skipped \(broken dist: config\.js\)/m);
   });
 
   it("exits 0 without doing anything when the config declares no concepts", () => {
