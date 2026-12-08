@@ -42,7 +42,14 @@ const GIT_TIMEOUT_MS = 10 * 60_000;
 const MAX_NAMED = 10;
 
 /** The commit that was made, or why the result was left uncommitted (reads after "because"). */
-export type CommitOutcome = { sha: string; subject: string; files: string[] } | { reason: string };
+export type CommitOutcome =
+  | {
+      sha: string;
+      subject: string;
+      files: string[];
+      /** git's words when `git commit` ended badly but made the commit. */ trouble?: string;
+    }
+  | { reason: string };
 
 /**
  * What one concept's update may write: files, and directories whose whole content counts. `generated`
@@ -357,9 +364,27 @@ async function headOf(top: string, env: NodeJS.ProcessEnv): Promise<string | nul
   return r.code === 0 ? r.stdout.trim() : null;
 }
 
+/** The short hash of HEAD's parent; null for a root commit. */
+async function parentOfHead(top: string, env: NodeJS.ProcessEnv): Promise<string | null> {
+  const r = await runGit(top, ["rev-parse", "--short=12", "HEAD^"], env);
+  return r.code === 0 ? r.stdout.trim() : null;
+}
+
+/** The paths HEAD's commit changed (repo-relative). */
+async function headFiles(top: string, env: NodeJS.ProcessEnv): Promise<string[] | null> {
+  const r = await runGit(
+    top,
+    ["diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-z", "--no-renames", "HEAD"],
+    env
+  );
+  return r.code === 0 ? r.stdout.split("\0").filter(Boolean) : null;
+}
+
 /**
- * The commit `git commit` made although it ended badly (killed while a post-commit hook was still running):
- * HEAD moved from `from` and `paths` are clean. Null when nothing was committed.
+ * The commit `git commit` made although it ended badly (killed while a post-commit hook was still running).
+ * It is ours only when it proves it: HEAD moved from `from` to a commit whose parent is `from` and that holds
+ * exactly `paths`, which are clean. Another process's commit at that moment (a merge, a person) is not ours.
+ * Null when nothing of ours was committed.
  */
 async function madeAnyway(
   top: string,
@@ -369,6 +394,9 @@ async function madeAnyway(
 ): Promise<string | null> {
   const head = await headOf(top, env);
   if (!head || head === from) return null;
+  if ((await parentOfHead(top, env)) !== from) return null;
+  const made = await headFiles(top, env);
+  if (!made || made.length !== paths.length || !paths.every((p) => made.includes(p))) return null;
   return (await statusOf(top, literal(paths), env)).length === 0 ? head : null;
 }
 
@@ -383,7 +411,7 @@ export async function commitRun(o: {
   config: ScribeConfig | null;
   concepts: string[];
   /**
-   * Of an incomplete run: it commits the files of these concepts only, whatever else changed, and
+   * It commits the files of these concepts only, by name, whatever else changed, and
    * scribe.config.json only when `config` says every change in it is theirs.
    */
   finished?: { ids: string[]; config: boolean };
@@ -465,7 +493,7 @@ export async function commitRun(o: {
     );
     if (commit.code !== 0) {
       const sha = await madeAnyway(top, from, files, env);
-      if (sha) return { sha, subject, files };
+      if (sha) return { sha, subject, files, trouble: gitFailure("git commit", commit) };
       if (added.length > 0) await runGit(top, ["reset", "--quiet", "--", ...literal(added)], env);
       return { reason: gitFailure("git commit", commit) };
     }

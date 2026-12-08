@@ -39,8 +39,7 @@ task whose commits updated its skills starts no run for them. A merge commit cou
 under the globs (a conflict resolution). A local install, whose SKILL.md is untracked, counts every commit. The run
 is detached (the stop is not delayed) and holds the refresh-skills lock while it works; its report is
 `scribe-output/update-skills-report.md`, announced at the next stop after it ends. The run commits the files
-of the concepts it finished (`docs(skills): unattended update (...)`), also when the run is incomplete, and
-nothing of a concept it did not finish; the report and that message name the commit, or say why nothing was
+of the concepts it finished (`docs(skills): unattended update (...)`), complete or incomplete, by name only: a `sub-concepts/` file, or a concept added to `scribe.config.json` during the run, stays uncommitted and the report names it. The report and that message name the commit (with git's error text, trimmed, when git refused), or say why nothing was
 committed (a file of a finished concept, other than its `.ast.json`, already uncommitted before the run; a
 rebase, merge, squash merge, cherry-pick, revert or detached HEAD; a refused commit; or `CODE_GRAPH_AUTO_COMMIT=0`).
 A modified `<concept>.ast.json` does not block: the runner re-extracts each concept it stamps and commits it,

@@ -72,10 +72,12 @@ describe("a run that must not commit", () => {
     assertUncommitted(await runOnce(), before, /a revert was in progress/);
   });
 
-  it("an untracked sub-concept file of the concept", async () => {
+  it("an untracked sub-concept file of the concept is not the run's: it stays out of the commit", async () => {
     writeRel(root, ".claude/skills/alpha/sub-concepts/mine.md", "mine\n");
-    const before = head();
-    assertUncommitted(await runOnce(), before, /sub-concepts\/mine\.md/);
+    const r = await runOnce();
+    assert.ok(r.state.commit, r.report);
+    assert.ok(!lines(git(root, "show", "--name-only", "--format=", "HEAD")).some((f) => f.includes("sub-concepts")));
+    assert.ok(status().includes("?? .claude/skills/alpha/sub-concepts/mine.md"), status().join(" | "));
   });
 
   for (const [operation, args] of [

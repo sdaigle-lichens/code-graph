@@ -361,11 +361,13 @@ staging), so the config ends as it started. The runner reloads
 (plain git, never the session). Before the session starts it records the files each concept's update may write
 (the SKILL.md and its `sub-concepts/`, `scribe.config.json`, `scribe-output/<concept>.ast.json` and `.enriched.json`)
 and what is already uncommitted. It commits exactly those files, for the concepts it finished (including added and
-removed ones), that the run changed: one pathspec commit on the current branch, never `git add -A`. A complete run
-finishes all of them. An **incomplete** run commits by name only: a finished concept's SKILL.md, its
-`.enriched.json` and its `.ast.json`, never a file under its `sub-concepts/` (the runner installs SKILL.md only, so
-whatever else sits there is not the run's). `scribe.config.json` is committed only when every difference in it is a
-finished concept's entry; otherwise it stays uncommitted and the report names what it holds. An incomplete run does
+removed ones), that the run changed: one pathspec commit on the current branch, never `git add -A`. Every run,
+complete or incomplete, commits by name only: a finished concept's SKILL.md, its `.enriched.json` and its
+`.ast.json`, never a whole concept folder. A file under a `sub-concepts/` folder is committed only when the run wrote
+it (the runner installs SKILL.md only), so a `sub-concepts/` file someone else edited during the run stays uncommitted,
+and so does a concept someone else added to `scribe.config.json` during the run; the report names both.
+`scribe.config.json` is committed only when every difference in it is a finished concept's entry (a difference that
+belongs to no finished concept leaves the file uncommitted, and the report names what it holds). An incomplete run does
 not advance the repo-level record. A failed concept's generated files are put back: a file the session removed is
 restored; an `.enriched.json` it changed, or any `.ast.json` it created, is kept as a copy under
 `scribe-output/deleted/` (where git shows it) and put back, or removed when it did not exist before. Its draft stays
@@ -384,7 +386,7 @@ and the next stop's message say why, when:
 - the project is a local install (`code-graph skills install-mode` prints `local`): nothing is committed, and the
   report's commit line says `local install: nothing was committed because ...`;
 - git refuses the commit (a hook, a locked index, a signing failure, 10 minutes without an answer). The
-  files stay uncommitted; the commit is not retried and hooks are never bypassed (no `--no-verify`).
+  files stay uncommitted; the commit is not retried and hooks are never bypassed (no `--no-verify`). If git reports a failure but HEAD moved, the new commit counts as the run's only when its parent is the HEAD from before the commit and it holds exactly the run's files; another process's commit is reported as a failure. The report keeps git's error text, trimmed.
 
 A removal you staged of a `.ast.json` (`git rm --cached`) is not undone: that file stays out of the commit,
 your removal stays staged, and the rest is committed. The runner's state files (below) are never run files: they do not block a commit and never go into one,
