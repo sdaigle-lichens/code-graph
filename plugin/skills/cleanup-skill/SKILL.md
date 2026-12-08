@@ -29,6 +29,8 @@ Remove:
 
 - Two sections saying the same thing in different words. Keep the sharper one.
 - A sentence that only restates the frontmatter `description` or an earlier heading.
+- A frontmatter `description` past one or two sentences: it loads into every session, so keep what
+  the skill covers plus "Use when…" with its trigger words, and move the rest into the body.
 - Prose that narrates what the code already makes obvious — a file map plus one clause beats a
   paragraph walking through it.
 - A caveat, trap, or step that is speculative rather than something that actually happened or that

@@ -129,7 +129,10 @@ preserving every other field:
   sub-concepts/<sub-concept>.md
 ```
 
-Frontmatter is `name` and `description` only — stamping adds the markers. The body: one paragraph on
+Frontmatter is `name` and `description` only — stamping adds the markers. The description loads into
+every session of the project, so keep it to one or two sentences: what the concept covers, then "Use
+when…" with the words a task touching it would use (its main modules, the user-facing feature); detail
+goes in the body. The body: one paragraph on
 what the concept is and where it lives; the file map (a table past a handful); relationships to other
 concept skills by name; a `## Sub-concepts` section, one line per file. Write only the approved
 sub-concepts; a stub that says nothing is worse than no file. **No `agents/` directory** — that is
