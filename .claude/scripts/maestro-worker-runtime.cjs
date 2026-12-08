@@ -491,14 +491,23 @@ try {
       } catch {
         codeMode = false;
       }
+      // `264`: a resume uses the Code Mode its kept conversation was started with, saved beside it by the
+      // fresh launch that began it; older conversations fall back to the epic worker record (first-write-wins,
+      // so it can be stale), then to the setting above. The source is said, so a refusal can be traced.
+      let codeModeSource = "";
       if (flags.resume) {
+        let recordedMode = null;
         try {
           const recorded = require("./lib/maestro-epic.cjs").recordedWorker(root, taskRel);
           if (recorded && recorded.name === name && typeof recorded.code_mode === "boolean")
-            codeMode = recorded.code_mode;
+            recordedMode = recorded.code_mode;
         } catch {
           // no record: the project's current setting stands
         }
+        const resumed = rt.resolveResumeCodeMode(rt.readConversationCodeMode(transcriptDir), recordedMode, codeMode);
+        codeMode = resumed.codeMode;
+        codeModeSource = resumed.source;
+        process.stderr.write(`resuming with Code Mode ${codeMode ? "on" : "off"} (from ${codeModeSource})\n`);
       }
       let model = flags.model;
       if (codeMode) {
@@ -573,6 +582,8 @@ try {
         // `188`: the transcript directory must exist and be ours before docker mounts it (a missing
         // source would be created root-owned).
         fs.mkdirSync(transcriptDir, { recursive: true, mode: 0o700 });
+        // `264`: a fresh launch starts a NEW conversation: save its Code Mode beside it for a later resume.
+        if (!flags.resume) rt.saveConversationCodeMode(transcriptDir, codeMode);
         const gitDir = path.join(root, ".git");
         if (fs.existsSync(gitDir) && fs.statSync(gitDir).isDirectory())
           for (const rel of rt.GIT_REQUIRED_DIRS) fs.mkdirSync(path.join(root, rel), { recursive: true });
@@ -652,6 +663,10 @@ try {
           process.exitCode = r.status === null ? 1 : r.status;
         } finally {
           removeEmptyMountPoint(dockerStatus);
+          if (flags.resume && dockerStatus !== 0)
+            process.stderr.write(
+              `resume failed: if Claude refused over Code Mode, this launch used Code Mode ${codeMode ? "on" : "off"} from ${codeModeSource}\n`
+            );
           // `216`: the empty node_modules folders made as mount points go again, so the host sees no
           // empty node_modules where it never installed (rmdir never removes anything with content).
           for (const p of modulePoints.reverse()) {

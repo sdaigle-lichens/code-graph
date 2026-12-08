@@ -84,7 +84,11 @@
 //       branch ref and its .lock, the branch reflog (not packed-refs: it holds every branch); denyWrite =
 //       the worktree's config.worktree, gitdir and commondir. The file is first SEEDED from the main
 //       checkout's .claude/settings.local.json (absent keys copied, existing keys and list entries kept,
-//       so the worker keeps the channel Edit rule); main's file is only read. Refuses, creating
+//       so the worker keeps the channel Edit rule); main's file is only read. `265`: before that grant, the
+//       git-ignored paths the main checkout's .worktreeinclude lists (a per-user guardrail hook, its rules
+//       file) are copied in too (subset: gitignore syntax read by git; a tracked or missing path is skipped;
+//       nothing is overwritten; settings.local.json is merged) and the output names each copied and skipped
+//       path. `worktree` and `freeform-check` apply the same copy to their own new worktree. Refuses, creating
 //       nothing, when the task file is not committed on the branch the worktree would start from, unless
 //       git ignores it (`244`, an ignored-mode install): then the file, and the ignored .claude scripts,
 //       skills and settings the worker's session needs, are copied into the worktree with a notice. A
@@ -247,6 +251,8 @@ const {
   isIgnoredFile,
   provisionIgnoredTask,
   formatIgnoredTaskProvision,
+  provisionWorktreeInclude,
+  formatWorktreeInclude,
   settleInterimStops,
   interimSettleEntry,
   appendSessionLog,
@@ -921,6 +927,17 @@ function provisionWorktree({ sessionId, why, branch, wtPath, subject, pointerTas
     // best effort: a worktree without these directories is still usable
   }
 
+  // `265`: the main checkout's .worktreeinclude (git-ignored files such as a per-user guardrail hook).
+  // In `worker-worktree` this runs in finishPrepare, before the commit grant is written.
+  let includeNotice = "";
+  if (!prepare) {
+    try {
+      includeNotice = formatWorktreeInclude(provisionWorktreeInclude(gitTry, projectDir, wtPath));
+    } catch {
+      // best effort
+    }
+  }
+
   if (prepare) {
     const prepared = { branch, wtPath, subject, claudeDir, startedFrom, excludedNotice };
     finishPrepare({ ...prepared, created: true, taskFile: pointerTask });
@@ -935,6 +952,7 @@ function provisionWorktree({ sessionId, why, branch, wtPath, subject, pointerTas
       worktreeInstructions()
   );
   if (excludedNotice) process.stdout.write(excludedNotice);
+  if (includeNotice) process.stdout.write(includeNotice);
   // `135`: a fresh checkout has no installed dependencies; stop with the user's install command.
   const notice = missingDependenciesNotice(wtPath);
   if (notice) process.stdout.write(notice);
@@ -1059,6 +1077,13 @@ function finishPrepare({ branch, wtPath, subject, created, claudeDir, startedFro
     );
     return;
   }
+  // `265`: .worktreeinclude paths first, so the grant below merges into the settings.local.json they brought.
+  let includeNotice = "";
+  try {
+    includeNotice = formatWorktreeInclude(provisionWorktreeInclude(gitTry, projectDir, wtPath));
+  } catch {
+    // best effort: the worker still starts; the notice is simply absent
+  }
   const written = writeWorktreeGrant(wtPath, branch);
   let out =
     `Maestro tasks: worker worktree for ${subject} is ready${created ? "" : " (it already existed on its branch; nothing was recreated)"}.\n` +
@@ -1080,6 +1105,7 @@ function finishPrepare({ branch, wtPath, subject, created, claudeDir, startedFro
     "The grant is loaded when the session starts, so launch only now, not before.\n";
   process.stdout.write(out);
   process.stdout.write(formatIgnoredTaskProvision(ignored, rel));
+  if (includeNotice) process.stdout.write(includeNotice);
   if (excludedNotice) process.stdout.write(excludedNotice);
   // `220`: the Docker launcher's prepare step runs only when its own in-container install follows, so
   // the host-only "ask the user to run ! pnpm install" block would be wrong here.

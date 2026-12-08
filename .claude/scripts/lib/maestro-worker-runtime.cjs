@@ -34,6 +34,7 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 var maestro_worker_runtime_exports = {};
 __export(maestro_worker_runtime_exports, {
   CODE_MODE_ENV: () => CODE_MODE_ENV,
+  CODE_MODE_FILE: () => CODE_MODE_FILE,
   CONTAINER_APPROVALS_DIR: () => CONTAINER_APPROVALS_DIR,
   CONTAINER_PNPM_STORE: () => CONTAINER_PNPM_STORE,
   EMPTY_TOOLCHAIN: () => EMPTY_TOOLCHAIN,
@@ -108,6 +109,7 @@ __export(maestro_worker_runtime_exports, {
   planPrune: () => planPrune,
   pnpmStoreVolumeName: () => pnpmStoreVolumeName,
   projectLabelFor: () => projectLabelFor,
+  readConversationCodeMode: () => readConversationCodeMode,
   readLockOwner: () => readLockOwner,
   readWorkerToken: () => readWorkerToken,
   refGuardScript: () => refGuardScript,
@@ -117,10 +119,12 @@ __export(maestro_worker_runtime_exports, {
   resolveApprovalsInManager: () => resolveApprovalsInManager,
   resolveCodeModeModel: () => resolveCodeModeModel,
   resolveManagerApproval: () => resolveManagerApproval,
+  resolveResumeCodeMode: () => resolveResumeCodeMode,
   resolveWorkerCodeMode: () => resolveWorkerCodeMode,
   resolveWorkerRuntime: () => resolveWorkerRuntime,
   resumableSession: () => resumableSession,
   runPrune: () => runPrune,
+  saveConversationCodeMode: () => saveConversationCodeMode,
   secretFileDenyRules: () => secretFileDenyRules,
   stampSharedFiles: () => stampSharedFiles,
   tagInputsLabelValue: () => tagInputsLabelValue,
@@ -373,6 +377,27 @@ function resumableSession(transcriptDir) {
   } catch {
     return null;
   }
+}
+var CODE_MODE_FILE = "maestro-code-mode";
+function saveConversationCodeMode(transcriptDir, codeMode) {
+  try {
+    import_node_fs3.default.mkdirSync(transcriptDir, { recursive: true, mode: 448 });
+    import_node_fs3.default.writeFileSync(import_node_path3.default.join(transcriptDir, CODE_MODE_FILE), codeMode ? "on\n" : "off\n");
+  } catch {
+  }
+}
+function readConversationCodeMode(transcriptDir) {
+  try {
+    const v = import_node_fs3.default.readFileSync(import_node_path3.default.join(transcriptDir, CODE_MODE_FILE), "utf8").trim();
+    return v === "on" ? true : v === "off" ? false : null;
+  } catch {
+    return null;
+  }
+}
+function resolveResumeCodeMode(saved, recorded, configured) {
+  if (saved !== null) return { codeMode: saved, source: "the kept conversation" };
+  if (recorded !== null) return { codeMode: recorded, source: "the epic worker record" };
+  return { codeMode: configured, source: "maestro.json" };
 }
 function removeWorkerTranscripts(home, projectRoot, workerName) {
   const dir = workerTranscriptDir(home, projectRoot, workerName);
@@ -1689,6 +1714,7 @@ function queryAvailable(docker) {
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   CODE_MODE_ENV,
+  CODE_MODE_FILE,
   CONTAINER_APPROVALS_DIR,
   CONTAINER_PNPM_STORE,
   EMPTY_TOOLCHAIN,
@@ -1763,6 +1789,7 @@ function queryAvailable(docker) {
   planPrune,
   pnpmStoreVolumeName,
   projectLabelFor,
+  readConversationCodeMode,
   readLockOwner,
   readWorkerToken,
   refGuardScript,
@@ -1772,10 +1799,12 @@ function queryAvailable(docker) {
   resolveApprovalsInManager,
   resolveCodeModeModel,
   resolveManagerApproval,
+  resolveResumeCodeMode,
   resolveWorkerCodeMode,
   resolveWorkerRuntime,
   resumableSession,
   runPrune,
+  saveConversationCodeMode,
   secretFileDenyRules,
   stampSharedFiles,
   tagInputsLabelValue,

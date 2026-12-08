@@ -137,6 +137,7 @@ __export(maestro_session_exports, {
   formatOverwriteRefusal: () => formatOverwriteRefusal,
   formatStampedContent: () => formatStampedContent,
   formatVerifyResult: () => formatVerifyResult,
+  formatWorktreeInclude: () => formatWorktreeInclude,
   freeformBranchFor: () => freeformBranchFor,
   freeformWorktreePathFor: () => freeformWorktreePathFor,
   gitTopLevel: () => gitTopLevel,
@@ -231,6 +232,7 @@ __export(maestro_session_exports, {
   promptEntranceRole: () => promptEntranceRole,
   provisionExcludedDirs: () => provisionExcludedDirs,
   provisionIgnoredTask: () => provisionIgnoredTask,
+  provisionWorktreeInclude: () => provisionWorktreeInclude,
   reachableFromDefault: () => reachableFromDefault,
   readConsumed: () => readConsumed,
   readGlobalHandoff: () => readGlobalHandoff,
@@ -4065,6 +4067,164 @@ function formatExcludedProvision(r) {
   return lines.length ? `${lines.join("\n")}
 ` : "";
 }
+var WORKTREE_INCLUDE_FILE = ".worktreeinclude";
+var SETTINGS_LOCAL_REL = ".claude/settings.local.json";
+function mergeMissing(dst, src) {
+  let changed = false;
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+  for (const [k, v] of Object.entries(src)) {
+    const cur = dst[k];
+    if (!(k in dst)) {
+      dst[k] = v;
+      changed = true;
+    } else if (Array.isArray(cur) && Array.isArray(v)) {
+      const extra = v.filter((x) => !cur.some((y) => same(x, y)));
+      if (extra.length) {
+        dst[k] = [...cur, ...extra];
+        changed = true;
+      }
+    } else if (isObj(cur) && isObj(v)) {
+      if (mergeMissing(cur, v)) changed = true;
+    }
+  }
+  return changed;
+}
+function mergeSettingsLocal(mainRoot, wtPath) {
+  const dest = import_node_path16.default.join(wtPath, SETTINGS_LOCAL_REL);
+  let main;
+  try {
+    main = JSON.parse(import_node_fs18.default.readFileSync(import_node_path16.default.join(mainRoot, SETTINGS_LOCAL_REL), "utf8"));
+  } catch {
+    return "not readable JSON in the main checkout, left alone";
+  }
+  if (!main || typeof main !== "object" || Array.isArray(main))
+    return "not a JSON object in the main checkout, left alone";
+  let current;
+  try {
+    current = JSON.parse(import_node_fs18.default.readFileSync(dest, "utf8"));
+  } catch (err) {
+    if (err.code !== "ENOENT") return "the worktree's copy is not readable JSON, left alone";
+    try {
+      import_node_fs18.default.mkdirSync(import_node_path16.default.dirname(dest), { recursive: true });
+      import_node_fs18.default.writeFileSync(dest, `${JSON.stringify(main, null, 2)}
+`);
+      return "copied";
+    } catch {
+      return "could not be written";
+    }
+  }
+  if (!current || typeof current !== "object" || Array.isArray(current))
+    return "the worktree's copy is not a JSON object, left alone";
+  try {
+    if (mergeMissing(current, main))
+      import_node_fs18.default.writeFileSync(dest, `${JSON.stringify(current, null, 2)}
+`);
+    return "merged";
+  } catch {
+    return "could not be written";
+  }
+}
+function listUntracked(git, root, extra) {
+  const r = git(root, [
+    "ls-files",
+    "--others",
+    ...extra,
+    "-z",
+    "--",
+    ...NEVER_COPIED_DIRS.map((d) => `:(exclude,glob)**/${d}/**`)
+  ]);
+  return r.ok ? r.out.split("\0").filter((x) => x !== "") : null;
+}
+function listTracked(git, root, listFile) {
+  const r = git(root, [
+    "ls-files",
+    "--cached",
+    "--ignored",
+    `--exclude-from=${listFile}`,
+    "-z",
+    "--",
+    ...NEVER_COPIED_DIRS.map((d) => `:(exclude,glob)**/${d}/**`)
+  ]);
+  return r.ok ? r.out.split("\0").filter((x) => x !== "") : null;
+}
+function linkLeavesRepo(root, rel) {
+  try {
+    const src = import_node_path16.default.join(root, rel);
+    if (!import_node_fs18.default.lstatSync(src).isSymbolicLink()) return false;
+    const target = import_node_path16.default.resolve(import_node_path16.default.dirname(src), import_node_fs18.default.readlinkSync(src));
+    const inside = import_node_path16.default.relative(root, target);
+    return inside === ".." || inside.startsWith(`..${import_node_path16.default.sep}`) || import_node_path16.default.isAbsolute(inside);
+  } catch {
+    return false;
+  }
+}
+function provisionWorktreeInclude(git, mainRoot, wtPath) {
+  const result = { copied: [], skipped: [] };
+  const listFile = import_node_path16.default.join(mainRoot, WORKTREE_INCLUDE_FILE);
+  let text2;
+  try {
+    text2 = import_node_fs18.default.readFileSync(listFile, "utf8");
+  } catch {
+    return result;
+  }
+  const skip = (p, reason) => {
+    if (!result.skipped.some((s) => s.path === p)) result.skipped.push({ path: p, reason });
+  };
+  const matched = listUntracked(git, mainRoot, ["--ignored", `--exclude-from=${listFile}`]);
+  const ignored = listUntracked(git, mainRoot, ["--ignored", "--exclude-standard"]);
+  if (matched === null || ignored === null) {
+    skip(WORKTREE_INCLUDE_FILE, "git could not list the files, so nothing was copied");
+    return result;
+  }
+  const trackedMatches = listTracked(git, mainRoot, listFile);
+  for (const rel of trackedMatches ?? []) skip(rel, "tracked: git already puts it in the worktree");
+  const ignoredSet = new Set(ignored);
+  const toCopy = matched.filter((rel) => ignoredSet.has(rel));
+  for (const rel of matched) if (!ignoredSet.has(rel)) skip(rel, "listed, but git does not ignore it");
+  for (const raw of text2.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#") || line.startsWith("!") || /[*?[\\]/.test(line)) continue;
+    const rel = line.replace(/^\/+/, "").replace(/\/+$/, "");
+    if (!rel) continue;
+    if (rel.split("/").includes("..")) skip(line, "contains .., outside the repository, ignored");
+    else if (!pathPresent(import_node_path16.default.join(mainRoot, rel))) skip(rel, "missing in the main checkout");
+  }
+  for (const rel of toCopy) {
+    if (linkLeavesRepo(mainRoot, rel)) {
+      skip(rel, "symlink pointing outside the repository, not copied");
+      continue;
+    }
+    if (rel === SETTINGS_LOCAL_REL) {
+      const how2 = mergeSettingsLocal(mainRoot, wtPath);
+      if (how2 === "merged" || how2 === "copied") result.copied.push(`${rel} (${how2})`);
+      else skip(rel, how2);
+      continue;
+    }
+    const how = copyIgnored(git, mainRoot, wtPath, rel);
+    if (how === "copied") result.copied.push(rel);
+    else if (how === "present") skip(rel, "already in the worktree, not overwritten");
+    else skip(rel, "could not be written, or the worktree's git would not ignore the copy");
+  }
+  return result;
+}
+function formatWorktreeInclude(r) {
+  const lines = [];
+  if (r.copied.length) {
+    const shown2 = r.copied.slice(0, 40).join(", ");
+    const more = r.copied.length > 40 ? `, and ${r.copied.length - 40} more` : "";
+    lines.push(
+      `Maestro tasks: copied ${r.copied.length} git-ignored path(s) listed in ${WORKTREE_INCLUDE_FILE} into the worktree: ${shown2}${more}.`
+    );
+  }
+  if (r.skipped.length) {
+    const shown2 = r.skipped.slice(0, 40).map((s) => `${s.path} (${s.reason})`);
+    const more = r.skipped.length > 40 ? `, and ${r.skipped.length - 40} more` : "";
+    lines.push(`Maestro tasks: ${WORKTREE_INCLUDE_FILE} paths NOT copied: ${shown2.join(", ")}${more}.`);
+  }
+  return lines.length ? `${lines.join("\n")}
+` : "";
+}
 
 // src/core/landing-guards.ts
 var import_node_fs19 = __toESM(require("node:fs"), 1);
@@ -5865,6 +6025,7 @@ function meetingNotice(meeting, agentType) {
   formatOverwriteRefusal,
   formatStampedContent,
   formatVerifyResult,
+  formatWorktreeInclude,
   freeformBranchFor,
   freeformWorktreePathFor,
   gitTopLevel,
@@ -5959,6 +6120,7 @@ function meetingNotice(meeting, agentType) {
   promptEntranceRole,
   provisionExcludedDirs,
   provisionIgnoredTask,
+  provisionWorktreeInclude,
   reachableFromDefault,
   readConsumed,
   readGlobalHandoff,
