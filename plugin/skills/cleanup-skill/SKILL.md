@@ -1,6 +1,6 @@
 ---
 name: cleanup-skill
-description: "Trims a skill down to what a session actually needs: cuts bloat and repetition from its SKILL.md, and splits growing content into sub-concepts/ or references/ files. Use after writing or deepening a skill, when a SKILL.md has grown long or repetitive, or when asked to clean up a skill."
+description: "Trims a skill to what a session needs: cuts bloat and repetition, splits growing content into sub-concepts/ or references/. Pass the skill's directory. Use after writing or deepening a skill, or when a SKILL.md is long, repetitive or asked to be cleaned up."
 ---
 
 # Cleanup Skill

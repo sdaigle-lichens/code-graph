@@ -1,6 +1,6 @@
 ---
 name: explore-concept-skills
-description: "Figures out which of the project's concept skills a task touches, and loads those SKILL.md files before any design reasoning starts; asks the code graph (search, query concept) when one exists. Called from another skill's own step 1 — not invoked directly by the user."
+description: "Finds and loads the concept skills a task touches before design starts. Called from another skill's step 1, not by the user."
 allowed-tools: Read, Grep, Glob, Bash
 user-invocable: false
 ---

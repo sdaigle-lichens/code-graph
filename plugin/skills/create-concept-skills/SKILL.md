@@ -1,6 +1,6 @@
 ---
 name: create-concept-skills
-description: "Builds a project's concept-skill list from scratch: reads the code-graph catalog to propose concepts, agrees them with the user, then writes scribe.config.json, a SKILL.md and sub-concepts/ skeleton per concept, stamps version 1.0, and builds the graph. Use when a repo has no concept skills yet, when the user asks to document the project's core concepts for agents or to initialise code-graph, or when update-concept-skills reports no list exists."
+description: "Builds a project's concept-skill list from scratch: proposes concepts from the code, agrees them with the user, writes the config and a skeleton skill per concept, and builds the graph. Use when a repo has no concept skills yet, to document its core concepts for agents or initialise code-graph, or when update-concept-skills finds no list."
 ---
 
 # Create Concept Skills

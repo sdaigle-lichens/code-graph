@@ -1,6 +1,6 @@
 ---
 name: add-concept
-description: Add one new concept to an existing scribe.config.json via seed-driven import-graph expansion. Proposes globs, gets approval, writes the config key, and auto-runs the structural build (extract + apply). Takes an optional seed (file, dir or symbol).
+description: Adds one concept to an existing scribe.config.json: proposes globs from an optional seed (file, dir or symbol), writes the key once approved, then runs extract + apply. Use when the user asks to add a concept.
 allowed-tools: Bash, Read, Write
 ---
 

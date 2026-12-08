@@ -1,6 +1,6 @@
 ---
 name: update-concept-skills
-description: "Reconciles an existing concept-skill list against what changed since it was last updated, driven by code-graph's skills status and drift reports: which concepts were added, which went away, which skills need revising; then refreshes the graph (extract, apply) and re-enriches revised concepts. Use after a feature lands, when an agent was added or removed, when a code-change report needs folding into the concept skills, or when the concept list has gone stale."
+description: "Reconciles the concept-skill list with what changed since its last update (added, removed and outdated concepts), then refreshes the graph and re-enriches revised concepts. Use after a feature lands, when an agent is added or removed, to fold in a code-change report, or when the concept list is stale."
 ---
 
 # Update Concept Skills

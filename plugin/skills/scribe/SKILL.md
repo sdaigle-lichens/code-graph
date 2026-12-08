@@ -1,6 +1,6 @@
 ---
 name: scribe
-description: "The one scribe entry point. The rule for what documentation goes where (concept skills under .claude/skills for agents, docs/ for humans, a referenced docs/ file for knowledge both need); the rule that a written SKILL.md is followed by extract + apply; the gap channel working agents report skill gaps through; and the enrichment procedure. Use when writing or moving project documentation, when a concept skill is accumulating diagrams or narrative, when deciding whether something belongs in a skill or a doc, or to enrich a concept."
+description: "Where project documentation goes (concept skills for agents, docs/ for humans), the extract + apply step after a SKILL.md edit, the skill-gap channel, and concept enrichment. Use when writing or moving project docs, deciding skill vs doc, when a concept skill accumulates narrative, or to enrich a concept."
 allowed-tools: Bash, Read, Glob, Grep, Write
 ---
 

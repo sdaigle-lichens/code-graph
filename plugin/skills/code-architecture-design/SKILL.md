@@ -1,6 +1,6 @@
 ---
 name: code-architecture-design
-description: "Architecture design pass, run before implementation: designs a deep module — a lot of behaviour behind a small interface, at a deliberately placed seam. Use when use-code-architecture-design-check says to run it, when a task adds or reshapes a concept, when several architectures are plausible, or when the user asks to design a module, an interface or a seam."
+description: "Designs a deep module before implementation: much behaviour behind a small interface, at a deliberate seam. Use when use-code-architecture-design-check says so, a task adds or reshapes a concept, several architectures are plausible, or the user asks to design a module, interface or seam."
 allowed-tools: Read, Grep, Glob, Bash
 ---
 

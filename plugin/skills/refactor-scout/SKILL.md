@@ -1,6 +1,6 @@
 ---
 name: refactor-scout
-description: "Advisory refactor scan of a given list of files: takes the path of a scope file (one existing file per line, relative to the git root), spawns its own Haiku agents with a metrics primer and prints a PROPOSALS: block for a person to triage. Changes no code. Run it when a project configures it for an epic boundary or the user asks for it by name, not as a search or review step."
+description: "Advisory refactor scan that prints a PROPOSALS: block for a person to triage and changes no code. Pass the path of a scope file (one existing file per line, relative to the git root). Use when a project configures it for an epic boundary or the user asks for it by name, not for search or review."
 argument-hint: "<scope-file>"
 allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/code-graph.cjs" scout *), Agent, Edit(scribe-output/scout/**)
 ---

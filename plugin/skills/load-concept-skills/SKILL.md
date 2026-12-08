@@ -1,6 +1,6 @@
 ---
 name: load-concept-skills
-description: "Loads the project's concept-skill list via the bundled code-graph CLI and reports whether one exists. A building block another skill calls from its own step — not invoked directly by the user."
+description: "Loads the project's concept-skill list and reports whether one exists. Called from another skill's step, not by the user."
 allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/code-graph.cjs" skills list)
 user-invocable: false
 ---
