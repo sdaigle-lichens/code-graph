@@ -7,8 +7,9 @@
 // store AND matches the code. It rebuilds, with `extract` + `apply` (the `just regraph` steps), only the
 // concepts that are missing or behind: a present concept is behind when its source files differ from the
 // hashes its `<concept>.ast.json` recorded (`unextractedChanges`, the check `skills status` uses), when it
-// has no usable `.ast.json`, or when the store's live vertices differ from the `.ast.json` (extracted but
-// not applied). A current concept is never rebuilt, so its `*.enriched.json` is not touched. A rebuild
+// has no usable `.ast.json`, when the store's live vertices differ from the `.ast.json` (extracted but
+// not applied), or when its SKILL.md differs from the body last applied (`changedSkillsIn`, the
+// comparison `refresh-skills` uses; any concept, code or docs-only). A current concept is never rebuilt, so its `*.enriched.json` is not touched. A rebuild
 // that needs a rename decision (`apply --defer-renames` exits 10) is not guessed: it exits 3 naming
 // `just regraph` / `code-graph apply <concept>`, before any score is printed. It never opens a missing
 // db (that would create an empty one). A failed build exits 3 with one line naming `just regraph`.
@@ -72,8 +73,35 @@ async function behindReason(concept, globs, db) {
   const held = storeVertices(db, concept);
   const want = new Map(vertices.map((v) => [v._key, v.contentHash]));
   const differs = held.size !== want.size || [...want].some(([k, h]) => !held.has(k) || held.get(k) !== h);
-  return differs ? "the store differs from its .ast.json (extracted, not applied)" : null;
+  if (differs) return "the store differs from its .ast.json (extracted, not applied)";
+  return skillChanged.has(concept) ? "its SKILL.md changed since it was applied" : null;
 }
+
+/**
+ * Concepts whose SKILL.md differs from the body the store last applied (the `docs/<concept>::skill` row):
+ * `changedSkillsIn`, the comparison `refresh-skills` uses, loaded from dist/ like unextracted.js.
+ * When dist/ lacks it, the config does not load or the comparison throws, the check cannot run: the other
+ * checks still do, and a `store:` line on stderr says the SKILL.md check was skipped and why (never silent).
+ */
+async function skillChangedConcepts(db) {
+  const skipped = (why) => {
+    console.error(`store: SKILL.md check skipped (${why}); only code and extract/apply state were compared`);
+    return new Set();
+  };
+  try {
+    const { tryLoadConfig } = await import(pathToFileURL(path.join(pkgDir, "dist", "config.js")).href);
+    const { changedSkillsIn } = await import(
+      pathToFileURL(path.join(pkgDir, "dist", "scribe", "skill-refresh.js")).href
+    );
+    const config = tryLoadConfig(root);
+    if (!config) return skipped("scribe.config.json did not load");
+    return new Set((await changedSkillsIn(config, db)).map((c) => c.concept));
+  } catch (err) {
+    return skipped(err instanceof Error ? err.message.split("\n")[0] : String(err));
+  }
+}
+
+let skillChanged = new Set();
 
 /**
  * The concepts to build and why, as `{ missing: string[], behind: {concept, why}[], reason: string } | null`.
@@ -97,6 +125,7 @@ export async function storeGap() {
     const live = db.prepare("SELECT count(*) AS n FROM vertices WHERE concept = ? AND status = 'live'");
     const docs = db.prepare("SELECT count(*) AS n FROM docs WHERE concept = ?");
     const missing = concepts.filter((c) => Number(live.get(c).n) === 0 && Number(docs.get(c).n) === 0);
+    skillChanged = await skillChangedConcepts(db);
     const behind = [];
     for (const c of concepts) {
       if (missing.includes(c)) continue;

@@ -15,6 +15,7 @@ import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, linkSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
+import type { DatabaseSync } from "node:sqlite";
 import { basename, dirname, join, resolve } from "node:path";
 import { dbPathFor, tryLoadConfig, type ScribeConfig } from "../config.js";
 import { checkoutOf } from "../skills/state.js";
@@ -75,11 +76,19 @@ export function refreshSkipReason(config: ScribeConfig | null): string | null {
 /** Concepts whose SKILL.md differs from the body last applied to the store at `dbPath`. */
 export async function changedSkillConcepts(config: ScribeConfig, dbPath: string): Promise<ChangedSkill[]> {
   const { getStore } = await import("./db.js");
-  const { docKey, getRecord } = await import("./rows.js");
-  const { isConceptApplied } = await import("./enrich.js"); // lazy: enrich.ts loads the store stack
   const { assertStoreNotNewer } = await import("./bootstrap.js");
   const store = getStore(dbPath);
   assertStoreNotNewer(store, dbPath); // throws NewerStoreError: the CLI exits 3, the hook reports it
+  return changedSkillsIn(config, store);
+}
+
+/**
+ * The comparison itself, on an already open store (read-only is enough): shared by `changedSkillConcepts`
+ * and `scripts/ensure-store.mjs`, which loads it from dist/ so eval's store check uses refresh-skills' rule.
+ */
+export async function changedSkillsIn(config: ScribeConfig, store: DatabaseSync): Promise<ChangedSkill[]> {
+  const { docKey, getRecord } = await import("./rows.js");
+  const { isConceptApplied } = await import("./enrich.js"); // lazy: enrich.ts loads the store stack
   const changed: ChangedSkill[] = [];
   for (const concept of Object.keys(config.concepts)) {
     let skill;

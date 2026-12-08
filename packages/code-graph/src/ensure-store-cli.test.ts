@@ -352,4 +352,106 @@ describe("ensure-store.mjs against the real dist/cli.js", () => {
       assert.deepEqual(conceptRows("a"), rowsBefore);
     }
   );
+
+  it(
+    "rebuilds a code concept whose SKILL.md alone changed since it was applied, and names that reason",
+    { timeout: TIMEOUT_MS },
+    () => {
+      fixture(["a"]);
+      assert.equal(ensureStore().status, 0);
+      const skill = path.join(root, ".claude", "skills", "a", "SKILL.md");
+      fs.writeFileSync(skill, "# a\n\nThe a concept, reworded.\n");
+      const check = ensureStore(["--check"]);
+      assert.equal(check.status, 1);
+      assert.match(check.stderr, /a: its SKILL\.md changed since it was applied/);
+      const built = ensureStore();
+      assert.equal(built.status, 0, built.stderr);
+      assert.match(built.stdout, /a: its SKILL\.md changed since it was applied; rebuilding 1 concept\(s\) \(a\)/);
+      assert.ok(
+        conceptRows("a").docs.some((d) => d.includes("reworded")),
+        "the new SKILL.md body was applied"
+      );
+      assert.equal(ensureStore(["--check"]).status, 0);
+    }
+  );
+
+  it("rebuilds a docs-only concept whose SKILL.md alone changed since it was applied", { timeout: TIMEOUT_MS }, () => {
+    fixture(["a"]);
+    const skill = path.join(root, ".claude", "skills", "d", "SKILL.md");
+    fs.mkdirSync(path.dirname(skill), { recursive: true });
+    fs.writeFileSync(skill, "# d\n\nA docs-only concept.\n");
+    const config = JSON.parse(fs.readFileSync(path.join(root, "scribe.config.json"), "utf8"));
+    config.concepts.d = { globs: [".claude/skills/d/*.md"], skill: ".claude/skills/d/SKILL.md" };
+    fs.writeFileSync(path.join(root, "scribe.config.json"), JSON.stringify(config, null, 2));
+    assert.equal(ensureStore().status, 0);
+    assert.equal(liveCount("d"), 0, "no code vertices");
+    assert.equal(ensureStore(["--check"]).status, 0);
+
+    fs.writeFileSync(skill, "# d\n\nA docs-only concept, reworded.\n");
+    const check = ensureStore(["--check"]);
+    assert.equal(check.status, 1);
+    assert.match(check.stderr, /d: its SKILL\.md changed since it was applied; would build d/);
+    assert.ok(!/\ba: /.test(check.stderr), "the unchanged concept is not named");
+    const built = ensureStore();
+    assert.equal(built.status, 0, built.stderr);
+    assert.match(built.stdout, /d: its SKILL\.md changed since it was applied/);
+    assert.ok(
+      conceptRows("d").docs.some((x) => x.includes("reworded")),
+      "the new SKILL.md body was applied"
+    );
+    assert.equal(ensureStore(["--check"]).status, 0);
+  });
+
+  it(
+    "does not rebuild a concept whose SKILL.md was rewritten with the same body: store untouched",
+    { timeout: TIMEOUT_MS },
+    () => {
+      fixture(["a"]);
+      assert.equal(ensureStore().status, 0);
+      const skill = path.join(root, ".claude", "skills", "a", "SKILL.md");
+      fs.writeFileSync(skill, fs.readFileSync(skill, "utf8")); // new mtime, same bytes
+      const before = fs.statSync(dbFile());
+      const r = ensureStore();
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.stdout, "");
+      const after = fs.statSync(dbFile());
+      assert.equal(after.mtimeMs, before.mtimeMs);
+      assert.equal(after.size, before.size);
+    }
+  );
+
+  it(
+    "a SKILL.md rewritten with the same body does not rebuild a current code concept: enriched and ast files untouched",
+    { timeout: TIMEOUT_MS },
+    () => {
+      fixture(["a"]);
+      assert.equal(ensureStore().status, 0);
+      const ast = JSON.parse(fs.readFileSync(path.join(root, "scribe-output", "a.ast.json"), "utf8")) as {
+        vertices: { _key: string }[];
+      };
+      const partial = path.join(tmp, "a-partial.json");
+      fs.writeFileSync(
+        partial,
+        JSON.stringify({ concept: "a", vertices: [{ _key: ast.vertices[0]!._key, purpose: "doubles" }], edges: [] })
+      );
+      cli(["enrich", "merge", "a", partial]);
+      const enrichedPath = path.join(root, "scribe-output", "a.enriched.json");
+      const astPath = path.join(root, "scribe-output", "a.ast.json");
+      const enrichedBefore = fs.readFileSync(enrichedPath);
+      const enrichedStat = fs.statSync(enrichedPath);
+      const astBefore = fs.readFileSync(astPath);
+      const rowsBefore = conceptRows("a");
+
+      const skill = path.join(root, ".claude", "skills", "a", "SKILL.md");
+      fs.writeFileSync(skill, fs.readFileSync(skill, "utf8")); // new mtime, same bytes
+      assert.equal(ensureStore(["--check"]).status, 0, "the check reports nothing to build");
+      const r = ensureStore();
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.stdout, "", "no store: line, no rebuild");
+      assert.ok(fs.readFileSync(enrichedPath).equals(enrichedBefore), "a.enriched.json is byte-identical");
+      assert.equal(fs.statSync(enrichedPath).mtimeMs, enrichedStat.mtimeMs, "a.enriched.json was not rewritten");
+      assert.ok(fs.readFileSync(astPath).equals(astBefore), "a.ast.json is byte-identical");
+      assert.deepEqual(conceptRows("a"), rowsBefore, "the store rows are unchanged");
+    }
+  );
 });
