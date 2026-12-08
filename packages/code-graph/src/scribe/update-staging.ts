@@ -224,7 +224,7 @@ export type InstallResult = {
   unfinished?: UnfinishedConcept[];
   /** scribe.config.json still holds something of a concept left to finish: it must not be committed. */
   configStuck?: boolean;
-  /** Of an incomplete run: the concepts it finished, which are all it may commit. */
+  /** The concepts the run finished (installed, or removed by the session), which are all it may commit. */
   finished?: string[];
 };
 
@@ -584,7 +584,7 @@ export async function installStaged(o: {
     lines,
     concepts: [...revised, ...created, ...stampOnly, ...selfIds],
     ...(refused.length > 0 ? { refused } : {}),
-    ...(complete ? {} : { unfinished: [...unfinished.values()], finished }),
+    ...(complete ? { finished } : { unfinished: [...unfinished.values()], finished }),
     ...(configStuck ? { configStuck } : {}),
   };
 }
@@ -735,14 +735,20 @@ export type DeclarationOwnership = {
  * Whether an incomplete run may commit scribe.config.json: only when all that differs from `before` is the
  * entry of a concept in `finished`. Anything else (another concept, the order, another key) is left alone.
  */
-export function declarationOwnership(root: string, before: string, finished: string[]): DeclarationOwnership {
+export function declarationOwnership(
+  root: string,
+  before: string,
+  finished: string[],
+  /** A complete run advances the repo-level `skills` record itself: that difference is the run's. */
+  ownSkillsRecord = false
+): DeclarationOwnership {
   try {
     const text = readFileSync(join(root, "scribe.config.json"), "utf-8");
     if (text === before) return { commit: true, unowned: [], concerned: [] };
     const { concepts: now = {}, ...rest } = JSON.parse(text) as Declared;
     const { concepts: was = {}, ...restBefore } = JSON.parse(before) as Declared;
     const unowned = [...new Set([...Object.keys(restBefore), ...Object.keys(rest)])]
-      .filter((k) => !same(rest[k], restBefore[k]))
+      .filter((k) => !(ownSkillsRecord && k === "skills") && !same(rest[k], restBefore[k]))
       .map((k) => `"${k}"`);
     const concerned: string[] = [];
     for (const id of new Set([...Object.keys(was), ...Object.keys(now)])) {
@@ -755,7 +761,8 @@ export function declarationOwnership(root: string, before: string, finished: str
     }
     const kept = (a: object, b: object) => Object.keys(a).filter((k) => Object.hasOwn(b, k));
     if (!same(kept(was, now), kept(now, was))) unowned.push("the order of the concepts");
-    if (unowned.length === 0 && concerned.length === 0) unowned.push("its layout");
+    const recordMoved = ownSkillsRecord && !same(rest.skills, restBefore.skills);
+    if (unowned.length === 0 && concerned.length === 0 && !recordMoved) unowned.push("its layout");
     return { commit: unowned.length === 0, unowned, concerned: unowned.length === 0 ? [] : concerned };
   } catch (err) {
     return { commit: false, unowned: [`it could not be read (${(err as Error).message})`], concerned: finished };

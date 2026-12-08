@@ -238,6 +238,8 @@ describe("a complete run whose files were clean", () => {
         writeManifest(s, [
           { id: "alpha", action: "revised" },
           { id: "gamma", action: "created" },
+          // A removal is the run's only when the manifest names it.
+          { id: "beta", action: "untouched", reason: "removed" },
         ]);
       })
     );
@@ -269,7 +271,11 @@ describe("review fixes: what a complete run takes", () => {
       session((s) => {
         const removed = cg(root, ["delete-concept", "beta", "--yes", "--keep-enriched"]);
         assert.equal(removed.code, 0, removed.stderr);
-        stageRevisedAlpha(s);
+        stageSkill(s, "alpha", REVISED);
+        writeManifest(s, [
+          { id: "alpha", action: "revised" },
+          { id: "beta", action: "untouched", reason: "removed" },
+        ]);
       })
     );
     assert.ok(r.state.commit, r.report);
@@ -277,14 +283,16 @@ describe("review fixes: what a complete run takes", () => {
     assert.deepEqual(status(), []);
   });
 
-  it("a tracked sub-concept file that was dirty before the run blocks the commit", async () => {
+  it("a tracked sub-concept file that was dirty before the run is not the run's: it stays out of the commit", async () => {
     const sub = ".claude/skills/alpha/sub-concepts/notes.md";
     writeRel(root, sub, "one\n");
     git(root, "add", sub);
     git(root, "commit", "-q", "-m", "alpha sub-concept");
     writeRel(root, sub, "two\n");
-    const before = head();
-    assertUncommitted(await runOnce(), before, /before the run: .*sub-concepts\/notes\.md/);
+    const r = await runOnce();
+    assert.ok(r.state.commit, r.report);
+    assert.deepEqual(committedFiles(), RUN_FILES);
+    assert.deepEqual(status(), [` M ${sub}`]);
   });
 
   it("a file with glob characters in its name that the run did not write stays out", async () => {

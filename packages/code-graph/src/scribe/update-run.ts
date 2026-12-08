@@ -1066,10 +1066,12 @@ export async function runUpdate(
       const output = join(configRoot, "scribe-output");
       if (existsSync(output)) ensureStateIgnore(output);
       // An incomplete run commits only what its finished concepts own; the rest is left and named.
+      // A complete run follows the same rule (task 097): its files by name, never a concept folder, and
+      // scribe.config.json only when every difference is its own (its repo-level record included).
       let finished: { ids: string[]; config: boolean } | undefined;
-      if (!install.complete) {
+      {
         const ids = install.finished ?? [];
-        const owned = configBefore ? declarationOwnership(configRoot, configBefore.text, ids) : null;
+        const owned = configBefore ? declarationOwnership(configRoot, configBefore.text, ids, install.complete) : null;
         finished = {
           ids: ids.filter((id) => !owned?.concerned.includes(id)),
           config: owned?.commit ?? false,
@@ -1086,13 +1088,13 @@ export async function runUpdate(
             snapshot,
             config: after,
             concepts: [...runConcepts],
-            ...(finished ? { finished } : {}),
+            finished,
             ignoreFiles: [stateDir, output].map((dir) => join(dir, STATE_IGNORE_FILE)),
             dbName: after ? basename(dbPathFor(after)) : "graph.db",
             summary: install.lines,
             env,
           });
-      if (!install.complete) {
+      {
         const left = await changedDuringRun(snapshot, env);
         install = { ...install, lines: [...install.lines, ...left.map((n) => `- ${n}`)] };
       }
@@ -1128,7 +1130,8 @@ export async function runUpdate(
             readInstallMode(configRoot) === "local"
               ? `- local install: nothing was committed because ${LOCAL_NO_COMMIT_REASON}; the files stay on disk, excluded from git`
               : "sha" in committed
-                ? `- commit: ${committed.sha} ${committed.subject} (${committed.files.length} file(s))`
+                ? `- commit: ${committed.sha} ${committed.subject} (${committed.files.length} file(s))` +
+                  (committed.trouble ? `; git reported: ${committed.trouble}` : "")
                 : `- changes are left uncommitted (review with git diff) because ${committed.reason}`,
           ]),
       ...untrackReportLines(configRoot, stateDir, config ? basename(dbPathFor(config)) : undefined),
