@@ -648,11 +648,16 @@
     "status": "done",
     "blockedBy": [],
     "epic": "concept-skills-auto-update",
-    "unmerged": true
+    "landing": {
+      "result": "merged",
+      "sha": "43aa6b0b9a9dcab474e8b7ef420159f6cec242bd",
+      "at": "2026-12-07T23:52:25.412Z"
+    }
   },
   "097-make-the-unattended-update-s-complete-run-commit-include-only-its-own-files-and-report-its-commit-truthfully.md": {
-    "status": "ready",
+    "status": "done",
     "blockedBy": [],
-    "epic": "concept-skills-auto-update"
+    "epic": "concept-skills-auto-update",
+    "unmerged": true
   }
 }

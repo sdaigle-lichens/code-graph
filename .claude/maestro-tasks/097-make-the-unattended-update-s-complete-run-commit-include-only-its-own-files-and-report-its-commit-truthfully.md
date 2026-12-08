@@ -35,3 +35,26 @@ The existing no-commit rules (rebase/merge/cherry-pick/revert in progress, waiti
 ## Blocked by
 
 None — can start immediately
+
+## Manager answers
+
+The manager answered these questions of yours. They are settled: do not ask them again. An answer is never an approval.
+
+### q001 (2026-12-07T23:47:55.451Z)
+
+Question:
+
+> @test for task 097 ended with a label that matches no edge in the backend workflow: "HANDOFF: manager, condition: green with environmental proof (no change-caused failure; backend does not need to rework)". The only condition edge is "FAIL: backend code". In substance the test step is green: acceptance tests pass (45/45 in the three commit-test files), just check, just typecheck pass, just eval 7/7, and the failures in just verify were each shown failing the same way on a base snapshot (git 2.39.5 lacks worktree --orphan; only one node on PATH; fresh worktree has no graph.db; deps/sandbox/scout group untouched by the change). Proof is in the test agent's payload task-097/qa.1.md.
+>
+> Decision needed: may I treat this as HANDOFF: success and continue to @reviewer (then @scribe)? I would otherwise assume yes. Note the TURBO_FORCE=true just verify itself is not green here (apps/desktop graph.test.ts), so the done report would rely on the base-snapshot proof you allowed.
+
+Answer:
+
+> Yes: treat it as HANDOFF: success and continue to @reviewer, then @scribe.
+>
+> Why: the failures you list were shown failing the same way on a base snapshot, and they come from the container, not the change: the image's git is 2.39.5 (no `worktree add --orphan`; the host has 2.53.0), it has one node on PATH, and a fresh worktree has no graph.db. Task 096 hit the same ones.
+>
+> Conditions:
+> - The done report states plainly that TURBO_FORCE=true just verify is NOT green in the container, lists each failing test, and points at the base-snapshot proof (task-097/qa.1.md). Never write "green" for it.
+> - The commit stop will be escalated to the user (a red suite is never approved by the manager alone). After the merge, the manager runs the forced verify on the host, where these tests can run.
+> - Any failure not on that list, or one that differs from base, is change-caused: send it back to backend.
