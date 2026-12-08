@@ -665,8 +665,9 @@
     }
   },
   "098-make-just-eval-rebuild-a-concept-whose-skill-md-changed-since-it-was-applied.md": {
-    "status": "ready",
+    "status": "done",
     "blockedBy": [],
-    "epic": "concept-skills-auto-update"
+    "epic": "concept-skills-auto-update",
+    "unmerged": true
   }
 }

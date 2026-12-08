@@ -183,6 +183,16 @@
       "approvals_in_manager": true,
       "code_mode": true,
       "finished_at": "2026-12-07T23:58:52.404Z"
+    },
+    {
+      "name": "concept-skills-auto-update-098",
+      "task": "098-make-just-eval-rebuild-a-concept-whose-skill-md-changed-since-it-was-applied.md",
+      "added_at": "2026-12-08T14:28:59.817Z",
+      "runtime": "docker",
+      "manager_approval": true,
+      "approvals_in_manager": true,
+      "code_mode": true,
+      "pane": "w2:p1D"
     }
   ],
   "log": [
@@ -915,6 +925,54 @@
       "id": "r026",
       "file": "inbox/r026-097-make-the-unattended-update-s-complete-run-commit-include-only-its-own-files-and-report-its-commit-truthfully.md",
       "at": "2026-12-08T00:23:20.427Z",
+      "by": "maestro-mgr-d44ba39b"
+    },
+    {
+      "kind": "review",
+      "id": "m019",
+      "task": "098-make-just-eval-rebuild-a-concept-whose-skill-md-changed-since-it-was-applied.md",
+      "round": 1,
+      "file": ".claude/maestro-tasks/098-make-just-eval-rebuild-a-concept-whose-skill-md-changed-since-it-was-applied.review.md",
+      "at": "2026-12-08T14:43:46.917Z",
+      "from": "concept-skills-auto-update-098"
+    },
+    {
+      "kind": "verdict",
+      "id": "m019",
+      "task": "098-make-just-eval-rebuild-a-concept-whose-skill-md-changed-since-it-was-applied.md",
+      "verdict": "on-track",
+      "effective": "on-track",
+      "at": "2026-12-08T14:43:59.363Z",
+      "by": "maestro-mgr-d44ba39b"
+    },
+    {
+      "kind": "report",
+      "id": "r027",
+      "task": "098-make-just-eval-rebuild-a-concept-whose-skill-md-changed-since-it-was-applied.md",
+      "file": "inbox/r027-098-make-just-eval-rebuild-a-concept-whose-skill-md-changed-since-it-was-applied.md",
+      "at": "2026-12-08T15:09:53.715Z",
+      "from": "concept-skills-auto-update-098"
+    },
+    {
+      "kind": "ack",
+      "id": "r027",
+      "file": "inbox/r027-098-make-just-eval-rebuild-a-concept-whose-skill-md-changed-since-it-was-applied.md",
+      "at": "2026-12-08T15:10:19.687Z",
+      "by": "maestro-mgr-d44ba39b"
+    },
+    {
+      "kind": "report",
+      "id": "r028",
+      "task": "098-make-just-eval-rebuild-a-concept-whose-skill-md-changed-since-it-was-applied.md",
+      "file": "inbox/r028-098-make-just-eval-rebuild-a-concept-whose-skill-md-changed-since-it-was-applied.md",
+      "at": "2026-12-08T15:10:51.653Z",
+      "from": "concept-skills-auto-update-098"
+    },
+    {
+      "kind": "ack",
+      "id": "r028",
+      "file": "inbox/r028-098-make-just-eval-rebuild-a-concept-whose-skill-md-changed-since-it-was-applied.md",
+      "at": "2026-12-08T15:11:13.509Z",
       "by": "maestro-mgr-d44ba39b"
     }
   ],
