@@ -40,6 +40,8 @@ __export(maestro_worker_runtime_exports, {
   EMPTY_TOOLCHAIN: () => EMPTY_TOOLCHAIN,
   GIT_REQUIRED_DIRS: () => GIT_REQUIRED_DIRS,
   GIT_WRITABLE_PATHS: () => GIT_WRITABLE_PATHS,
+  HERDR_STATE_FILE_ENV: () => HERDR_STATE_FILE_ENV,
+  HERDR_STATE_FILE_NAME: () => HERDR_STATE_FILE_NAME,
   JUST_NPM_PACKAGE: () => JUST_NPM_PACKAGE,
   KNOWN_HOOK_PACKAGES: () => KNOWN_HOOK_PACKAGES,
   PROJECT_LABEL: () => PROJECT_LABEL,
@@ -50,6 +52,7 @@ __export(maestro_worker_runtime_exports, {
   REF_GUARD_MARKER: () => REF_GUARD_MARKER,
   REF_GUARD_READONLY_PATHS: () => REF_GUARD_READONLY_PATHS,
   SECRET_FILE_PATTERNS: () => SECRET_FILE_PATTERNS,
+  SHARED_WRITABLE_DIRS: () => SHARED_WRITABLE_DIRS,
   TAG_INPUTS_LABEL: () => TAG_INPUTS_LABEL,
   WORKER_BASE_ENV: () => WORKER_BASE_ENV,
   WORKER_BRANCH_ENV: () => WORKER_BRANCH_ENV,
@@ -60,6 +63,7 @@ __export(maestro_worker_runtime_exports, {
   WORKER_RUNTIME_SCRIPT: () => WORKER_RUNTIME_SCRIPT,
   WORKER_TOKEN_REL: () => WORKER_TOKEN_REL,
   WORKER_TRANSCRIPTS_REL: () => WORKER_TRANSCRIPTS_REL,
+  WORKER_WORKTREE_ENV: () => WORKER_WORKTREE_ENV,
   acquireWorkerLock: () => acquireWorkerLock,
   approvalsDir: () => approvalsDir,
   claudeJsonFor: () => claudeJsonFor,
@@ -79,7 +83,9 @@ __export(maestro_worker_runtime_exports, {
   formatBytes: () => formatBytes,
   formatPrune: () => formatPrune,
   gatherImageSpec: () => gatherImageSpec,
+  herdrStateScript: () => herdrStateScript,
   hookPackagesFor: () => hookPackagesFor,
+  hookStateFor: () => hookStateFor,
   imagePluginProbe: () => imagePluginProbe,
   imageTag: () => imageTag,
   imageTagInputs: () => imageTagInputs,
@@ -111,7 +117,9 @@ __export(maestro_worker_runtime_exports, {
   projectLabelFor: () => projectLabelFor,
   readConversationCodeMode: () => readConversationCodeMode,
   readLockOwner: () => readLockOwner,
+  readStateFile: () => readStateFile,
   readWorkerToken: () => readWorkerToken,
+  recordWorkerModulesTask: () => recordWorkerModulesTask,
   refGuardScript: () => refGuardScript,
   refreshRuntimeWords: () => refreshRuntimeWords,
   removeWorkerModules: () => removeWorkerModules,
@@ -127,6 +135,7 @@ __export(maestro_worker_runtime_exports, {
   saveConversationCodeMode: () => saveConversationCodeMode,
   secretFileDenyRules: () => secretFileDenyRules,
   stampSharedFiles: () => stampSharedFiles,
+  startHerdrRelay: () => startHerdrRelay,
   tagInputsLabelValue: () => tagInputsLabelValue,
   tokenSetupMessage: () => tokenSetupMessage,
   transcriptProjectKey: () => transcriptProjectKey,
@@ -137,29 +146,198 @@ __export(maestro_worker_runtime_exports, {
   workerModulesDir: () => workerModulesDir,
   workerMounts: () => workerMounts,
   workerPrepareArgs: () => workerPrepareArgs,
+  workerProjectSegment: () => workerProjectSegment,
   workerRunArgs: () => workerRunArgs,
   workerTranscriptDir: () => workerTranscriptDir,
   workspaceModuleDirs: () => workspaceModuleDirs,
+  worktreeAdminDir: () => worktreeAdminDir,
   worktreeMountPath: () => worktreeMountPath,
   worktreePackageManager: () => worktreePackageManager,
-  writeBuildContext: () => writeBuildContext
+  writeBuildContext: () => writeBuildContext,
+  writeStateFile: () => writeStateFile
 });
 module.exports = __toCommonJS(maestro_worker_runtime_exports);
 
+// src/core/worker-herdr-relay.ts
+var import_node_fs = __toESM(require("node:fs"), 1);
+var import_node_path = __toESM(require("node:path"), 1);
+var STATES = /* @__PURE__ */ new Set(["idle", "working", "blocked", "released"]);
+var HERDR_STATE_FILE_ENV = "MAESTRO_HERDR_STATE_FILE";
+var HERDR_STATE_FILE_NAME = "maestro-herdr-state";
+var CONTAINER_HERDR_HOOK = "/usr/local/lib/maestro/herdr-state.cjs";
+var HERDR_HOOK_EVENTS = [
+  "SessionStart",
+  "UserPromptSubmit",
+  "PreToolUse",
+  "PostToolUse",
+  "Notification",
+  "Stop",
+  "SessionEnd"
+];
+function hookStateFor(ev) {
+  switch (ev?.hook_event_name) {
+    case "SessionStart":
+    case "Stop":
+      return "idle";
+    case "UserPromptSubmit":
+    case "PostToolUse":
+      return "working";
+    case "PreToolUse":
+      return ev.tool_name === "AskUserQuestion" ? "blocked" : "working";
+    case "Notification":
+      if (ev.notification_type === "idle_prompt") return "idle";
+      if (ev.notification_type === "permission_prompt" || ev.notification_type === "elicitation_dialog")
+        return "blocked";
+      return null;
+    case "SessionEnd":
+      return "released";
+    default:
+      return null;
+  }
+}
+function readStateFile(file) {
+  try {
+    const v = JSON.parse(import_node_fs.default.readFileSync(file, "utf8"));
+    if (typeof v.state !== "string" || !STATES.has(v.state)) return null;
+    return { state: v.state, seq: typeof v.seq === "number" ? v.seq : 0, at: String(v.at ?? "") };
+  } catch {
+    return null;
+  }
+}
+function writeStateFile(file, state, now = /* @__PURE__ */ new Date()) {
+  const seq = (readStateFile(file)?.seq ?? 0) + 1;
+  const tmp = `${file}.${process.pid}.tmp`;
+  import_node_fs.default.mkdirSync(import_node_path.default.dirname(file), { recursive: true });
+  import_node_fs.default.writeFileSync(tmp, JSON.stringify({ state, seq, at: now.toISOString() }));
+  import_node_fs.default.renameSync(tmp, file);
+}
+function herdrHookSettings() {
+  const hooks = {};
+  for (const ev of HERDR_HOOK_EVENTS)
+    hooks[ev] = [{ hooks: [{ type: "command", command: `node ${CONTAINER_HERDR_HOOK}` }] }];
+  return hooks;
+}
+function herdrStateScript() {
+  return `#!/usr/bin/env node
+// Maestro (217): writes this worker's herdr state for the host launcher to relay. Always exits 0.
+"use strict";
+const fs = require("fs");
+const path = require("path");
+function stateFor(ev) {
+  switch (ev && ev.hook_event_name) {
+    case "SessionStart":
+    case "Stop":
+      return "idle";
+    case "UserPromptSubmit":
+    case "PostToolUse":
+      return "working";
+    case "PreToolUse":
+      return ev.tool_name === "AskUserQuestion" ? "blocked" : "working";
+    case "Notification":
+      if (ev.notification_type === "idle_prompt") return "idle";
+      if (ev.notification_type === "permission_prompt" || ev.notification_type === "elicitation_dialog") return "blocked";
+      return null;
+    case "SessionEnd":
+      return "released";
+    default:
+      return null;
+  }
+}
+try {
+  const file = process.env.${HERDR_STATE_FILE_ENV};
+  const state = file ? stateFor(JSON.parse(fs.readFileSync(0, "utf8"))) : null;
+  if (file && state) {
+    let seq = 0;
+    try {
+      seq = Number(JSON.parse(fs.readFileSync(file, "utf8")).seq) || 0;
+    } catch {}
+    const tmp = file + "." + process.pid + ".tmp";
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(tmp, JSON.stringify({ state, seq: seq + 1, at: new Date().toISOString() }));
+    fs.renameSync(tmp, file);
+  }
+} catch {}
+process.exit(0);
+`;
+}
+var SAFE_ARG = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
+function onPath(name, pathValue) {
+  for (const dir of (pathValue ?? "").split(import_node_path.default.delimiter)) {
+    if (!dir) continue;
+    try {
+      const p = import_node_path.default.join(dir, name);
+      if (import_node_fs.default.statSync(p).isFile()) {
+        import_node_fs.default.accessSync(p, import_node_fs.default.constants.X_OK);
+        return true;
+      }
+    } catch {
+    }
+  }
+  return false;
+}
+function startHerdrRelay(o) {
+  const none = { stop() {
+  } };
+  const pane = (o.pane ?? o.env.HERDR_PANE_ID ?? "").trim();
+  if (!pane || !SAFE_ARG.test(pane) || !SAFE_ARG.test(o.source) || !onPath("herdr", o.env.PATH)) return none;
+  const base = ["--source", o.source, "--agent", "claude"];
+  const call = (args) => {
+    try {
+      o.run(args);
+    } catch {
+    }
+  };
+  let last = null;
+  let reported = false;
+  let stopped = false;
+  const release = () => {
+    if (!reported) return;
+    reported = false;
+    call(["pane", "release-agent", pane, ...base]);
+  };
+  const poll = () => {
+    if (stopped) return;
+    const rec = readStateFile(o.stateFile);
+    if (!rec || rec.state === last) return;
+    last = rec.state;
+    if (rec.state === "released") return release();
+    reported = true;
+    call([
+      "pane",
+      "report-agent",
+      pane,
+      ...base,
+      "--state",
+      rec.state,
+      ...o.resumeCommand?.length ? ["--", ...o.resumeCommand] : []
+    ]);
+  };
+  const timer = setInterval(poll, o.intervalMs ?? 300);
+  return {
+    stop() {
+      if (stopped) return;
+      poll();
+      stopped = true;
+      clearInterval(timer);
+      release();
+    }
+  };
+}
+
 // src/core/worker-runtime.ts
 var import_node_crypto = __toESM(require("node:crypto"), 1);
+var import_node_fs4 = __toESM(require("node:fs"), 1);
+var import_node_path4 = __toESM(require("node:path"), 1);
+
+// src/core/manager-approval.ts
 var import_node_fs3 = __toESM(require("node:fs"), 1);
 var import_node_path3 = __toESM(require("node:path"), 1);
 
-// src/core/manager-approval.ts
+// src/core/worktree.ts
 var import_node_fs2 = __toESM(require("node:fs"), 1);
 var import_node_path2 = __toESM(require("node:path"), 1);
-
-// src/core/worktree.ts
-var import_node_fs = __toESM(require("node:fs"), 1);
-var import_node_path = __toESM(require("node:path"), 1);
 function taskNumber(filename) {
-  const m = /^(\d+)-/.exec(import_node_path.default.basename(filename));
+  const m = /^(\d+)-/.exec(import_node_path2.default.basename(filename));
   return m ? m[1] : null;
 }
 function worktreeBranchFor(filename) {
@@ -169,12 +347,12 @@ function worktreeBranchFor(filename) {
 function worktreePathFor(mainRoot, filename) {
   const n = taskNumber(filename);
   if (!n) return null;
-  return import_node_path.default.join(import_node_path.default.dirname(mainRoot), `${import_node_path.default.basename(mainRoot)}-task-${n}`);
+  return import_node_path2.default.join(import_node_path2.default.dirname(mainRoot), `${import_node_path2.default.basename(mainRoot)}-task-${n}`);
 }
 
 // src/core/manager-approval.ts
 var APPROVALS_DIR_ENV = "MAESTRO_APPROVALS_DIR";
-var APPROVALS_REL = import_node_path2.default.join(".config", "maestro", "approvals");
+var APPROVALS_REL = import_node_path3.default.join(".config", "maestro", "approvals");
 function resolveManagerApproval(cfg) {
   if (!cfg || cfg.version !== 3) return false;
   const v = cfg.manager_approval;
@@ -187,20 +365,23 @@ function resolveApprovalsInManager(cfg) {
 }
 function approvalsDir(home, env = process.env) {
   const override = env[APPROVALS_DIR_ENV]?.trim();
-  return override ? override : import_node_path2.default.join(home, APPROVALS_REL);
+  return override ? override : import_node_path3.default.join(home, APPROVALS_REL);
 }
-var KEYS_REL = import_node_path2.default.join(".config", "maestro", "keys");
+var KEYS_REL = import_node_path3.default.join(".config", "maestro", "keys");
 
 // src/core/worker-runtime.ts
 var WORKER_RUNTIME_ENV = "MAESTRO_WORKER_RUNTIME";
 var WORKER_RUNTIME_SCRIPT = ".claude/scripts/maestro-worker-runtime.cjs";
-var WORKER_TOKEN_REL = import_node_path3.default.join(".config", "maestro", "worker-token");
+var WORKER_TOKEN_REL = import_node_path4.default.join(".config", "maestro", "worker-token");
 var CONTAINER_USER = "worker";
 var CONTAINER_HOME = "/home/worker";
-var BASE_IMAGE = "node:22-bookworm-slim";
+var BASE_IMAGE = "node:22-trixie-slim";
+var DEFAULT_NODE_MAJOR = 22;
+var EXTRA_NODE_VARIANT = "trixie-slim";
+var EXTRA_NODE_DIR = "/opt/node";
 var CONTAINER_PNPM_STORE = "/pnpm-store";
 var JUST_NPM_PACKAGE = "rust-just@1.59.0";
-var CONTAINER_APPROVALS_DIR = `${CONTAINER_HOME}/${APPROVALS_REL.split(import_node_path3.default.sep).join("/")}`;
+var CONTAINER_APPROVALS_DIR = `${CONTAINER_HOME}/${APPROVALS_REL.split(import_node_path4.default.sep).join("/")}`;
 var READONLY_PATHS = [
   ".claude/settings.json",
   ".claude/settings.local.json",
@@ -210,14 +391,42 @@ var READONLY_PATHS = [
   ".git/hooks",
   ".git/config"
 ];
-var GIT_WRITABLE_PATHS = [
-  ".git/objects",
-  ".git/refs",
-  ".git/logs",
-  ".git/worktrees",
-  ".git/lfs",
-  ".git/rr-cache"
+var SHARED_WRITABLE_DIRS = [
+  ".claude/maestro-tasks",
+  ".claude/epics",
+  ".claude/channels",
+  ".claude/maestro_sessions",
+  ".claude/maestro-metrics",
+  ".claude/logs"
 ];
+var WORKER_WORKTREE_ENV = "MAESTRO_WORKER_WORKTREE";
+var GIT_WRITABLE_PATHS = [".git/objects", ".git/refs", ".git/logs", ".git/lfs", ".git/rr-cache"];
+var WORKTREES_ADMIN_PATH = ".git/worktrees";
+var CONTAINER_GIT_CONFIG = [["gc.worktreePruneExpire", "never"]];
+function containerGitConfigArgs() {
+  const args = ["-e", `GIT_CONFIG_COUNT=${CONTAINER_GIT_CONFIG.length}`];
+  CONTAINER_GIT_CONFIG.forEach(
+    ([k, v], i) => args.push("-e", `GIT_CONFIG_KEY_${i}=${k}`, "-e", `GIT_CONFIG_VALUE_${i}=${v}`)
+  );
+  return args;
+}
+function worktreeAdminDir(repoRoot, worktreePath) {
+  if (!worktreePath) return null;
+  try {
+    const text = import_node_fs4.default.readFileSync(import_node_path4.default.join(worktreePath, ".git"), "utf8");
+    const m = /^gitdir:\s*(.+?)\s*$/m.exec(text);
+    if (!m) return null;
+    const dir = import_node_path4.default.resolve(worktreePath, m[1]);
+    const parent = import_node_path4.default.join(repoRoot, WORKTREES_ADMIN_PATH);
+    if (import_node_path4.default.dirname(dir) !== parent || import_node_path4.default.basename(dir) !== import_node_path4.default.basename(worktreePath)) return null;
+    if (!import_node_fs4.default.statSync(dir).isDirectory()) return null;
+    const back = import_node_fs4.default.readFileSync(import_node_path4.default.join(dir, "gitdir"), "utf8").trim();
+    const real = (p) => import_node_fs4.default.realpathSync(p);
+    return real(import_node_path4.default.resolve(dir, back)) === real(import_node_path4.default.join(worktreePath, ".git")) ? dir : null;
+  } catch {
+    return null;
+  }
+}
 var REF_GUARD_READONLY_PATHS = [".git/packed-refs"];
 var WORKER_BRANCH_ENV = "MAESTRO_WORKER_BRANCH";
 var REF_GUARD_LOCK_NOTE = `maestro worker: a git rebase or reset in the container may print "Unable to create '.git/packed-refs.lock': Read-only file system". That is expected and harmless: packed-refs is read-only so the worker cannot move the default branch.`;
@@ -270,11 +479,11 @@ exit 0
 `;
 }
 function installRefGuard(hooksDir) {
-  const file = import_node_path3.default.join(hooksDir, "reference-transaction");
+  const file = import_node_path4.default.join(hooksDir, "reference-transaction");
   const want = refGuardScript();
   let have = null;
   try {
-    have = import_node_fs3.default.readFileSync(file, "utf8");
+    have = import_node_fs4.default.readFileSync(file, "utf8");
   } catch {
     have = null;
   }
@@ -285,12 +494,12 @@ function installRefGuard(hooksDir) {
       message: `${file} is a reference-transaction hook this project already has, so Maestro did not replace it and a worker container is NOT stopped from moving branches other than its own. Run the guard from it (the first lines of ${file} are Maestro's own when it installs it), or move yours aside and launch again. The default branch's ref file and packed-refs are still mounted read-only.`
     };
   if (have === want) {
-    import_node_fs3.default.chmodSync(file, 493);
+    import_node_fs4.default.chmodSync(file, 493);
     return { ok: true, path: file, changed: false };
   }
-  import_node_fs3.default.mkdirSync(hooksDir, { recursive: true });
-  import_node_fs3.default.writeFileSync(file, want, { mode: 493 });
-  import_node_fs3.default.chmodSync(file, 493);
+  import_node_fs4.default.mkdirSync(hooksDir, { recursive: true });
+  import_node_fs4.default.writeFileSync(file, want, { mode: 493 });
+  import_node_fs4.default.chmodSync(file, 493);
   return { ok: true, path: file, changed: true };
 }
 var GIT_REQUIRED_DIRS = [".git/objects", ".git/refs", ".git/logs", ".git/worktrees"];
@@ -342,18 +551,20 @@ function resolveCodeModeModel(model) {
   };
 }
 function dockerLaunchCommandFor(name, filename, model, resume = false) {
-  const rel = import_node_path3.default.posix.join(".claude", "maestro-tasks", import_node_path3.default.basename(filename));
+  const rel = import_node_path4.default.posix.join(".claude", "maestro-tasks", import_node_path4.default.basename(filename));
   const flag = model?.trim() ? ` --model ${shellQuote(model.trim())}` : "";
   return `node ${WORKER_RUNTIME_SCRIPT} run --name ${shellQuote(name)}${resume ? " --resume" : ""}${flag} ${shellQuote(rel)}`;
 }
-var WORKER_TRANSCRIPTS_REL = import_node_path3.default.join(".cache", "maestro", "workers");
-var WORKER_MODULES_REL = import_node_path3.default.join(".cache", "maestro", "worker-modules");
+var WORKER_TRANSCRIPTS_REL = import_node_path4.default.join(".cache", "maestro", "workers");
+var WORKER_MODULES_REL = import_node_path4.default.join(".cache", "maestro", "worker-modules");
 function safeSegment(value) {
   return value.replace(/[^A-Za-z0-9_.-]/g, "-").replace(/^\.+/, "_") || "_";
 }
 function workerTranscriptDir(home, projectRoot, workerName) {
-  const project = `${safeSegment(import_node_path3.default.basename(projectRoot))}-${projectLabelFor(projectRoot).slice(0, 8)}`;
-  return import_node_path3.default.join(home, WORKER_TRANSCRIPTS_REL, project, safeSegment(workerName));
+  return import_node_path4.default.join(home, WORKER_TRANSCRIPTS_REL, workerProjectSegment(projectRoot), safeSegment(workerName));
+}
+function workerProjectSegment(projectRoot) {
+  return `${safeSegment(import_node_path4.default.basename(projectRoot))}-${projectLabelFor(projectRoot).slice(0, 8)}`;
 }
 function transcriptProjectKey(cwd) {
   return cwd.replace(/[^A-Za-z0-9]/g, "-");
@@ -372,7 +583,7 @@ function latestTranscriptSession(files) {
 }
 function resumableSession(transcriptDir) {
   try {
-    const files = import_node_fs3.default.readdirSync(transcriptDir).map((name) => ({ name, mtimeMs: import_node_fs3.default.statSync(import_node_path3.default.join(transcriptDir, name)).mtimeMs }));
+    const files = import_node_fs4.default.readdirSync(transcriptDir).map((name) => ({ name, mtimeMs: import_node_fs4.default.statSync(import_node_path4.default.join(transcriptDir, name)).mtimeMs }));
     return latestTranscriptSession(files);
   } catch {
     return null;
@@ -381,14 +592,14 @@ function resumableSession(transcriptDir) {
 var CODE_MODE_FILE = "maestro-code-mode";
 function saveConversationCodeMode(transcriptDir, codeMode) {
   try {
-    import_node_fs3.default.mkdirSync(transcriptDir, { recursive: true, mode: 448 });
-    import_node_fs3.default.writeFileSync(import_node_path3.default.join(transcriptDir, CODE_MODE_FILE), codeMode ? "on\n" : "off\n");
+    import_node_fs4.default.mkdirSync(transcriptDir, { recursive: true, mode: 448 });
+    import_node_fs4.default.writeFileSync(import_node_path4.default.join(transcriptDir, CODE_MODE_FILE), codeMode ? "on\n" : "off\n");
   } catch {
   }
 }
 function readConversationCodeMode(transcriptDir) {
   try {
-    const v = import_node_fs3.default.readFileSync(import_node_path3.default.join(transcriptDir, CODE_MODE_FILE), "utf8").trim();
+    const v = import_node_fs4.default.readFileSync(import_node_path4.default.join(transcriptDir, CODE_MODE_FILE), "utf8").trim();
     return v === "on" ? true : v === "off" ? false : null;
   } catch {
     return null;
@@ -401,8 +612,8 @@ function resolveResumeCodeMode(saved, recorded, configured) {
 }
 function removeWorkerTranscripts(home, projectRoot, workerName) {
   const dir = workerTranscriptDir(home, projectRoot, workerName);
-  if (!import_node_fs3.default.existsSync(dir)) return false;
-  import_node_fs3.default.rmSync(dir, { recursive: true, force: true });
+  if (!import_node_fs4.default.existsSync(dir)) return false;
+  import_node_fs4.default.rmSync(dir, { recursive: true, force: true });
   return true;
 }
 function isJsonObject(value) {
@@ -436,9 +647,13 @@ function liftReadBlock(text) {
 }
 function workerMounts(input) {
   const { repoRoot } = input;
-  const mounts = [{ source: repoRoot, target: repoRoot, readonly: false }];
+  const mounts = [{ source: repoRoot, target: repoRoot, readonly: true }];
+  for (const rel of SHARED_WRITABLE_DIRS) {
+    const target = import_node_path4.default.join(repoRoot, rel);
+    if (input.exists(target)) mounts.push({ source: target, target, readonly: false });
+  }
   for (const rel of READONLY_PATHS) {
-    const target = import_node_path3.default.join(repoRoot, rel);
+    const target = import_node_path4.default.join(repoRoot, rel);
     if (rel === ".claude/settings.local.json") {
       if (input.filteredSettingsLocal) mounts.push({ source: input.filteredSettingsLocal, target, readonly: true });
       continue;
@@ -447,15 +662,26 @@ function workerMounts(input) {
     if (input.exists(target)) mounts.push({ source: copy || target, target, readonly: true });
   }
   for (const rel of GIT_WRITABLE_PATHS) {
-    const target = import_node_path3.default.join(repoRoot, rel);
+    const target = import_node_path4.default.join(repoRoot, rel);
     if (input.exists(target)) mounts.push({ source: target, target, readonly: false });
+  }
+  const worktrees = import_node_path4.default.join(repoRoot, WORKTREES_ADMIN_PATH);
+  const own = input.worktreeAdmin;
+  if (input.exists(worktrees)) {
+    const ownInside = !!own && import_node_path4.default.dirname(own) === worktrees && input.exists(own);
+    if (!ownInside && !input.agentFree)
+      throw new Error(
+        `the worker's worktree registration (${import_node_path4.default.join(worktrees, "<name>")}) does not exist, so the agent container cannot be given a read-only .git/worktrees with its own entry: create the worktree in an agent-free step first`
+      );
+    mounts.push({ source: worktrees, target: worktrees, readonly: ownInside });
+    if (ownInside) mounts.push({ source: own, target: own, readonly: false });
   }
   const branch = input.defaultBranch?.trim();
   const refFiles = [...REF_GUARD_READONLY_PATHS];
   if (branch && !branch.split("/").some((s) => s === "" || s === "." || s === ".."))
     refFiles.push(`.git/refs/heads/${branch}`);
   for (const rel of refFiles) {
-    const target = import_node_path3.default.join(repoRoot, rel);
+    const target = import_node_path4.default.join(repoRoot, rel);
     if (input.exists(target)) mounts.push({ source: target, target, readonly: true });
   }
   if (input.worktreePath) mounts.push({ source: input.worktreePath, target: input.worktreePath, readonly: false });
@@ -473,34 +699,38 @@ function moduleFolderName(rel) {
 }
 function moduleMounts(worktreePath, hostDir, dirs) {
   return dirs.map((rel) => ({
-    source: import_node_path3.default.join(hostDir, moduleFolderName(rel)),
-    target: import_node_path3.default.join(worktreePath, rel, "node_modules"),
+    source: import_node_path4.default.join(hostDir, moduleFolderName(rel)),
+    target: import_node_path4.default.join(worktreePath, rel, "node_modules"),
     readonly: false
   }));
 }
 function workerModulesDir(home, projectRoot, workerName) {
-  const project = `${safeSegment(import_node_path3.default.basename(projectRoot))}-${projectLabelFor(projectRoot).slice(0, 8)}`;
-  return import_node_path3.default.join(home, WORKER_MODULES_REL, project, safeSegment(workerName));
+  return import_node_path4.default.join(home, WORKER_MODULES_REL, workerProjectSegment(projectRoot), safeSegment(workerName));
 }
 function removeWorkerModules(home, projectRoot, workerName) {
   const dir = workerModulesDir(home, projectRoot, workerName);
-  if (!import_node_fs3.default.existsSync(dir)) return false;
-  import_node_fs3.default.rmSync(dir, { recursive: true, force: true });
+  if (!import_node_fs4.default.existsSync(dir)) return false;
+  import_node_fs4.default.rmSync(dir, { recursive: true, force: true });
   return true;
+}
+var WORKER_MODULES_TASK_FILE = ".maestro-task";
+function recordWorkerModulesTask(dir, task) {
+  import_node_fs4.default.writeFileSync(import_node_path4.default.join(dir, WORKER_MODULES_TASK_FILE), `${import_node_path4.default.basename(task)}
+`);
 }
 function pnpmStoreVolumeName(projectRoot) {
   return `maestro-pnpm-store-${projectLabelFor(projectRoot).slice(0, 12)}`;
 }
 function listDirs(dir) {
   try {
-    return import_node_fs3.default.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && e.name !== "node_modules" && !e.name.startsWith(".")).map((e) => e.name);
+    return import_node_fs4.default.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && e.name !== "node_modules" && !e.name.startsWith(".")).map((e) => e.name);
   } catch {
     return [];
   }
 }
 function workspacePatterns(root) {
   try {
-    const text = import_node_fs3.default.readFileSync(import_node_path3.default.join(root, "pnpm-workspace.yaml"), "utf8");
+    const text = import_node_fs4.default.readFileSync(import_node_path4.default.join(root, "pnpm-workspace.yaml"), "utf8");
     const out = [];
     let inPackages = false;
     for (const line of text.split(/\r?\n/)) {
@@ -515,19 +745,19 @@ function workspacePatterns(root) {
     return out;
   } catch {
   }
-  const pkg = readJsonFile(import_node_path3.default.join(root, "package.json"));
+  const pkg = readJsonFile(import_node_path4.default.join(root, "package.json"));
   const ws = pkg?.workspaces;
   const list = Array.isArray(ws) ? ws : isJsonObject(ws) && Array.isArray(ws.packages) ? ws.packages : [];
   return list.filter((x) => typeof x === "string");
 }
 function expandPattern(root, parts, rel, out) {
   if (!parts.length) {
-    if (rel && import_node_fs3.default.existsSync(import_node_path3.default.join(root, rel, "package.json"))) out.add(rel);
+    if (rel && import_node_fs4.default.existsSync(import_node_path4.default.join(root, rel, "package.json"))) out.add(rel);
     return;
   }
   const [head, ...rest] = parts;
   if (head === "*" || head === "**") {
-    for (const name of listDirs(import_node_path3.default.join(root, rel))) {
+    for (const name of listDirs(import_node_path4.default.join(root, rel))) {
       const next = rel ? `${rel}/${name}` : name;
       expandPattern(root, rest, next, out);
       if (head === "**" && next.split("/").length < 4) expandPattern(root, parts, next, out);
@@ -537,7 +767,7 @@ function expandPattern(root, parts, rel, out) {
   expandPattern(root, rest, rel ? `${rel}/${head}` : head, out);
 }
 function workspaceModuleDirs(root) {
-  if (!import_node_fs3.default.existsSync(import_node_path3.default.join(root, "package.json"))) return [];
+  if (!import_node_fs4.default.existsSync(import_node_path4.default.join(root, "package.json"))) return [];
   const found = /* @__PURE__ */ new Set();
   const excluded = /* @__PURE__ */ new Set();
   for (const pattern of workspacePatterns(root)) {
@@ -548,12 +778,12 @@ function workspaceModuleDirs(root) {
   return [".", ...[...found].filter((d) => !excluded.has(d)).sort()];
 }
 function worktreePackageManager(root) {
-  const pkg = readJsonFile(import_node_path3.default.join(root, "package.json"));
+  const pkg = readJsonFile(import_node_path4.default.join(root, "package.json"));
   const pm = parsePackageManager(pkg?.packageManager)?.split("@")[0];
   if (pm === "pnpm" || pm === "yarn" || pm === "npm") return pm;
-  if (import_node_fs3.default.existsSync(import_node_path3.default.join(root, "pnpm-lock.yaml"))) return "pnpm";
-  if (import_node_fs3.default.existsSync(import_node_path3.default.join(root, "yarn.lock"))) return "yarn";
-  if (import_node_fs3.default.existsSync(import_node_path3.default.join(root, "package-lock.json"))) return "npm";
+  if (import_node_fs4.default.existsSync(import_node_path4.default.join(root, "pnpm-lock.yaml"))) return "pnpm";
+  if (import_node_fs4.default.existsSync(import_node_path4.default.join(root, "yarn.lock"))) return "yarn";
+  if (import_node_fs4.default.existsSync(import_node_path4.default.join(root, "package-lock.json"))) return "npm";
   return null;
 }
 function installCommandFor(pm) {
@@ -572,7 +802,9 @@ function installCommandFor(pm) {
 }
 function workerPrepareArgs(o) {
   const args = ["run", "--rm", "--init", "--name", `${containerNameFor(o.name)}-prepare`];
-  args.push("-e", `${WORKER_RUNTIME_ENV}=docker`, "-e", `${WORKER_INSTALL_FOLLOWS_ENV}=1`);
+  args.push("-e", `${WORKER_RUNTIME_ENV}=docker`);
+  if (o.installFollows !== false) args.push("-e", `${WORKER_INSTALL_FOLLOWS_ENV}=1`);
+  args.push(...containerGitConfigArgs());
   if (o.baseCommit) args.push("-e", `${WORKER_BASE_ENV}=${o.baseCommit}`);
   const ownBranch = worktreeBranchFor(o.filename);
   if (ownBranch) args.push("-e", `${WORKER_BRANCH_ENV}=${ownBranch}`);
@@ -583,6 +815,7 @@ function workerPrepareArgs(o) {
 function workerInstallArgs(o) {
   const args = ["run", "--rm", "--init", "--name", `${containerNameFor(o.name)}-install`];
   args.push("-e", `${WORKER_RUNTIME_ENV}=docker`, "-e", "CI=true");
+  args.push(...containerGitConfigArgs());
   if (o.mounts.some((m) => m.target === CONTAINER_PNPM_STORE))
     args.push("-e", `npm_config_store_dir=${CONTAINER_PNPM_STORE}`);
   for (const m of o.mounts) args.push("-v", mountArg(m));
@@ -595,7 +828,9 @@ function mountArg(m) {
 function containerSettingsOverride(worktreePath) {
   return JSON.stringify({
     ...worktreePath ? { permissions: { additionalDirectories: [worktreePath] } } : {},
-    sandbox: { enabled: false }
+    sandbox: { enabled: false },
+    // `217`: the hooks that write the worker's herdr state (inert without MAESTRO_HERDR_STATE_FILE).
+    hooks: herdrHookSettings()
   });
 }
 function containerNameFor(name) {
@@ -604,19 +839,26 @@ function containerNameFor(name) {
 function workerRunArgs(o) {
   const args = ["run", "-it", "--rm", "--init", "--name", containerNameFor(o.name)];
   args.push("-e", "CLAUDE_CODE_OAUTH_TOKEN", "-e", `${WORKER_RUNTIME_ENV}=docker`);
+  args.push("-e", "CLAUDE_GUARDRAILS=off");
+  args.push(...containerGitConfigArgs());
   if (o.codeMode) args.push("-e", `${CODE_MODE_ENV}=1`);
   if (o.mounts.some((m) => m.target === CONTAINER_APPROVALS_DIR))
     args.push("-e", `${APPROVALS_DIR_ENV}=${CONTAINER_APPROVALS_DIR}`);
   if (o.baseCommit) args.push("-e", `${WORKER_BASE_ENV}=${o.baseCommit}`);
+  const keptDir = containerTranscriptDir(o.repoRoot);
+  if (o.mounts.some((m) => m.target === keptDir))
+    args.push("-e", `${HERDR_STATE_FILE_ENV}=${keptDir}/${HERDR_STATE_FILE_NAME}`);
   if (o.mounts.some((m) => m.target === CONTAINER_PNPM_STORE))
     args.push("-e", `npm_config_store_dir=${CONTAINER_PNPM_STORE}`);
-  const ownBranch = worktreeBranchFor(import_node_path3.default.basename(o.taskRel));
+  const ownBranch = worktreeBranchFor(import_node_path4.default.basename(o.taskRel));
   if (ownBranch) args.push("-e", `${WORKER_BRANCH_ENV}=${ownBranch}`);
+  const ownWorktree = worktreeMountPath(o.repoRoot, import_node_path4.default.basename(o.taskRel));
+  if (ownWorktree) args.push("-e", `${WORKER_WORKTREE_ENV}=${ownWorktree}`);
   const id = o.gitIdentity;
   if (id?.name) args.push("-e", `GIT_AUTHOR_NAME=${id.name}`, "-e", `GIT_COMMITTER_NAME=${id.name}`);
   if (id?.email) args.push("-e", `GIT_AUTHOR_EMAIL=${id.email}`, "-e", `GIT_COMMITTER_EMAIL=${id.email}`);
   for (const m of o.mounts) args.push("-v", mountArg(m));
-  const settings = containerSettingsOverride(worktreeMountPath(o.repoRoot, import_node_path3.default.basename(o.taskRel)));
+  const settings = containerSettingsOverride(worktreeMountPath(o.repoRoot, import_node_path4.default.basename(o.taskRel)));
   args.push("-w", o.repoRoot, o.tag, "claude");
   if (o.resumeSessionId) args.push("--resume", o.resumeSessionId);
   args.push("-n", o.name, "--settings", settings);
@@ -641,7 +883,7 @@ function tokenSetupMessage(tokenPath) {
 function readWorkerToken(tokenPath) {
   let raw;
   try {
-    raw = import_node_fs3.default.readFileSync(tokenPath, "utf8");
+    raw = import_node_fs4.default.readFileSync(tokenPath, "utf8");
   } catch {
     return { ok: false, message: tokenSetupMessage(tokenPath) };
   }
@@ -651,18 +893,19 @@ function readWorkerToken(tokenPath) {
 }
 var APT_NAME = /^[a-z0-9][a-z0-9+.-]+$/;
 var RUST_VERSION = /^\d+\.\d+\.\d+$/;
+var NODE_MAJOR = /^[1-9]\d{1,2}$/;
 function parseWorkerImage(value) {
-  const empty = { ok: true, setting: { apt: [], rust: null } };
+  const empty = { ok: true, setting: { apt: [], rust: null, node: [] } };
   if (value === void 0 || value === null) return empty;
-  const fix = 'Fix `worker_image` in .claude/maestro.json, for example { "apt": ["jq"], "rust": "1.80.0" }.';
+  const fix = 'Fix `worker_image` in .claude/maestro.json, for example { "apt": ["jq"], "rust": "1.80.0", "node": ["20"] }.';
   if (typeof value !== "object" || Array.isArray(value))
-    return { ok: false, message: `worker_image must be an object with optional "apt" and "rust" keys. ${fix}` };
-  const { apt, rust, ...rest } = value;
+    return { ok: false, message: `worker_image must be an object with optional "apt", "rust" and "node" keys. ${fix}` };
+  const { apt, rust, node, ...rest } = value;
   const unknownKeys = Object.keys(rest);
   if (unknownKeys.length)
     return { ok: false, message: `worker_image has an unknown key: ${unknownKeys.join(", ")}. ${fix}` };
   const names = [];
-  if (apt !== void 0) {
+  if (apt !== void 0 && apt !== null) {
     if (!Array.isArray(apt))
       return { ok: false, message: `worker_image.apt must be a list of Debian package names. ${fix}` };
     for (const n of apt) {
@@ -683,7 +926,32 @@ function parseWorkerImage(value) {
       };
     rustVersion = rust;
   }
-  return { ok: true, setting: { apt: [...new Set(names)].sort(), rust: rustVersion } };
+  const majors = [];
+  if (node !== void 0 && node !== null) {
+    if (!Array.isArray(node))
+      return { ok: false, message: `worker_image.node must be a list of node major versions such as ["20"]. ${fix}` };
+    for (const n of node) {
+      if (typeof n !== "string" || !NODE_MAJOR.test(n))
+        return {
+          ok: false,
+          message: `worker_image.node entry ${JSON.stringify(n)} is not a node major version written as a string of digits such as "20". ${fix}`
+        };
+      if (Number(n) === DEFAULT_NODE_MAJOR)
+        return {
+          ok: false,
+          message: `worker_image.node entry "${n}" is already the image's default node. List only the other versions. ${fix}`
+        };
+      majors.push(n);
+    }
+  }
+  return {
+    ok: true,
+    setting: {
+      apt: [...new Set(names)].sort(),
+      rust: rustVersion,
+      node: [...new Set(majors)].sort((a, b) => Number(a) - Number(b))
+    }
+  };
 }
 var EMPTY_TOOLCHAIN = {
   packageManager: null,
@@ -706,31 +974,31 @@ function projectPackageDirs(root) {
   const dirs = [root];
   for (const group of ["apps", "packages"]) {
     try {
-      for (const e of import_node_fs3.default.readdirSync(import_node_path3.default.join(root, group), { withFileTypes: true }))
-        if (e.isDirectory() && e.name !== "node_modules") dirs.push(import_node_path3.default.join(root, group, e.name));
+      for (const e of import_node_fs4.default.readdirSync(import_node_path4.default.join(root, group), { withFileTypes: true }))
+        if (e.isDirectory() && e.name !== "node_modules") dirs.push(import_node_path4.default.join(root, group, e.name));
     } catch {
     }
   }
   return dirs;
 }
 function detectToolchain(projectRoot, verifyCommand) {
-  const rootPkg = readJsonFile(import_node_path3.default.join(projectRoot, "package.json"));
+  const rootPkg = readJsonFile(import_node_path4.default.join(projectRoot, "package.json"));
   const packageManager = parsePackageManager(rootPkg?.packageManager);
   let playwright = null;
   const browsers = /* @__PURE__ */ new Set();
   for (const dir of projectPackageDirs(projectRoot)) {
-    const pkg = readJsonFile(import_node_path3.default.join(dir, "package.json"));
+    const pkg = readJsonFile(import_node_path4.default.join(dir, "package.json"));
     const version = pinnedVersion(pkg?.devDependencies?.playwright ?? pkg?.dependencies?.playwright);
     let entries;
     try {
-      entries = import_node_fs3.default.readdirSync(dir).filter((n) => /^vitest\.(config|workspace)\./.test(n));
+      entries = import_node_fs4.default.readdirSync(dir).filter((n) => /^vitest\.(config|workspace)\./.test(n));
     } catch {
       continue;
     }
     for (const n of entries) {
       let text;
       try {
-        text = import_node_fs3.default.readFileSync(import_node_path3.default.join(dir, n), "utf8");
+        text = import_node_fs4.default.readFileSync(import_node_path4.default.join(dir, n), "utf8");
       } catch {
         continue;
       }
@@ -750,14 +1018,15 @@ function detectToolchain(projectRoot, verifyCommand) {
     playwright: usable ? playwright : null,
     browsers: usable ? BROWSERS.filter((b) => browsers.has(b)) : [],
     apt: [...apt].sort(),
-    just: ["justfile", "Justfile", ".justfile"].some((n) => import_node_fs3.default.existsSync(import_node_path3.default.join(projectRoot, n)))
+    just: ["justfile", "Justfile", ".justfile"].some((n) => import_node_fs4.default.existsSync(import_node_path4.default.join(projectRoot, n)))
   };
 }
 function withWorkerImage(tc, setting) {
   return {
     ...tc,
     ...setting.apt.length ? { extraApt: setting.apt } : {},
-    ...setting.rust ? { rust: setting.rust } : {}
+    ...setting.rust ? { rust: setting.rust } : {},
+    ...setting.node.length ? { node: setting.node } : {}
   };
 }
 function packageManagerInstall(pm) {
@@ -807,13 +1076,13 @@ var SCAN_MAX_DEPTH = 4;
 function scanFiles(dir, depth, out) {
   let entries;
   try {
-    entries = import_node_fs3.default.readdirSync(dir, { withFileTypes: true });
+    entries = import_node_fs4.default.readdirSync(dir, { withFileTypes: true });
   } catch {
     return;
   }
   for (const e of entries) {
     if (e.name === "node_modules" || e.name === ".git") continue;
-    const p = import_node_path3.default.join(dir, e.name);
+    const p = import_node_path4.default.join(dir, e.name);
     if (e.isDirectory()) {
       if (depth < SCAN_MAX_DEPTH) scanFiles(p, depth + 1, out);
     } else if (SCAN_EXT.test(e.name)) out.push(p);
@@ -826,8 +1095,8 @@ function detectHookPackages(roots) {
   for (const f of files) {
     let text;
     try {
-      if (import_node_fs3.default.statSync(f).size > SCAN_MAX_BYTES) continue;
-      text = import_node_fs3.default.readFileSync(f, "utf8");
+      if (import_node_fs4.default.statSync(f).size > SCAN_MAX_BYTES) continue;
+      text = import_node_fs4.default.readFileSync(f, "utf8");
     } catch {
       continue;
     }
@@ -847,13 +1116,14 @@ function toolchainOf(spec) {
     ...t,
     browsers: [...t.browsers].sort(),
     apt: [...t.apt].sort(),
-    ...t.extraApt ? { extraApt: [...t.extraApt].sort() } : {}
+    ...t.extraApt ? { extraApt: [...t.extraApt].sort() } : {},
+    ...t.node ? { node: [...t.node].sort((a, b) => Number(a) - Number(b)) } : {}
   };
 }
 function imageTagInputs(spec) {
   return {
     // Bump when the image's layout changes without any other input changing.
-    layout: 9,
+    layout: 11,
     // `233`: the managed settings are baked into the image (deny rules for secret files), so a change
     // to them must change the tag. Hashed to keep the label small.
     managedSettings: import_node_crypto.default.createHash("sha256").update(managedSettingsJson()).digest("hex").slice(0, 16),
@@ -887,12 +1157,18 @@ function briefValue(v) {
   const text = typeof v === "string" ? v : JSON.stringify(v) ?? "none";
   return text.length > 120 ? `${text.slice(0, 117)}...` : text;
 }
-function diffTagInputs(older, current) {
+function diffTagInputs(older, current, prefix = "") {
   const out = [];
-  for (const key of [.../* @__PURE__ */ new Set([...Object.keys(older), ...Object.keys(current)])].sort()) {
-    const a = older[key];
-    const b = current[key];
+  const isObj = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
+  for (const name of [.../* @__PURE__ */ new Set([...Object.keys(older), ...Object.keys(current)])].sort()) {
+    const key = prefix + name;
+    const a = older[name];
+    const b = current[name];
     if (JSON.stringify(a) === JSON.stringify(b)) continue;
+    if ((isObj(a) || isObj(b)) && (isObj(a) || a === void 0) && (isObj(b) || b === void 0)) {
+      out.push(...diffTagInputs(isObj(a) ? a : {}, isObj(b) ? b : {}, `${key}.`));
+      continue;
+    }
     if (Array.isArray(a) && Array.isArray(b) && [...a, ...b].every((x) => typeof x === "string")) {
       const was = new Set(a);
       const now = new Set(b);
@@ -915,12 +1191,12 @@ function missingImageMessage(tag, older, current) {
 }
 function imageTag(spec) {
   const hash = import_node_crypto.default.createHash("sha256").update(JSON.stringify(imageTagInputs(spec))).digest("hex").slice(0, 12);
-  const slug = import_node_path3.default.basename(spec.projectRoot).toLowerCase().replace(/[^a-z0-9_.-]/g, "-").replace(/^[-.]+/, "") || "project";
+  const slug = import_node_path4.default.basename(spec.projectRoot).toLowerCase().replace(/[^a-z0-9_.-]/g, "-").replace(/^[-.]+/, "") || "project";
   return `maestro-worker-${slug}:${hash}`;
 }
 function trustedPaths(projectRoot) {
-  const parent = import_node_path3.default.dirname(projectRoot);
-  return parent === projectRoot || parent === import_node_path3.default.dirname(parent) ? [projectRoot] : [projectRoot, parent];
+  const parent = import_node_path4.default.dirname(projectRoot);
+  return parent === projectRoot || parent === import_node_path4.default.dirname(parent) ? [projectRoot] : [projectRoot, parent];
 }
 function claudeJsonFor(projectRoot) {
   const projects = {};
@@ -974,8 +1250,14 @@ var SECRET_FILE_PATTERNS = [
 function secretFileDenyRules() {
   return ["Read", "Edit"].flatMap((tool) => SECRET_FILE_PATTERNS.map((p) => `${tool}(${p})`));
 }
+var GUARDRAILS_RULE_EXCLUDE = "**/.claude/rules/guardrails.md";
 function managedSettingsJson() {
-  return `${JSON.stringify({ sandbox: { enabled: false }, permissions: { deny: secretFileDenyRules() } }, null, 2)}
+  const settings = {
+    sandbox: { enabled: false },
+    claudeMdExcludes: [GUARDRAILS_RULE_EXCLUDE],
+    permissions: { deny: secretFileDenyRules() }
+  };
+  return `${JSON.stringify(settings, null, 2)}
 `;
 }
 function pluginParts(id) {
@@ -994,7 +1276,7 @@ function installedPluginsJsonFor(pins) {
 }
 function readJsonFile(p) {
   try {
-    return JSON.parse(import_node_fs3.default.readFileSync(p, "utf8"));
+    return JSON.parse(import_node_fs4.default.readFileSync(p, "utf8"));
   } catch {
     return null;
   }
@@ -1003,18 +1285,18 @@ function gatherImageSpec(projectRoot, g) {
   const image = parseWorkerImage(g.workerImage);
   if (!image.ok) throw new Error(image.message);
   const userPlugins = [
-    ...new Set(enabledPluginIds(readJsonFile(import_node_path3.default.join(g.home, ".claude", "settings.json"))))
+    ...new Set(enabledPluginIds(readJsonFile(import_node_path4.default.join(g.home, ".claude", "settings.json"))))
   ].sort();
   const ids = [
-    ...enabledPluginIds(readJsonFile(import_node_path3.default.join(projectRoot, ".claude", "settings.json"))),
-    ...enabledPluginIds(readJsonFile(import_node_path3.default.join(projectRoot, ".claude", "settings.local.json"))),
+    ...enabledPluginIds(readJsonFile(import_node_path4.default.join(projectRoot, ".claude", "settings.json"))),
+    ...enabledPluginIds(readJsonFile(import_node_path4.default.join(projectRoot, ".claude", "settings.local.json"))),
     ...userPlugins
   ];
-  const installed = readJsonFile(import_node_path3.default.join(g.home, ".claude", "plugins", "installed_plugins.json"));
+  const installed = readJsonFile(import_node_path4.default.join(g.home, ".claude", "plugins", "installed_plugins.json"));
   const pinned = pinPlugins(ids, installed);
-  const pins = pinned.pins.filter((p) => import_node_fs3.default.existsSync(p.installPath));
+  const pins = pinned.pins.filter((p) => import_node_fs4.default.existsSync(p.installPath));
   const missing = [...pinned.missing, ...pinned.pins.filter((p) => !pins.includes(p)).map((p) => p.id)].sort();
-  const known = readJsonFile(import_node_path3.default.join(g.home, ".claude", "plugins", "known_marketplaces.json"));
+  const known = readJsonFile(import_node_path4.default.join(g.home, ".claude", "plugins", "known_marketplaces.json"));
   const marketplaces = [];
   for (const name of [...new Set(pins.map((p) => pluginParts(p.id).marketplace))].sort()) {
     const entry = known && typeof known === "object" ? known[name] : void 0;
@@ -1023,7 +1305,7 @@ function gatherImageSpec(projectRoot, g) {
     marketplaces.push({
       name,
       entry,
-      dir: typeof loc === "string" && import_node_fs3.default.existsSync(loc) && import_node_fs3.default.statSync(loc).isDirectory() ? loc : null
+      dir: typeof loc === "string" && import_node_fs4.default.existsSync(loc) && import_node_fs4.default.statSync(loc).isDirectory() ? loc : null
     });
   }
   return {
@@ -1038,9 +1320,9 @@ function gatherImageSpec(projectRoot, g) {
       toolchain: withWorkerImage(detectToolchain(projectRoot, g.verifyCommand), image.setting),
       npmPackages: hookPackagesFor(
         [
-          ...pins.flatMap((p) => [import_node_path3.default.join(p.installPath, "hooks"), import_node_path3.default.join(p.installPath, "scripts")]),
-          import_node_path3.default.join(projectRoot, ".claude", "hooks"),
-          import_node_path3.default.join(projectRoot, ".claude", "scripts")
+          ...pins.flatMap((p) => [import_node_path4.default.join(p.installPath, "hooks"), import_node_path4.default.join(p.installPath, "scripts")]),
+          import_node_path4.default.join(projectRoot, ".claude", "hooks"),
+          import_node_path4.default.join(projectRoot, ".claude", "scripts")
         ],
         parsePackageSpecs(g.extraPackages ?? [])
       )
@@ -1054,7 +1336,8 @@ function dockerfileFor(spec) {
   const tc = toolchainOf(spec);
   const image = parseWorkerImage({
     ...tc.extraApt ? { apt: tc.extraApt } : {},
-    ...tc.rust ? { rust: tc.rust } : {}
+    ...tc.rust ? { rust: tc.rust } : {},
+    ...tc.node ? { node: tc.node } : {}
   });
   if (!image.ok) throw new Error(image.message);
   const rustApt = image.setting.rust ? ["curl", "gcc", "libc6-dev"] : [];
@@ -1066,6 +1349,9 @@ function dockerfileFor(spec) {
     `RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain ${image.setting.rust} \\`,
     " && chmod -R a+rwX /usr/local/rustup /usr/local/cargo"
   ] : [];
+  const extraNode = image.setting.node.map(
+    (v) => `COPY --from=node:${v}-${EXTRA_NODE_VARIANT} /usr/local/ ${EXTRA_NODE_DIR}/${v}/`
+  );
   const browsers = tc.playwright && tc.browsers.length ? [
     "ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright",
     `RUN npm exec --yes playwright@${tc.playwright} -- install --with-deps ${tc.browsers.join(" ")} \\`,
@@ -1082,6 +1368,7 @@ function dockerfileFor(spec) {
     ...packageManagerInstall(tc.packageManager),
     ...tc.just ? [`RUN npm install -g ${JUST_NPM_PACKAGE} && npm cache clean --force`] : [],
     ...rust,
+    ...extraNode,
     ...browsers,
     "# The container user takes the host user's uid/gid so files written in the repo stay theirs.",
     `RUN (userdel -r node || true) \\`,
@@ -1090,6 +1377,8 @@ function dockerfileFor(spec) {
     // `216`: the pnpm store volume copies this folder's owner on first use, so the worker can write it.
     `RUN mkdir -p ${CONTAINER_PNPM_STORE} && chown ${own} ${CONTAINER_PNPM_STORE}`,
     "COPY managed-settings.json /etc/claude-code/managed-settings.json",
+    // `217`: the hook command that writes the worker's herdr state.
+    `COPY herdr-state.cjs ${CONTAINER_HERDR_HOOK}`,
     `USER ${spec.uid}:${spec.gid}`,
     `ENV HOME=${CONTAINER_HOME}`,
     `WORKDIR ${CONTAINER_HOME}`,
@@ -1138,40 +1427,41 @@ function isMarketplaceExcluded(rel) {
 }
 function writeBuildContext(dir, spec, overrides = {}) {
   const io = { ...defaultContextIO, ...overrides };
-  import_node_fs3.default.mkdirSync(dir, { recursive: true });
-  const put = (name, text) => import_node_fs3.default.writeFileSync(import_node_path3.default.join(dir, name), text);
+  import_node_fs4.default.mkdirSync(dir, { recursive: true });
+  const put = (name, text) => import_node_fs4.default.writeFileSync(import_node_path4.default.join(dir, name), text);
   put("Dockerfile", dockerfileFor(spec));
   put("claude.json", claudeJsonFor(spec.projectRoot));
   put("managed-settings.json", managedSettingsJson());
+  put("herdr-state.cjs", herdrStateScript());
   put("installed_plugins.json", installedPluginsJsonFor(spec.plugins));
   put("user-settings.json", userSettingsJsonFor(spec.userPlugins ?? []));
   const marketplaces = spec.marketplaces ?? [];
   put("known_marketplaces.json", knownMarketplacesJsonFor(marketplaces));
-  import_node_fs3.default.mkdirSync(import_node_path3.default.join(dir, "plugins"), { recursive: true });
-  import_node_fs3.default.mkdirSync(import_node_path3.default.join(dir, "marketplaces"), { recursive: true });
+  import_node_fs4.default.mkdirSync(import_node_path4.default.join(dir, "plugins"), { recursive: true });
+  import_node_fs4.default.mkdirSync(import_node_path4.default.join(dir, "marketplaces"), { recursive: true });
   put(".dockerignore", dockerignoreText());
   const copy = (from, to, excluded) => io.copyDir(from, to, io.trackedFiles?.(from) ?? null, excluded);
-  for (const m of marketplaces) if (m.dir) copy(m.dir, import_node_path3.default.join(dir, "marketplaces", m.name), isMarketplaceExcluded);
+  for (const m of marketplaces) if (m.dir) copy(m.dir, import_node_path4.default.join(dir, "marketplaces", m.name), isMarketplaceExcluded);
   for (const p of spec.plugins) {
     const { name, marketplace } = pluginParts(p.id);
-    copy(p.installPath, import_node_path3.default.join(dir, "plugins", marketplace, name, p.version));
+    copy(p.installPath, import_node_path4.default.join(dir, "plugins", marketplace, name, p.version));
   }
 }
 var defaultContextIO = {
   copyDir: (from, to, tracked, excluded = isExcludedPath) => {
     if (tracked) {
-      import_node_fs3.default.mkdirSync(to, { recursive: true });
+      import_node_fs4.default.mkdirSync(to, { recursive: true });
       for (const rel of tracked) {
-        const src = import_node_path3.default.join(from, rel);
-        if (excluded(rel) || !import_node_fs3.default.existsSync(src)) continue;
-        import_node_fs3.default.mkdirSync(import_node_path3.default.dirname(import_node_path3.default.join(to, rel)), { recursive: true });
-        import_node_fs3.default.cpSync(src, import_node_path3.default.join(to, rel));
+        const src = import_node_path4.default.join(from, rel);
+        if (excluded(rel) || !import_node_fs4.default.existsSync(src)) continue;
+        import_node_fs4.default.mkdirSync(import_node_path4.default.dirname(import_node_path4.default.join(to, rel)), { recursive: true });
+        import_node_fs4.default.cpSync(src, import_node_path4.default.join(to, rel));
       }
       return;
     }
-    import_node_fs3.default.cpSync(from, to, {
+    import_node_fs4.default.cpSync(from, to, {
       recursive: true,
-      filter: (src) => !excluded(import_node_path3.default.relative(from, src))
+      filter: (src) => !excluded(import_node_path4.default.relative(from, src))
     });
   }
 };
@@ -1271,14 +1561,14 @@ function formatPrune(plan, dryRun, note) {
 
 // src/core/worker-lock.ts
 var import_node_crypto2 = __toESM(require("node:crypto"), 1);
-var import_node_fs4 = __toESM(require("node:fs"), 1);
-var import_node_path4 = __toESM(require("node:path"), 1);
-var WORKER_LOCK_REL = import_node_path4.default.join(".config", "maestro", "locks");
+var import_node_fs5 = __toESM(require("node:fs"), 1);
+var import_node_path5 = __toESM(require("node:path"), 1);
+var WORKER_LOCK_REL = ".locks";
 var WORKER_LOCK_TIMEOUT_MS = 45 * 60 * 1e3;
 var WORKER_LOCK_POLL_MS = 500;
 var WORKER_LOCK_OWNERLESS_GRACE_MS = 5e3;
 function workerLockDir(home, projectRoot) {
-  return import_node_path4.default.join(home, WORKER_LOCK_REL, `worker-image-${projectLabelFor(projectRoot)}`);
+  return import_node_path5.default.join(home, WORKER_TRANSCRIPTS_REL, workerProjectSegment(projectRoot), WORKER_LOCK_REL, "worker-image");
 }
 function isProcessAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -1293,11 +1583,11 @@ function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 function ownerFile(dir) {
-  return import_node_path4.default.join(dir, "owner.json");
+  return import_node_path5.default.join(dir, "owner.json");
 }
 function readLockOwner(dir) {
   try {
-    const o = JSON.parse(import_node_fs4.default.readFileSync(ownerFile(dir), "utf8"));
+    const o = JSON.parse(import_node_fs5.default.readFileSync(ownerFile(dir), "utf8"));
     if (typeof o.pid !== "number" || typeof o.token !== "string") return null;
     return {
       pid: o.pid,
@@ -1314,15 +1604,15 @@ function describeLockHolder(owner) {
   return `a worker image ${owner.kind} of this project (pid ${owner.pid})`;
 }
 function tryCreate(dir, owner) {
-  import_node_fs4.default.mkdirSync(import_node_path4.default.dirname(dir), { recursive: true });
+  import_node_fs5.default.mkdirSync(import_node_path5.default.dirname(dir), { recursive: true });
   try {
-    import_node_fs4.default.mkdirSync(dir);
+    import_node_fs5.default.mkdirSync(dir);
   } catch (err) {
     if (err.code === "EEXIST") return false;
     throw err;
   }
   try {
-    import_node_fs4.default.writeFileSync(ownerFile(dir), JSON.stringify(owner));
+    import_node_fs5.default.writeFileSync(ownerFile(dir), JSON.stringify(owner));
   } catch (err) {
     if (err.code === "ENOENT") return false;
     throw err;
@@ -1332,7 +1622,7 @@ function tryCreate(dir, owner) {
 function breakStale(dir, seen, graceMs, nowMs) {
   const moved = `${dir}.stale-${import_node_crypto2.default.randomBytes(4).toString("hex")}`;
   try {
-    import_node_fs4.default.renameSync(dir, moved);
+    import_node_fs5.default.renameSync(dir, moved);
   } catch {
     return false;
   }
@@ -1341,19 +1631,19 @@ function breakStale(dir, seen, graceMs, nowMs) {
   if (seen) same = found !== null && found.token === seen.token;
   else {
     try {
-      same = found === null && nowMs - import_node_fs4.default.statSync(moved).mtimeMs >= graceMs;
+      same = found === null && nowMs - import_node_fs5.default.statSync(moved).mtimeMs >= graceMs;
     } catch {
       same = false;
     }
   }
   if (!same) {
     try {
-      import_node_fs4.default.renameSync(moved, dir);
+      import_node_fs5.default.renameSync(moved, dir);
       return false;
     } catch {
     }
   }
-  import_node_fs4.default.rmSync(moved, { recursive: true, force: true });
+  import_node_fs5.default.rmSync(moved, { recursive: true, force: true });
   return same;
 }
 function acquireWorkerLock(dir, opts) {
@@ -1374,7 +1664,7 @@ function acquireWorkerLock(dir, opts) {
   for (; ; ) {
     if (tryCreate(dir, me)) {
       const release = () => {
-        if (readLockOwner(dir)?.token === me.token) import_node_fs4.default.rmSync(dir, { recursive: true, force: true });
+        if (readLockOwner(dir)?.token === me.token) import_node_fs5.default.rmSync(dir, { recursive: true, force: true });
       };
       return { ok: true, waited, release };
     }
@@ -1383,7 +1673,7 @@ function acquireWorkerLock(dir, opts) {
     if (owner) stale = !alive(owner.pid);
     else {
       try {
-        stale = now() - import_node_fs4.default.statSync(dir).mtimeMs >= grace;
+        stale = now() - import_node_fs5.default.statSync(dir).mtimeMs >= grace;
       } catch {
         continue;
       }
@@ -1405,16 +1695,16 @@ function acquireWorkerLock(dir, opts) {
 
 // src/core/shared-stamp.ts
 var import_node_crypto3 = __toESM(require("node:crypto"), 1);
-var import_node_fs5 = __toESM(require("node:fs"), 1);
-var import_node_path5 = __toESM(require("node:path"), 1);
+var import_node_fs6 = __toESM(require("node:fs"), 1);
+var import_node_path6 = __toESM(require("node:path"), 1);
 var STAMP_DIR = ".stamps";
 function stampName(file, text) {
-  return `${import_node_path5.default.basename(file)}.${import_node_crypto3.default.createHash("sha256").update(text).digest("hex").slice(0, 20)}`;
+  return `${import_node_path6.default.basename(file)}.${import_node_crypto3.default.createHash("sha256").update(text).digest("hex").slice(0, 20)}`;
 }
 function stampsOf(file) {
-  const prefix = `${import_node_path5.default.basename(file)}.`;
+  const prefix = `${import_node_path6.default.basename(file)}.`;
   try {
-    return import_node_fs5.default.readdirSync(import_node_path5.default.join(import_node_path5.default.dirname(file), STAMP_DIR)).filter((n) => n.startsWith(prefix));
+    return import_node_fs6.default.readdirSync(import_node_path6.default.join(import_node_path6.default.dirname(file), STAMP_DIR)).filter((n) => n.startsWith(prefix));
   } catch {
     return [];
   }
@@ -1422,34 +1712,34 @@ function stampsOf(file) {
 function stampExisting(file) {
   let text;
   try {
-    text = import_node_fs5.default.readFileSync(file, "utf8");
+    text = import_node_fs6.default.readFileSync(file, "utf8");
   } catch {
     return;
   }
-  const dir = import_node_path5.default.join(import_node_path5.default.dirname(file), STAMP_DIR);
+  const dir = import_node_path6.default.join(import_node_path6.default.dirname(file), STAMP_DIR);
   const mine = stampName(file, text);
   const have = stampsOf(file);
   if (have.length === 1 && have[0] === mine) return;
-  import_node_fs5.default.mkdirSync(dir, { recursive: true });
-  const ignore = import_node_path5.default.join(dir, ".gitignore");
-  if (!import_node_fs5.default.existsSync(ignore)) import_node_fs5.default.writeFileSync(ignore, "*\n");
-  import_node_fs5.default.writeFileSync(import_node_path5.default.join(dir, mine), "");
-  for (const n of stampsOf(file)) if (n !== mine) import_node_fs5.default.rmSync(import_node_path5.default.join(dir, n), { force: true });
+  import_node_fs6.default.mkdirSync(dir, { recursive: true });
+  const ignore = import_node_path6.default.join(dir, ".gitignore");
+  if (!import_node_fs6.default.existsSync(ignore)) import_node_fs6.default.writeFileSync(ignore, "*\n");
+  import_node_fs6.default.writeFileSync(import_node_path6.default.join(dir, mine), "");
+  for (const n of stampsOf(file)) if (n !== mine) import_node_fs6.default.rmSync(import_node_path6.default.join(dir, n), { force: true });
 }
 function taskBodyFiles(tasksDir) {
   let names;
   try {
-    names = import_node_fs5.default.readdirSync(tasksDir);
+    names = import_node_fs6.default.readdirSync(tasksDir);
   } catch {
     return [];
   }
   return names.filter((n) => /^\d+-.+\.md$/.test(n) && !/\.review(-\d+)?\.md$/.test(n)).sort((a, b) => a.localeCompare(b)).filter((n) => {
     try {
-      return /^##\s+Acceptance criteria/im.test(import_node_fs5.default.readFileSync(import_node_path5.default.join(tasksDir, n), "utf8"));
+      return /^##\s+Acceptance criteria/im.test(import_node_fs6.default.readFileSync(import_node_path6.default.join(tasksDir, n), "utf8"));
     } catch {
       return false;
     }
-  }).map((n) => import_node_path5.default.join(tasksDir, n));
+  }).map((n) => import_node_path6.default.join(tasksDir, n));
 }
 function stampTaskBodies(tasksDir) {
   const files = taskBodyFiles(tasksDir);
@@ -1457,19 +1747,19 @@ function stampTaskBodies(tasksDir) {
   return files;
 }
 function stampSharedFiles(repoRoot) {
-  const files = [import_node_path5.default.join(repoRoot, ".claude", "maestro-tasks", "status.json")];
-  const epics = import_node_path5.default.join(repoRoot, ".claude", "epics");
+  const files = [import_node_path6.default.join(repoRoot, ".claude", "maestro-tasks", "status.json")];
+  const epics = import_node_path6.default.join(repoRoot, ".claude", "epics");
   try {
-    for (const e of import_node_fs5.default.readdirSync(epics)) files.push(import_node_path5.default.join(epics, e, "state.json"));
+    for (const e of import_node_fs6.default.readdirSync(epics)) files.push(import_node_path6.default.join(epics, e, "state.json"));
   } catch {
   }
   const done = [];
   for (const f of files) {
-    if (!import_node_fs5.default.existsSync(f)) continue;
+    if (!import_node_fs6.default.existsSync(f)) continue;
     stampExisting(f);
     done.push(f);
   }
-  done.push(...stampTaskBodies(import_node_path5.default.join(repoRoot, ".claude", "maestro-tasks")));
+  done.push(...stampTaskBodies(import_node_path6.default.join(repoRoot, ".claude", "maestro-tasks")));
   return done;
 }
 
@@ -1720,6 +2010,8 @@ function queryAvailable(docker) {
   EMPTY_TOOLCHAIN,
   GIT_REQUIRED_DIRS,
   GIT_WRITABLE_PATHS,
+  HERDR_STATE_FILE_ENV,
+  HERDR_STATE_FILE_NAME,
   JUST_NPM_PACKAGE,
   KNOWN_HOOK_PACKAGES,
   PROJECT_LABEL,
@@ -1730,6 +2022,7 @@ function queryAvailable(docker) {
   REF_GUARD_MARKER,
   REF_GUARD_READONLY_PATHS,
   SECRET_FILE_PATTERNS,
+  SHARED_WRITABLE_DIRS,
   TAG_INPUTS_LABEL,
   WORKER_BASE_ENV,
   WORKER_BRANCH_ENV,
@@ -1740,6 +2033,7 @@ function queryAvailable(docker) {
   WORKER_RUNTIME_SCRIPT,
   WORKER_TOKEN_REL,
   WORKER_TRANSCRIPTS_REL,
+  WORKER_WORKTREE_ENV,
   acquireWorkerLock,
   approvalsDir,
   claudeJsonFor,
@@ -1759,7 +2053,9 @@ function queryAvailable(docker) {
   formatBytes,
   formatPrune,
   gatherImageSpec,
+  herdrStateScript,
   hookPackagesFor,
+  hookStateFor,
   imagePluginProbe,
   imageTag,
   imageTagInputs,
@@ -1791,7 +2087,9 @@ function queryAvailable(docker) {
   projectLabelFor,
   readConversationCodeMode,
   readLockOwner,
+  readStateFile,
   readWorkerToken,
+  recordWorkerModulesTask,
   refGuardScript,
   refreshRuntimeWords,
   removeWorkerModules,
@@ -1807,6 +2105,7 @@ function queryAvailable(docker) {
   saveConversationCodeMode,
   secretFileDenyRules,
   stampSharedFiles,
+  startHerdrRelay,
   tagInputsLabelValue,
   tokenSetupMessage,
   transcriptProjectKey,
@@ -1817,10 +2116,13 @@ function queryAvailable(docker) {
   workerModulesDir,
   workerMounts,
   workerPrepareArgs,
+  workerProjectSegment,
   workerRunArgs,
   workerTranscriptDir,
   workspaceModuleDirs,
+  worktreeAdminDir,
   worktreeMountPath,
   worktreePackageManager,
-  writeBuildContext
+  writeBuildContext,
+  writeStateFile
 });

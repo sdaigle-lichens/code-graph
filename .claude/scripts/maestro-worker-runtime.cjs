@@ -34,8 +34,8 @@
 //       the label) is listed as skipped with its `docker rmi`, in dry-run mode too. Never an image a running container uses, another project's worker image or an
 //       image that is not a Maestro worker image. Prints what it removed and the space freed;
 //       --dry-run only lists. With no docker, or nothing to remove (host workers), it says so and exits 0.
-//       `181`: `image` and a real `prune` take a per-project lock (~/.config/maestro/locks, outside the repo and
-//       every container mount): a second build waits and then reuses the first one's image, a prune and a build
+//       `181`: `image` and a real `prune` take a per-project lock (~/.cache/maestro/workers/<project>-<hash8>/.locks, outside the repo
+//       and every container mount, inside the sandbox grant install writes; `271`): a second build waits and then reuses the first one's image, a prune and a build
 //       wait for each other, and a lock left by a dead process is taken over. `prune --dry-run` takes no lock.
 //       `run` records the worker's runtime and approval settings in its epic's worker record before starting.
 //       `176`: the image carries every plugin the host session has enabled, user scope included, and
@@ -44,7 +44,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { spawnSync } = require("child_process");
+const { spawnSync, spawn } = require("child_process");
 const { mainCheckoutRoot } = require("./lib/maestro-session.cjs");
 const rt = require("./lib/maestro-worker-runtime.cjs");
 
@@ -208,7 +208,7 @@ function specFor(root, extraPackages) {
 }
 
 // `181`: run `fn` holding the project's worker-image lock (outside the repository and every container
-// mount: ~/.config/maestro/locks). Waits for a live holder, takes over one left by a dead process.
+// mount: ~/.cache/maestro/workers/<project>-<hash8>/.locks, `271`). Waits for a live holder, takes over one left by a dead process.
 function withWorkerLock(kind, fn) {
   const lock = rt.acquireWorkerLock(rt.workerLockDir(os.homedir(), root), {
     kind,
@@ -288,6 +288,15 @@ function createMountPoint(dir) {
 // to run only targeted checks, and the user is told).
 const RUN_DOCKER = (args) => spawnSync("docker", args, { stdio: "inherit" });
 
+// `238`: the pane a launcher records and relays for: --pane, else herdr's own HERDR_PANE_ID.
+function epicsLaunchPane(flag) {
+  try {
+    return require("./lib/maestro-epic.cjs").launchPane(flag, process.env);
+  } catch {
+    return undefined;
+  }
+}
+
 function prepareContainerDependencies({
   rt,
   home,
@@ -314,7 +323,11 @@ function prepareContainerDependencies({
       name,
       filename: path.basename(taskRel),
       repoRoot: root,
-      mounts: rt.workerMounts(mountInput),
+      mounts: rt.workerMounts({
+        ...mountInput,
+        agentFree: true,
+        worktreeAdmin: rt.worktreeAdminDir(root, worktreePath),
+      }),
       baseCommit,
     })
   );
@@ -327,6 +340,12 @@ function prepareContainerDependencies({
   const dirs = rt.workspaceModuleDirs(worktreePath);
   const hostDir = rt.workerModulesDir(home, root, name);
   fs.mkdirSync(hostDir, { recursive: true, mode: 0o700 });
+  // `282`: the folder names its task, so landing can remove it when no epic record names the worker.
+  try {
+    rt.recordWorkerModulesTask(hostDir, taskRel);
+  } catch {
+    // best effort: finish-worker still removes it for a recorded worker
+  }
   for (const m of rt.moduleMounts(worktreePath, hostDir, dirs)) {
     fs.mkdirSync(m.source, { recursive: true });
     if (!fs.existsSync(m.target)) {
@@ -337,7 +356,18 @@ function prepareContainerDependencies({
   const extra = { modules: { hostDir, dirs }, pnpmStoreVolume: pm === "pnpm" ? rt.pnpmStoreVolumeName(root) : null };
   const t1 = Date.now();
   const install = RUN_DOCKER(
-    rt.workerInstallArgs({ tag, name, worktreePath, mounts: rt.workerMounts({ ...mountInput, ...extra }), command })
+    rt.workerInstallArgs({
+      tag,
+      name,
+      worktreePath,
+      mounts: rt.workerMounts({
+        ...mountInput,
+        ...extra,
+        agentFree: true,
+        worktreeAdmin: rt.worktreeAdminDir(root, worktreePath),
+      }),
+      command,
+    })
   );
   if (install.status !== 0) {
     say(
@@ -399,303 +429,381 @@ const command = argv[0];
 const { positional, flags, packages } = parse(argv.slice(1));
 const root = mainCheckoutRoot(process.env.CLAUDE_PROJECT_DIR || process.cwd());
 
-try {
-  switch (command) {
-    case "image": {
-      let spec;
-      try {
-        spec = specFor(root, packages);
-      } catch (err) {
-        fail(err.message);
-      }
-      const tag = rt.imageTag(spec);
-      if (flags["print-tag"]) {
-        process.stdout.write(`${tag}\n`);
+// `217`: async only so a `run` can watch the worker while docker runs.
+(async () => {
+  try {
+    switch (command) {
+      case "image": {
+        let spec;
+        try {
+          spec = specFor(root, packages);
+        } catch (err) {
+          fail(err.message);
+        }
+        const tag = rt.imageTag(spec);
+        if (flags["print-tag"]) {
+          process.stdout.write(`${tag}\n`);
+          break;
+        }
+        requireDocker();
+        // `181`: one build or prune of a project's image at a time. The image is looked for AFTER the
+        // lock is held, so a second build started at once waits, then finds the first one's image and
+        // reuses it instead of building the same tag again.
+        let built = false;
+        withWorkerLock("build", (lock) => {
+          if (imageExists(tag)) {
+            process.stdout.write(
+              lock.waited
+                ? `maestro worker image ${tag} was built by another build of this project while waiting; reusing it\n`
+                : `maestro worker image ${tag} is up to date; reusing it\n`
+            );
+            return;
+          }
+          const ctx = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-worker-image-"));
+          try {
+            rt.writeBuildContext(ctx, spec, { trackedFiles: gitTrackedFiles });
+            process.stdout.write(`building maestro worker image ${tag}\n`);
+            const b = spawnSync(
+              "docker",
+              [
+                "build",
+                "-t",
+                tag,
+                "--label",
+                `${rt.PROJECT_LABEL}=${rt.projectLabelFor(root)}`,
+                // `184`: the tag inputs, so a later launch can say which of them changed.
+                "--label",
+                `${rt.TAG_INPUTS_LABEL}=${rt.tagInputsLabelValue(spec)}`,
+                ctx,
+              ],
+              { stdio: "inherit" }
+            );
+            if (b.status !== 0) fail(`docker build failed (exit ${b.status})`);
+          } finally {
+            fs.rmSync(ctx, { recursive: true, force: true });
+          }
+          process.stdout.write(`built ${tag}\n`);
+          built = true;
+        });
+        // `282`: a rebuild leaves the superseded image behind, so the project's own image prune runs now
+        // (after the build lock is released: a prune takes the same lock). Its exit status never fails a
+        // build that succeeded. The build cache is shared by every project on the machine: not touched.
+        if (built) {
+          const buildExit = process.exitCode;
+          try {
+            withWorkerLock("prune", () => pruneCommand(false, false, false));
+          } catch (err) {
+            process.stdout.write(`maestro worker: could not prune superseded images (${err && err.message})\n`);
+          }
+          process.exitCode = buildExit;
+          process.stdout.write(
+            `the Docker build cache is shared by every project on this machine and was not pruned; to clear it: node ${process.argv[1]} prune --build-cache\n`
+          );
+        }
         break;
       }
-      requireDocker();
-      // `181`: one build or prune of a project's image at a time. The image is looked for AFTER the
-      // lock is held, so a second build started at once waits, then finds the first one's image and
-      // reuses it instead of building the same tag again.
-      withWorkerLock("build", (lock) => {
-        if (imageExists(tag)) {
-          process.stdout.write(
-            lock.waited
-              ? `maestro worker image ${tag} was built by another build of this project while waiting; reusing it\n`
-              : `maestro worker image ${tag} is up to date; reusing it\n`
-          );
-          return;
-        }
-        const ctx = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-worker-image-"));
-        try {
-          rt.writeBuildContext(ctx, spec, { trackedFiles: gitTrackedFiles });
-          process.stdout.write(`building maestro worker image ${tag}\n`);
-          const b = spawnSync(
-            "docker",
-            [
-              "build",
-              "-t",
-              tag,
-              "--label",
-              `${rt.PROJECT_LABEL}=${rt.projectLabelFor(root)}`,
-              // `184`: the tag inputs, so a later launch can say which of them changed.
-              "--label",
-              `${rt.TAG_INPUTS_LABEL}=${rt.tagInputsLabelValue(spec)}`,
-              ctx,
-            ],
-            { stdio: "inherit" }
-          );
-          if (b.status !== 0) fail(`docker build failed (exit ${b.status})`);
-        } finally {
-          fs.rmSync(ctx, { recursive: true, force: true });
-        }
-        process.stdout.write(`built ${tag}\n`);
-      });
-      break;
-    }
-    case "run": {
-      const name = flags.name;
-      const taskArg = positional[0];
-      if (!name || !taskArg)
-        fail("usage: run --name <worker name> [--resume] [--model <model>] <.claude/maestro-tasks/NNN-task.md>");
-      // `188`: the worker's kept transcript directory (the only part of ~/.claude that persists) and, for
-      // --resume, the session in it. Checked before docker is touched: no transcript means nothing to resume.
-      const home = os.homedir();
-      const transcriptDir = rt.workerTranscriptDir(home, root, name);
-      let resumeSessionId;
-      if (flags.resume) {
-        resumeSessionId = rt.resumableSession(transcriptDir) || undefined;
-        if (!resumeSessionId)
-          fail(
-            `no kept conversation for worker "${name}" (looked in ${transcriptDir}): there is nothing to resume. ` +
-              `Start it fresh without --resume (it continues in the task's existing worktree when that is free)`
-          );
-      }
-      // The token first: a missing file stops here, before docker is touched.
-      const tokenPath = path.join(os.homedir(), rt.WORKER_TOKEN_REL);
-      const token = rt.readWorkerToken(tokenPath);
-      if (!token.ok) {
-        process.stderr.write(`${token.message}\n`);
-        process.exit(1);
-      }
-      const taskRel = path.posix.join(".claude", "maestro-tasks", path.basename(taskArg));
-      if (!fs.existsSync(path.join(root, taskRel))) fail(`no such task file: ${taskRel}`);
-      // `187`: Code Mode, from the project's `worker_code_mode`. A resumed worker keeps the value it was
-      // launched with (a Code Mode session cannot be resumed with it off). Code Mode needs a full model
-      // id, so an alias is resolved or the launch is refused here, before docker is touched.
-      let codeMode = false;
-      try {
-        codeMode = rt.resolveWorkerCodeMode(
-          JSON.parse(fs.readFileSync(path.join(root, ".claude", "maestro.json"), "utf8"))
-        );
-      } catch {
-        codeMode = false;
-      }
-      // `264`: a resume uses the Code Mode its kept conversation was started with, saved beside it by the
-      // fresh launch that began it; older conversations fall back to the epic worker record (first-write-wins,
-      // so it can be stale), then to the setting above. The source is said, so a refusal can be traced.
-      let codeModeSource = "";
-      if (flags.resume) {
-        let recordedMode = null;
-        try {
-          const recorded = require("./lib/maestro-epic.cjs").recordedWorker(root, taskRel);
-          if (recorded && recorded.name === name && typeof recorded.code_mode === "boolean")
-            recordedMode = recorded.code_mode;
-        } catch {
-          // no record: the project's current setting stands
-        }
-        const resumed = rt.resolveResumeCodeMode(rt.readConversationCodeMode(transcriptDir), recordedMode, codeMode);
-        codeMode = resumed.codeMode;
-        codeModeSource = resumed.source;
-        process.stderr.write(`resuming with Code Mode ${codeMode ? "on" : "off"} (from ${codeModeSource})\n`);
-      }
-      let model = flags.model;
-      if (codeMode) {
-        const resolved = rt.resolveCodeModeModel(typeof flags.model === "string" ? flags.model : undefined);
-        if (!resolved.ok) fail(resolved.message);
-        model = resolved.model;
-      }
-      requireDocker();
-      const spec = specFor(root, []);
-      const tag = rt.imageTag(spec);
-      if (!imageExists(tag)) fail(rt.missingImageMessage(tag, newestLabelledImage(tag), rt.imageTagInputs(spec)));
-
-      // `176`: refuse an image that lacks a plugin the host session has enabled, instead of a worker
-      // that stops mid-run on a missing agent. Shell-only: nothing of claude runs.
-      const probe = spawnSync("docker", ["run", "--rm", "--entrypoint", "sh", tag, "-c", rt.imagePluginProbe(spec)], {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-      if (probe.error || probe.status !== 0)
-        fail(`cannot check the plugins in image ${tag}: ${String(probe.stderr || probe.error).trim()}`);
-      const lacking = rt.parseProbeOutput(String(probe.stdout));
-      if (lacking.length) fail(rt.missingPluginMessage(tag, lacking));
-
-      const worktreePath = rt.worktreeMountPath(root, taskRel);
-      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-worker-"));
-      try {
-        let filtered = null;
-        const localPath = path.join(root, ".claude", "settings.local.json");
-        if (fs.existsSync(localPath)) {
-          filtered = path.join(tmp, "settings.local.json");
-          try {
-            fs.writeFileSync(filtered, rt.filterSettingsLocal(fs.readFileSync(localPath, "utf8")));
-          } catch (err) {
-            fail(`cannot prepare settings.local.json: ${err.message}`);
-          }
-        }
-        // `186`: a committed read block would win over any override, so such a settings.json is
-        // mounted from a copy without it; any other one is mounted as it is.
-        let filteredSettings = null;
-        const settingsPath = path.join(root, ".claude", "settings.json");
-        if (fs.existsSync(settingsPath)) {
-          const lifted = rt.liftReadBlock(fs.readFileSync(settingsPath, "utf8"));
-          if (lifted) {
-            filteredSettings = path.join(tmp, "settings.json");
-            fs.writeFileSync(filteredSettings, lifted);
-          }
-        }
-        // `177`, `194`, `237`: the approvals directory (outside the repo) is ALWAYS mounted read-only
-        // (created on the host first), so a worker reads approval records and can never write one, and
-        // the approval guard sees the protection hold from inside the container. Without the mount the
-        // folder is absent and a worker could create it, so the guard would keep its text checks on. The
-        // signing key's directory is never mounted.
-        let approvals = null;
-        let managerApproval = false;
-        let approvalsInManager = false;
-        try {
-          const cfg = JSON.parse(fs.readFileSync(path.join(root, ".claude", "maestro.json"), "utf8"));
-          managerApproval = rt.resolveManagerApproval(cfg);
-          approvalsInManager = rt.resolveApprovalsInManager(cfg);
-        } catch {
-          managerApproval = false;
-          approvalsInManager = false;
-        }
-        try {
-          approvals = rt.approvalsDir(os.homedir());
-          fs.mkdirSync(approvals, { recursive: true });
-        } catch {
-          approvals = null;
-        }
-        // `189`: `.git` is mounted read-only, so the directories mounted writable over it must exist on
-        // the host first (a repository that never had a worktree has no `.git/worktrees`).
-        // `188`: the transcript directory must exist and be ours before docker mounts it (a missing
-        // source would be created root-owned).
-        fs.mkdirSync(transcriptDir, { recursive: true, mode: 0o700 });
-        // `264`: a fresh launch starts a NEW conversation: save its Code Mode beside it for a later resume.
-        if (!flags.resume) rt.saveConversationCodeMode(transcriptDir, codeMode);
-        const gitDir = path.join(root, ".git");
-        if (fs.existsSync(gitDir) && fs.statSync(gitDir).isDirectory())
-          for (const rel of rt.GIT_REQUIRED_DIRS) fs.mkdirSync(path.join(root, rel), { recursive: true });
-        // `191`: a worker cannot move the host's branches other than its own.
-        installRefGuardForLaunch(root);
-        // `191`: stamp the tracker and epic state as they are now, so the container can tell if the host changes them
-        rt.stampSharedFiles(root);
-        const mountInput = {
-          defaultBranch: defaultBranchName(root),
-          repoRoot: root,
-          worktreePath,
-          filteredSettingsLocal: filtered,
-          filteredSettings,
-          exists: (p) => fs.existsSync(p),
-          approvalsDir: approvals,
-          transcriptDir,
-        };
-        const baseCommit = defaultBranchCommit(root);
-        // `216`: the worker's own node_modules (Linux) and a shared pnpm store, so the project's full
-        // verification runs in the container and the host's node_modules in the worktree stays untouched.
-        const modulePoints = [];
-        const deps = prepareContainerDependencies({
-          rt,
-          home,
-          tag,
-          name,
-          taskRel,
-          root,
-          worktreePath,
-          mountInput,
-          baseCommit,
-          modulePoints,
-        });
-        const mounts = rt.workerMounts({ ...mountInput, ...deps });
-        const args = rt.workerRunArgs({
-          tag,
-          name,
-          taskRel,
-          model,
-          codeMode,
-          repoRoot: root,
-          mounts,
-          resumeSessionId,
-          baseCommit,
-          gitIdentity: {
-            name: capture("git", ["-C", root, "config", "user.name"]) || undefined,
-            email: capture("git", ["-C", root, "config", "user.email"]) || undefined,
-          },
-        });
-        // `181`, `194`: record the worker's runtime and approval settings in its epic's worker record NOW, from
-        // the settings in force at this launch. The record is first-write-wins, so the manager's later
-        // add-worker keeps it, and a later edit of maestro.json never changes this worker.
-        try {
-          const epics = require("./lib/maestro-epic.cjs");
-          const slug = epics.epicOfTask(root, taskRel);
-          if (slug)
-            epics.addWorker(root, slug, name, taskRel, undefined, {
-              runtime: "docker",
-              manager_approval: managerApproval,
-              approvals_in_manager: approvalsInManager,
-              code_mode: codeMode,
-            });
-        } catch {
-          // best effort: add-worker records the same settings afterwards
-        }
-        // `186`: closing the pane signals this launcher too. With a listener it outlives docker (which
-        // gets the same signal) and still removes the empty mount point.
-        for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"]) process.on(signal, () => {});
-        const removeEmptyMountPoint = worktreePath ? createMountPoint(worktreePath) : () => {};
-        let dockerStatus = null;
-        try {
-          const r = spawnSync("docker", args, {
-            stdio: "inherit",
-            env: { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: token.token },
-          });
-          dockerStatus = r.status;
-          process.exitCode = r.status === null ? 1 : r.status;
-        } finally {
-          removeEmptyMountPoint(dockerStatus);
-          if (flags.resume && dockerStatus !== 0)
-            process.stderr.write(
-              `resume failed: if Claude refused over Code Mode, this launch used Code Mode ${codeMode ? "on" : "off"} from ${codeModeSource}\n`
+      case "run": {
+        const name = flags.name;
+        const taskArg = positional[0];
+        if (!name || !taskArg)
+          fail("usage: run --name <worker name> [--resume] [--model <model>] <.claude/maestro-tasks/NNN-task.md>");
+        // `188`: the worker's kept transcript directory (the only part of ~/.claude that persists) and, for
+        // --resume, the session in it. Checked before docker is touched: no transcript means nothing to resume.
+        const home = os.homedir();
+        const transcriptDir = rt.workerTranscriptDir(home, root, name);
+        let resumeSessionId;
+        if (flags.resume) {
+          resumeSessionId = rt.resumableSession(transcriptDir) || undefined;
+          if (!resumeSessionId)
+            fail(
+              `no kept conversation for worker "${name}" (looked in ${transcriptDir}): there is nothing to resume. ` +
+                `Start it fresh without --resume (it continues in the task's existing worktree when that is free)`
             );
-          // `216`: the empty node_modules folders made as mount points go again, so the host sees no
-          // empty node_modules where it never installed (rmdir never removes anything with content).
-          for (const p of modulePoints.reverse()) {
+        }
+        // The token first: a missing file stops here, before docker is touched.
+        const tokenPath = path.join(os.homedir(), rt.WORKER_TOKEN_REL);
+        const token = rt.readWorkerToken(tokenPath);
+        if (!token.ok) {
+          process.stderr.write(`${token.message}\n`);
+          process.exit(1);
+        }
+        const taskRel = path.posix.join(".claude", "maestro-tasks", path.basename(taskArg));
+        if (!fs.existsSync(path.join(root, taskRel))) fail(`no such task file: ${taskRel}`);
+        // `187`: Code Mode, from the project's `worker_code_mode`. A resumed worker keeps the value it was
+        // launched with (a Code Mode session cannot be resumed with it off). Code Mode needs a full model
+        // id, so an alias is resolved or the launch is refused here, before docker is touched.
+        let codeMode = false;
+        try {
+          codeMode = rt.resolveWorkerCodeMode(
+            JSON.parse(fs.readFileSync(path.join(root, ".claude", "maestro.json"), "utf8"))
+          );
+        } catch {
+          codeMode = false;
+        }
+        // `264`: a resume uses the Code Mode its kept conversation was started with, saved beside it by the
+        // fresh launch that began it; older conversations fall back to the epic worker record (first-write-wins,
+        // so it can be stale), then to the setting above. The source is said, so a refusal can be traced.
+        let codeModeSource = "";
+        if (flags.resume) {
+          let recordedMode = null;
+          try {
+            const recorded = require("./lib/maestro-epic.cjs").recordedWorker(root, taskRel);
+            if (recorded && recorded.name === name && typeof recorded.code_mode === "boolean")
+              recordedMode = recorded.code_mode;
+          } catch {
+            // no record: the project's current setting stands
+          }
+          const resumed = rt.resolveResumeCodeMode(rt.readConversationCodeMode(transcriptDir), recordedMode, codeMode);
+          codeMode = resumed.codeMode;
+          codeModeSource = resumed.source;
+          process.stderr.write(`resuming with Code Mode ${codeMode ? "on" : "off"} (from ${codeModeSource})\n`);
+        }
+        let model = flags.model;
+        if (codeMode) {
+          const resolved = rt.resolveCodeModeModel(typeof flags.model === "string" ? flags.model : undefined);
+          if (!resolved.ok) fail(resolved.message);
+          model = resolved.model;
+        }
+        requireDocker();
+        const spec = specFor(root, []);
+        const tag = rt.imageTag(spec);
+        if (!imageExists(tag)) fail(rt.missingImageMessage(tag, newestLabelledImage(tag), rt.imageTagInputs(spec)));
+
+        // `176`: refuse an image that lacks a plugin the host session has enabled, instead of a worker
+        // that stops mid-run on a missing agent. Shell-only: nothing of claude runs.
+        const probe = spawnSync("docker", ["run", "--rm", "--entrypoint", "sh", tag, "-c", rt.imagePluginProbe(spec)], {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        if (probe.error || probe.status !== 0)
+          fail(`cannot check the plugins in image ${tag}: ${String(probe.stderr || probe.error).trim()}`);
+        const lacking = rt.parseProbeOutput(String(probe.stdout));
+        if (lacking.length) fail(rt.missingPluginMessage(tag, lacking));
+
+        const worktreePath = rt.worktreeMountPath(root, taskRel);
+        const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "maestro-worker-"));
+        try {
+          let filtered = null;
+          const localPath = path.join(root, ".claude", "settings.local.json");
+          if (fs.existsSync(localPath)) {
+            filtered = path.join(tmp, "settings.local.json");
             try {
-              fs.rmdirSync(p);
-            } catch {
-              // not empty (a host install) or already gone
+              fs.writeFileSync(filtered, rt.filterSettingsLocal(fs.readFileSync(localPath, "utf8")));
+            } catch (err) {
+              fail(`cannot prepare settings.local.json: ${err.message}`);
             }
           }
+          // `186`: a committed read block would win over any override, so such a settings.json is
+          // mounted from a copy without it; any other one is mounted as it is.
+          let filteredSettings = null;
+          const settingsPath = path.join(root, ".claude", "settings.json");
+          if (fs.existsSync(settingsPath)) {
+            const lifted = rt.liftReadBlock(fs.readFileSync(settingsPath, "utf8"));
+            if (lifted) {
+              filteredSettings = path.join(tmp, "settings.json");
+              fs.writeFileSync(filteredSettings, lifted);
+            }
+          }
+          // `177`, `194`, `237`: the approvals directory (outside the repo) is ALWAYS mounted read-only
+          // (created on the host first), so a worker reads approval records and can never write one, and
+          // the approval guard sees the protection hold from inside the container. Without the mount the
+          // folder is absent and a worker could create it, so the guard would keep its text checks on. The
+          // signing key's directory is never mounted.
+          let approvals = null;
+          let managerApproval = false;
+          let approvalsInManager = false;
+          try {
+            const cfg = JSON.parse(fs.readFileSync(path.join(root, ".claude", "maestro.json"), "utf8"));
+            managerApproval = rt.resolveManagerApproval(cfg);
+            approvalsInManager = rt.resolveApprovalsInManager(cfg);
+          } catch {
+            managerApproval = false;
+            approvalsInManager = false;
+          }
+          try {
+            approvals = rt.approvalsDir(os.homedir());
+            fs.mkdirSync(approvals, { recursive: true });
+          } catch {
+            approvals = null;
+          }
+          // `189`: `.git` is mounted read-only, so the directories mounted writable over it must exist on
+          // the host first (a repository that never had a worktree has no `.git/worktrees`).
+          // `188`: the transcript directory must exist and be ours before docker mounts it (a missing
+          // source would be created root-owned).
+          fs.mkdirSync(transcriptDir, { recursive: true, mode: 0o700 });
+          // `264`: a fresh launch starts a NEW conversation: save its Code Mode beside it for a later resume.
+          if (!flags.resume) rt.saveConversationCodeMode(transcriptDir, codeMode);
+          // `256`: the main checkout is mounted read-only with these folders writable over it, so each must exist
+          // on the host first and be ours (docker would create a missing source root-owned).
+          for (const rel of rt.SHARED_WRITABLE_DIRS) fs.mkdirSync(path.join(root, rel), { recursive: true });
+          const gitDir = path.join(root, ".git");
+          if (fs.existsSync(gitDir) && fs.statSync(gitDir).isDirectory())
+            for (const rel of rt.GIT_REQUIRED_DIRS) fs.mkdirSync(path.join(root, rel), { recursive: true });
+          // `191`: a worker cannot move the host's branches other than its own.
+          installRefGuardForLaunch(root);
+          // `191`: stamp the tracker and epic state as they are now, so the container can tell if the host changes them
+          rt.stampSharedFiles(root);
+          const mountInput = {
+            defaultBranch: defaultBranchName(root),
+            repoRoot: root,
+            worktreePath,
+            filteredSettingsLocal: filtered,
+            filteredSettings,
+            exists: (p) => fs.existsSync(p),
+            approvalsDir: approvals,
+            transcriptDir,
+          };
+          const baseCommit = defaultBranchCommit(root);
+          // `216`: the worker's own node_modules (Linux) and a shared pnpm store, so the project's full
+          // verification runs in the container and the host's node_modules in the worktree stays untouched.
+          const modulePoints = [];
+          const deps = prepareContainerDependencies({
+            rt,
+            home,
+            tag,
+            name,
+            taskRel,
+            root,
+            worktreePath,
+            mountInput,
+            baseCommit,
+            modulePoints,
+          });
+          // `281`: the agent's container never gets a writable .git/worktrees. When no prepare step made the
+          // worktree (no install, or it failed), make it now in an agent-free step; fail loudly if that fails.
+          if (worktreePath && !rt.worktreeAdminDir(root, worktreePath)) {
+            const made = RUN_DOCKER(
+              rt.workerPrepareArgs({
+                tag,
+                name,
+                filename: path.basename(taskRel),
+                repoRoot: root,
+                mounts: rt.workerMounts({ ...mountInput, agentFree: true, worktreeAdmin: null }),
+                baseCommit,
+                installFollows: false,
+              })
+            );
+            if (!rt.worktreeAdminDir(root, worktreePath))
+              fail(
+                `could not create the task worktree ${worktreePath} (exit ${made.status}); the worker was not started, because its container must not get a writable .git/worktrees`
+              );
+          }
+          const mounts = rt.workerMounts({
+            ...mountInput,
+            ...deps,
+            worktreeAdmin: rt.worktreeAdminDir(root, worktreePath),
+          });
+          const args = rt.workerRunArgs({
+            tag,
+            name,
+            taskRel,
+            model,
+            codeMode,
+            repoRoot: root,
+            mounts,
+            resumeSessionId,
+            baseCommit,
+            gitIdentity: {
+              name: capture("git", ["-C", root, "config", "user.name"]) || undefined,
+              email: capture("git", ["-C", root, "config", "user.email"]) || undefined,
+            },
+          });
+          // `238`: the pane is recorded too, for a resume as for a first launch: from --pane, else herdr's own
+          // HERDR_PANE_ID, so a worker relaunched in a new tab is reachable at its new pane.
+          // `181`, `194`: record the worker's runtime and approval settings in its epic's worker record NOW, from
+          // the settings in force at this launch. The record is first-write-wins, so the manager's later
+          // add-worker keeps it, and a later edit of maestro.json never changes this worker.
+          try {
+            const epics = require("./lib/maestro-epic.cjs");
+            const slug = epics.epicOfTask(root, taskRel);
+            if (slug)
+              epics.addWorker(root, slug, name, taskRel, epicsLaunchPane(flags.pane), {
+                runtime: "docker",
+                manager_approval: managerApproval,
+                approvals_in_manager: approvalsInManager,
+                code_mode: codeMode,
+              });
+          } catch {
+            // best effort: add-worker records the same settings afterwards
+          }
+          // `186`: closing the pane signals this launcher too. With a listener it outlives docker (which
+          // gets the same signal) and still removes the empty mount point.
+          for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"]) process.on(signal, () => {});
+          const removeEmptyMountPoint = worktreePath ? createMountPoint(worktreePath) : () => {};
+          let dockerStatus = null;
+          // `217`: the worker's state, relayed to herdr (a no-op outside a herdr pane or without herdr). A stale
+          // file from an earlier run of this worker is removed first.
+          const stateFile = path.join(transcriptDir, rt.HERDR_STATE_FILE_NAME);
+          // The relay is best effort: nothing in it may fail the launch or skip the cleanup below.
+          let relay = { stop() {} };
+          try {
+            fs.rmSync(stateFile, { force: true });
+          } catch {
+            // an unremovable stale file is ignored
+          }
+          try {
+            relay = rt.startHerdrRelay({
+              env: process.env,
+              pane: epicsLaunchPane(flags.pane),
+              stateFile,
+              source: `maestro-worker-${name}`,
+              resumeCommand: ["node", process.argv[1], "run", "--resume", "--name", name, taskRel],
+              run: (herdrArgs) => spawnSync("herdr", herdrArgs, { stdio: "ignore", timeout: 5000 }),
+            });
+          } catch {
+            // no relay, the launch is unchanged
+          }
+          try {
+            dockerStatus = await new Promise((resolve) => {
+              const child = spawn("docker", args, {
+                stdio: "inherit",
+                env: { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: token.token },
+              });
+              child.on("error", () => resolve(null));
+              child.on("close", (code) => resolve(code));
+            });
+            process.exitCode = dockerStatus === null ? 1 : dockerStatus;
+          } finally {
+            try {
+              relay.stop();
+            } catch {
+              // best effort
+            }
+            removeEmptyMountPoint(dockerStatus);
+            if (flags.resume && dockerStatus !== 0)
+              process.stderr.write(
+                `resume failed: if Claude refused over Code Mode, this launch used Code Mode ${codeMode ? "on" : "off"} from ${codeModeSource}\n`
+              );
+            // `216`: the empty node_modules folders made as mount points go again, so the host sees no
+            // empty node_modules where it never installed (rmdir never removes anything with content).
+            for (const p of modulePoints.reverse()) {
+              try {
+                fs.rmdirSync(p);
+              } catch {
+                // not empty (a host install) or already gone
+              }
+            }
+          }
+        } finally {
+          fs.rmSync(tmp, { recursive: true, force: true });
         }
-      } finally {
-        fs.rmSync(tmp, { recursive: true, force: true });
+        break;
       }
-      break;
+      case "prune": {
+        // `181`: a real prune waits for a build in progress (and a build waits for it). A dry run removes
+        // nothing, so it never waits and never blocks a build.
+        const buildCache = flags["build-cache"] === true;
+        const json = flags.json === true;
+        if (flags["dry-run"] === true) pruneCommand(true, buildCache, json);
+        else withWorkerLock("prune", () => pruneCommand(false, buildCache, json));
+        break;
+      }
+      default:
+        fail(
+          "usage: image [--with-package <name@version>]... [--print-tag] | run --name <name> [--resume] [--model <m>] <task.md> | prune [--dry-run] [--build-cache] [--json]"
+        );
     }
-    case "prune": {
-      // `181`: a real prune waits for a build in progress (and a build waits for it). A dry run removes
-      // nothing, so it never waits and never blocks a build.
-      const buildCache = flags["build-cache"] === true;
-      const json = flags.json === true;
-      if (flags["dry-run"] === true) pruneCommand(true, buildCache, json);
-      else withWorkerLock("prune", () => pruneCommand(false, buildCache, json));
-      break;
-    }
-    default:
-      fail(
-        "usage: image [--with-package <name@version>]... [--print-tag] | run --name <name> [--resume] [--model <m>] <task.md> | prune [--dry-run] [--build-cache] [--json]"
-      );
+  } catch (err) {
+    fail(err && err.message ? err.message : String(err));
   }
-} catch (err) {
-  fail(err && err.message ? err.message : String(err));
-}
+})();

@@ -331,6 +331,7 @@ function collectReportContext(cfg, projectDir, agentType) {
         `- The shared \`.claude/\` state stays in the main checkout: the task queue (${mainRoot}/.claude/maestro-tasks/) and this task's handoff channels (${mainRoot}/.claude/channels/${scope}/) are read and written at those absolute paths, not inside the worktree. Write exactly the channel file your routes name, with the Write tool (it creates the folder); never mkdir it from Bash.\n` +
         `- Your shell does NOT start in the worktree; it starts in the main checkout (${mainRoot}). Aim every command at the worktree from the first one: \`pnpm --dir ${wt.path} <cmd>\`, \`git -C ${wt.path} <cmd>\`, and absolute paths under ${wt.path}. Never \`cd\` (the project's guardrails forbid it); a bare \`pnpm\` or \`git\` runs against the main checkout.\n` +
         `- If writing your handoff payload to a channel file under ${mainRoot}/.claude/channels/${scope}/ is denied, do not stall, retry in a loop or ask the user: include the full payload (the JSON block) in your final message, before your HANDOFF: line. The orchestrator writes the channel file for you from it.\n` +
+        `- Run every command of the skill-stamping tool the scribe step uses (\`skills extract\`, \`apply\`, \`refresh-skills\`, any stamp) by passing \`--root ${wt.path}\`. Without it the project is \`CLAUDE_PROJECT_DIR\` or the launch folder, which is the main checkout (${mainRoot}), and the stamp edits that checkout's skills and \`scribe-output/\` and uses its HEAD instead of this branch's.\n` +
         `- Do not merge, push, or remove the worktree or branch; the user does that.`
     );
   }
@@ -346,7 +347,8 @@ function collectReportContext(cfg, projectDir, agentType) {
       `Containerized worker: don't trust what you read from the main checkout about the host. A file the host replaced by rename can still show its old content here.\n` +
         `- Do not rely on the main checkout's git state (\`git status\`, \`log\`, \`HEAD\`, branch \`main\`) or on the files in its \`.claude/maestro-tasks/\`, \`status.json\` and task files included. Never hand-edit \`status.json\`.\n` +
         `- Run your own \`git\` only in your task worktree. Wherever you would name \`main\` (a diff, a log, a comparison), even from the worktree, use the commit in \`MAESTRO_WORKER_BASE\`: the host's default-branch commit when the container was launched, which does not move afterwards. If it is unset, say so instead of guessing.\n` +
-        `- If a task file or a status looks outdated or contradicts your dispatch, report that to the agent that launched you.`
+        `- If a task file or a status looks outdated or contradicts your dispatch, report that to the agent that launched you.\n` +
+        `- The main checkout (${projectDir}) is mounted read-only here, except its shared \`.claude/\` folders (maestro-tasks, epics, channels, maestro_sessions, maestro-metrics, logs). A write that fails with "Read-only file system" went to the main checkout: write the same relative path under your task worktree (${process.env.MAESTRO_WORKER_WORKTREE || "the sibling folder <repo>-task-NNN, named by your orchestrator"}) instead, and do not retry the main path.`
     );
   }
 
