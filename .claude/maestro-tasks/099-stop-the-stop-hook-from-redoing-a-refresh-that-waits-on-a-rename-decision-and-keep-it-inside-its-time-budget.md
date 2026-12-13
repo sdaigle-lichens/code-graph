@@ -44,3 +44,16 @@ Out of scope: a concept whose extract or apply fails is still retried at every s
 ## Blocked by
 
 None — can start immediately
+
+## Post-Mortem
+
+## Post-Mortem
+
+- **Problem:** The task worktree carried runtime 0.16.53 while the plugin was 0.16.61; the approval guard refused the project epic script until the update was committed and the branch fast-forwarded (p001).
+  **Fix:** none
+- **Problem:** The first test round passed although two slow concepts could starve another for ever; review found it (p002).
+  **Fix:** none
+- **Problem:** The first full verification in the fresh worktree failed because graph.db did not exist (p003).
+  **Fix:** none
+- **Problem:** Finished test subagents kept re-sending reports and were wrongly judged missing_payload (p004).
+  **Fix:** none
