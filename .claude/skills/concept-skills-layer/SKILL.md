@@ -3,8 +3,8 @@ name: concept-skills-layer
 description: How the code-graph skills command group (layer 1) stamps versioned concept-skill markers, tracks git freshness, and resolves a concept's SKILL.md. Read before changing packages/code-graph/src/skills.
 metadata:
   type: concept-skill
-  version: "1.5"
-  last-update: 60eca5a53da7bd366f618c488a19f20e07d67843
+  version: "1.6"
+  last-update: fa0506db6fe9b4087a3716b7d4a7e1edf4f74e5d
 ---
 
 # Concept skills layer
@@ -87,8 +87,8 @@ itself (no `claude -p` session) and reports them under "Stamped without a sessio
 `behindOnlyBySubject(projectRoot, concepts, prefixes: string[])` (`skills/report.ts`) returns the concepts whose every counted commit since `last-update` has a subject starting with one of `prefixes`. `conceptsBehindHead` (`scribe/update-run.ts`) drops those for the runner's `[COMMIT_SUBJECT, REFRESH_SUBJECT]` prefixes (the run's commit and the hook's `.ast.json` commit), so neither starts the next run. `skills status` still counts those commits.
 
 `globPathspecs(globs)` (`skills/report.ts`) turns a concept's globs into git `:(glob)` pathspecs. It is the one way a
-changed file is matched to a concept through git: `gitWindow`, `mappedFiles`, `selfStampable`, `behindOnlyBySubject` and
-`behindOnlyBySubject` all use it.
+changed file is matched to a concept through git: `gitWindow` (and `conceptWindow`, so `behindOnlyBySubject`), `mappedFiles`,
+`selfStampable` and `snapshotBeforeRefresh` (`scribe/update-commit.ts`) all use it.
 
 `skills status --summary` (implies JSON) is the compact form the update flows read: `summarizeStatus`
 in `skills/report.ts` keeps only `head`, `list {v, at, commits}` and per concept `id, v, at, commits,
