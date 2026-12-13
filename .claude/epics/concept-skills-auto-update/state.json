@@ -197,12 +197,12 @@
     {
       "name": "concept-skills-auto-update-099",
       "task": "099-stop-the-stop-hook-from-redoing-a-refresh-that-waits-on-a-rename-decision-and-keep-it-inside-its-time-budget.md",
-      "pane": "wC:p7",
       "added_at": "2026-12-12T23:00:18.020Z",
       "runtime": "host",
       "manager_approval": false,
       "approvals_in_manager": true,
-      "code_mode": false
+      "code_mode": false,
+      "finished_at": "2026-12-13T00:44:56.216Z"
     }
   ],
   "log": [
