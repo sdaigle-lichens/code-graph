@@ -36,6 +36,8 @@ const HOOK_COMMIT_TIMEOUT_MS = 60_000;
 const MIN_HOOK_COMMIT_MS = 5_000;
 /** The hook's timeout (plugin/hooks/hooks.json) less what reporting and the update trigger need. */
 export const HOOK_BUDGET_MS = 105_000;
+/** What the hook's refresh leaves unspent for its commit step (which needs `MIN_HOOK_COMMIT_MS` to start). */
+export const HOOK_REFRESH_RESERVE_MS = 15_000;
 /** A commit (its hooks included) that takes longer than this is stopped and reported. */
 const GIT_TIMEOUT_MS = 10 * 60_000;
 /** Paths named in a reason before "and N more". */

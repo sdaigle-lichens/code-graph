@@ -3,7 +3,7 @@
 // docs-only extract never imports ts-morph (a repo with no TypeScript has none to load).
 
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ScribeConfig } from "../config.js";
 import { ExtractorDowngradeError, reportAndThrow } from "../concept-batch.js";
@@ -12,6 +12,7 @@ import { packageVersion } from "../version.js";
 import type { Edge, Vertex } from "../schema.js";
 import type { FileHashes } from "./unextracted.js";
 import { astReadPath, astWritePath } from "./ast-path.js";
+import { writeFileAtomic } from "./atomic-write.js";
 
 export type SkillField = { path: string; body: string; contentHash: string };
 
@@ -122,7 +123,7 @@ export function writeAstOutput(
       ...(files && { files }),
     };
   }
-  writeFileSync(path, JSON.stringify(output, null, 2), "utf-8");
+  writeFileAtomic(path, JSON.stringify(output, null, 2));
 }
 
 /** Extract a docs-only concept: zero vertices, the skill block only. */

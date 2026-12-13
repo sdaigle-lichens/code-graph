@@ -231,6 +231,20 @@ write to stdout, which would crash a host process) and `extract.ts` / `catalog.t
   rename; `releaseLock` removes only its own. The lock file is JSON `{ token, kind, concepts, startedAt, pid }`
   (`parseLock`; a bare pre-0.3.62 token is still read); every held-lock message names that holder (`lockHeldReason`). `EXIT_RENAMES_DEFERRED` lives in `scribe/exit-codes.ts`
   so `apply.ts` never imports `skill-refresh.ts`.
+- **The hook skips a deferred refresh and keeps its time (task 099, 0.3.68).** A deferred apply writes nothing, so the stored
+  SKILL.md hash never catches up; `refreshSkills(..., "hook refresh")` therefore records each concept it ends deferred in
+  `.refresh-skills.deferred.json` (`scribe/refresh-memo.ts`, `REFRESH_MEMO_FILE` in both state-ignore pattern lists) with
+  two fingerprints: `inputs` (SKILL.md hash, the concept's config entry, the code-graph version, and `scanConceptFiles` over its
+  globs, so added and removed files count) taken before the work, and `stored` (doc row, vertex rows, `.ast.json` bytes) after it.
+  While both match, the hook runs neither `extract` nor `apply` and reports the concept deferred again (`reused: true`), so
+  `gateRenameNotice` still asks once per HEAD, also at a new HEAD. No ts-morph and no extract is loaded to check. Only the hook reads
+  or writes the memo; a manual `refresh-skills` and `apply` always work, and an entry for a concept that is no longer changed is
+  dropped. A missing, corrupt or unwritable memo means the refresh runs. A failed concept is not recorded as deferred: it is retried at later stops.
+  The hook also takes a `RefreshBudget` (`HOOK_BUDGET_MS` from the process start, less `HOOK_REFRESH_RESERVE_MS` for the commit step):
+  no child starts with under `minStartMs` left, each child runs under a `SIGKILL` timeout of what is left, and a stopped or unstarted
+  concept is an `unfinished` outcome. A concept that failed or ran out of time goes last at later stops, the longest waiting first (`slow` in the memo, a queue), so one
+  that uses up the time at every stop cannot keep the others from being refreshed. `writeFileAtomic` (`scribe/atomic-write.ts`) writes `.ast.json` and
+  `.enriched.json` so a killed child leaves the old file or the whole new one; the store write is one transaction. The lock is released in a `finally`.
 - **`.ast.json` paths** go through `astReadPath` / `astWritePath` (`scribe/ast-path.ts`), never `join(scribe-output, ...)`.
   During an unattended session they point into `scribe-output/update-staging/.ast/` (`CODE_GRAPH_AST_STAGING_DIR`), so a
   session's extract does not touch the checkout's file.

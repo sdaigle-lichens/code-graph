@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { loadConfig } from "../config.js";
 import { resolveDbPath } from "./db.js";
@@ -17,6 +17,7 @@ import {
   type Vertex,
 } from "../schema.js";
 import { astReadPath } from "./ast-path.js";
+import { writeFileAtomic } from "./atomic-write.js";
 
 /**
  * Whether an enrichment entry was written against the vertex as it is now.
@@ -504,7 +505,7 @@ export function enrichMerge(concept: string, partialPath: string): void {
     return;
   }
   mkdirSync(dirname(enrichedPath), { recursive: true });
-  writeFileSync(enrichedPath, text, "utf-8");
+  writeFileAtomic(enrichedPath, text);
   console.log(
     `enrich merge: ${concept} — merged ${partial.vertices.length} vertices, ${partial.edges.length} edges into ${enrichedPath}`
   );
@@ -607,7 +608,7 @@ export function writeEnrichedDoc(path: string, doc: EnrichedDoc): void {
     edges: doc.edges.map(orderEdge),
   };
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify(out, null, 2) + "\n", "utf-8");
+  writeFileAtomic(path, JSON.stringify(out, null, 2) + "\n");
 }
 
 /** The single line `apply` prints for a concept's orphans; null when it has none. */
