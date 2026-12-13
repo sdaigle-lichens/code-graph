@@ -50,9 +50,17 @@ var import_node_sqlite = require("node:sqlite");
 // src/core/handoff-seeds.ts
 var BACKEND_TO_FRONTEND = '```json\n{\n  "files_added_removed_renamed": ["<list, or \'none\'>"],\n  "api_contracts": ["<endpoint \u2014 request/response shape the UI consumes>"],\n  "integration_notes": ["<how the frontend should wire it up, or \'none\'>"],\n  "edge_cases": ["<edge case the UI must handle, or \'none\'>"]\n}\n```';
 var BACKEND_TO_MOBILE = '```json\n{\n  "files_added_removed_renamed": ["<list, or \'none\'>"],\n  "api_contracts": ["<endpoint \u2014 request/response shape the app consumes>"],\n  "integration_notes": ["<how the mobile app should wire it up, or \'none\'>"],\n  "edge_cases": ["<edge case the app must handle, or \'none\'>"]\n}\n```';
-var BACKEND_TO_REVIEWER = '```json\n{\n  "files_added_removed_renamed": ["<list, or \'none\'>"],\n  "what_changed": ["<file:area \u2014 summary of the change>"],\n  "design_decisions": ["<decision and rationale, or \'none\'>"],\n  "areas_of_concern": ["<spot the reviewer should scrutinize, or \'none\'>"]\n}\n```';
-var INFRA_TO_REVIEWER = '```json\n{\n  "files_added_removed_renamed": ["<list, or \'none\'>"],\n  "what_changed": ["<file:area \u2014 summary of the change>"],\n  "verification_output": ["<format/validate/lint/plan-diff command \u2014 result summary>"],\n  "areas_of_concern": ["<spot the reviewer should scrutinize, or \'none\'>"]\n}\n```';
+var BACKEND_TO_REVIEWER_V2 = '```json\n{\n  "files_added_removed_renamed": ["<list, or \'none\'>"],\n  "what_changed": ["<file:area \u2014 summary of the change>"],\n  "design_decisions": ["<decision and rationale, or \'none\'>"],\n  "areas_of_concern": ["<spot the reviewer should scrutinize, or \'none\'>"]\n}\n```';
+var INFRA_TO_REVIEWER_V2 = '```json\n{\n  "files_added_removed_renamed": ["<list, or \'none\'>"],\n  "what_changed": ["<file:area \u2014 summary of the change>"],\n  "verification_output": ["<format/validate/lint/plan-diff command \u2014 result summary>"],\n  "areas_of_concern": ["<spot the reviewer should scrutinize, or \'none\'>"]\n}\n```';
 var TEST_HINTS_ONLY = "Implementer hints, not the test scope. Derive your test plan from the ticket's acceptance criteria and the code first, then check these hints against it. They never narrow what you test: this list is biased toward what the implementer already handled, and the gaps are what it did not think of.";
+var PARTIAL_REQUEST_FIELD = `  "partialRequest": "<only when you end with the PARTIAL label that routes to test: the test file or test run you could not write or make, and why. Use that label at most once per task: a second need goes in notHandled and you end with success. Else 'none'>"`;
+var RE_REVIEW_FIELD = `  "fixes_requested_after_review": ["<only when you end with the re-review label: the request (who asked, what for) => the fix. One re-review per request: with no new request since your last hand-off, never use that label. Else 'none'>"]`;
+function withField(body, field) {
+  return body.replace(/\n}\n```$/, () => `,
+${field}
+}
+\`\`\``);
+}
 function testHints(behavior, failureModes) {
   return `\`\`\`json
 {
@@ -72,24 +80,38 @@ function testHints(behavior, failureModes) {
 \`\`\``;
 }
 var BACKEND_TO_TEST_V2 = '```json\n{\n  "files_added_removed_renamed": ["<list, or \'none\'>"],\n  "behaviors_to_test": ["<endpoint/function \u2014 expected behavior>"],\n  "how_to_run": ["<command to exercise the new code, or \'none\'>"],\n  "edge_cases": ["<edge case the implementation handles, or \'none\'>"]\n}\n```';
-var BACKEND_TO_TEST = testHints(
+var BACKEND_TO_TEST_V3 = testHints(
   "function/endpoint/store method",
   "empty/closed input | missing row | conflict | stale generated copy | edge input"
 );
+var BACKEND_TO_TEST = withField(BACKEND_TO_TEST_V3, PARTIAL_REQUEST_FIELD);
+var INFRA_TO_TEST = withField(
+  testHints(
+    "module/manifest/playbook",
+    "missing or invalid variable | unexpected plan or diff | not idempotent | edge input"
+  ),
+  PARTIAL_REQUEST_FIELD
+);
 var FRONTEND_TO_MOBILE = '```json\n{\n  "files_added_removed_renamed": ["<list, or \'none\'>"],\n  "component_or_screen": "<the web feature being ported>",\n  "business_logic_to_reuse": ["<shared logic/hook/util the mobile version should reuse, or \'none\'>"],\n  "platform_differences_to_handle": ["<web-only API, layout, or interaction that needs a native equivalent, or \'none\'>"]\n}\n```';
-var FRONTEND_TO_REVIEWER = '```json\n{\n  "files_added_removed_renamed": ["<list, or \'none\'>"],\n  "what_changed": ["<file:area \u2014 summary of the change>"],\n  "design_decisions": ["<decision and rationale, or \'none\'>"],\n  "areas_of_concern": ["<spot the reviewer should scrutinize, or \'none\'>"]\n}\n```';
+var FRONTEND_TO_REVIEWER_V2 = '```json\n{\n  "files_added_removed_renamed": ["<list, or \'none\'>"],\n  "what_changed": ["<file:area \u2014 summary of the change>"],\n  "design_decisions": ["<decision and rationale, or \'none\'>"],\n  "areas_of_concern": ["<spot the reviewer should scrutinize, or \'none\'>"]\n}\n```';
 var FRONTEND_TO_TEST_V2 = '```json\n{\n  "files_added_removed_renamed": ["<list, or \'none\'>"],\n  "behaviors_to_test": ["<component/page \u2014 expected behavior>"],\n  "how_to_run": ["<command to exercise the new UI, or \'none\'>"],\n  "edge_cases": ["<edge case the implementation handles, or \'none\'>"]\n}\n```';
-var FRONTEND_TO_TEST = testHints(
+var FRONTEND_TO_TEST_V3 = testHints(
   "component/page",
   "empty/loading/error state | invalid input | missing data | edge input"
 );
+var FRONTEND_TO_TEST = withField(FRONTEND_TO_TEST_V3, PARTIAL_REQUEST_FIELD);
 var MOBILE_TO_FRONTEND = '```json\n{\n  "files_added_removed_renamed": ["<list, or \'none\'>"],\n  "component_or_screen": "<the mobile feature being ported>",\n  "business_logic_to_reuse": ["<shared logic/hook/util the web version should reuse, or \'none\'>"],\n  "platform_differences_to_handle": ["<native-only API, gesture, or interaction that needs a web equivalent, or \'none\'>"]\n}\n```';
-var MOBILE_TO_REVIEWER = '```json\n{\n  "files_added_removed_renamed": ["<list, or \'none\'>"],\n  "what_changed": ["<file:area \u2014 summary of the change>"],\n  "design_decisions": ["<decision and rationale, or \'none\'>"],\n  "areas_of_concern": ["<spot the reviewer should scrutinize, or \'none\'>"]\n}\n```';
+var MOBILE_TO_REVIEWER_V2 = '```json\n{\n  "files_added_removed_renamed": ["<list, or \'none\'>"],\n  "what_changed": ["<file:area \u2014 summary of the change>"],\n  "design_decisions": ["<decision and rationale, or \'none\'>"],\n  "areas_of_concern": ["<spot the reviewer should scrutinize, or \'none\'>"]\n}\n```';
 var MOBILE_TO_TEST_V2 = '```json\n{\n  "files_added_removed_renamed": ["<list, or \'none\'>"],\n  "behaviors_to_test": ["<screen/component \u2014 expected behavior>"],\n  "how_to_run": ["<command to exercise the new UI, or \'none\'>"],\n  "edge_cases": ["<edge case the implementation handles, or \'none\'>"]\n}\n```';
-var MOBILE_TO_TEST = testHints(
+var MOBILE_TO_TEST_V3 = testHints(
   "screen/component",
   "empty/loading/error state | offline | invalid input | edge input"
 );
+var MOBILE_TO_TEST = withField(MOBILE_TO_TEST_V3, PARTIAL_REQUEST_FIELD);
+var BACKEND_TO_REVIEWER = withField(BACKEND_TO_REVIEWER_V2, RE_REVIEW_FIELD);
+var INFRA_TO_REVIEWER = withField(INFRA_TO_REVIEWER_V2, RE_REVIEW_FIELD);
+var FRONTEND_TO_REVIEWER = withField(FRONTEND_TO_REVIEWER_V2, RE_REVIEW_FIELD);
+var MOBILE_TO_REVIEWER = withField(MOBILE_TO_REVIEWER_V2, RE_REVIEW_FIELD);
 var REFACTOR_TO_BACKEND = '```json\n{\n  "issues": ["<file:line \u2014 description of the problem>"]\n}\n```';
 var REFACTOR_TO_FRONTEND = '```json\n{\n  "issues": ["<file:line \u2014 description of the problem>"]\n}\n```';
 var REFACTOR_TO_REVIEWER = '```json\n{\n  "summary": "<brief summary of what was delegated, for re-review>"\n}\n```';
@@ -120,7 +142,23 @@ var REVIEWER_TO_SCRIBE = `\`\`\`json
 }
 \`\`\``;
 var REVIEWER_TO_TEST = '```json\n{\n  "failing_tests": ["<test name \u2014 failure reason>"],\n  "missing_coverage": ["<endpoint or behavior that lacks a test>"]\n}\n```';
-var SCRIBE_TO_TEST = '```json\n{\n  "test_edits_needed": ["<file:line - the exact test edit (a pin to widen or update) and the documentation change that requires it>"],\n  "documentation_files_changed": ["<list, or \'none\'>"],\n  "first_request_this_run": "<true; the scribe asks for a test edit at most once per run, so a second need is reported as a known gap instead>"\n}\n```';
+var SCRIBE_TO_TEST = '```json\n{\n  "test_edits_needed": ["<file:line - the exact test edit (a pin to widen or update) and the documentation change that requires it>"],\n  "documentation_files_changed": ["<list, or \'none\'>"],\n  "first_request_this_task": "<true; the scribe asks for a test edit at most once per task, so a second need is reported as a known gap instead>"\n}\n```';
+var SCRIBE_TO_TEST_V1 = '```json\n{\n  "test_edits_needed": ["<file:line - the exact test edit (a pin to widen or update) and the documentation change that requires it>"],\n  "documentation_files_changed": ["<list, or \'none\'>"],\n  "first_request_this_run": "<true; the scribe asks for a test edit at most once per run, so a second need is reported as a known gap instead>"\n}\n```';
+function scribeToBuilder(files) {
+  return `\`\`\`json
+{
+  "changes_needed": ["<file:line - the exact change to ${files}, and what the scribe found that requires it>"],
+  "test_edits_that_follow": ["<test file:line - the edit that follows from a change above, or 'none'>"],
+  "documentation_files_changed": ["<list, or 'none'>"],
+  "documentation_left": ["<what the scribe still has to write once the change is in, or 'none'>"],
+  "first_request_this_task": "<true; the scribe asks for a change at most once per task, so a second need is reported as a known gap instead>"
+}
+\`\`\``;
+}
+var SCRIBE_TO_BACKEND = scribeToBuilder("application code, a generated file's source or a published plugin doc");
+var SCRIBE_TO_FRONTEND = scribeToBuilder("a component, a page, user-facing text or a published plugin doc");
+var SCRIBE_TO_MOBILE = scribeToBuilder("a screen, a component, user-facing text or a published plugin doc");
+var SCRIBE_TO_INFRA = scribeToBuilder("a manifest, a module, a generated file's source or a published plugin doc");
 var TEST_TO_BACKEND = '```json\n{\n  "failing_tests": ["<test name \u2014 behavior it expects>"],\n  "test_files_added": ["<list, or \'none\'>"],\n  "implementation_targets": ["<endpoint/function the backend must implement>"],\n  "how_to_run": ["<command to run the failing tests, or \'none\'>"]\n}\n```';
 var TEST_TO_FRONTEND = '```json\n{\n  "failing_tests": ["<test name \u2014 behavior it expects>"],\n  "test_files_added": ["<list, or \'none\'>"],\n  "implementation_targets": ["<component/page the frontend must implement>"],\n  "how_to_run": ["<command to run the failing tests, or \'none\'>"]\n}\n```';
 var TEST_TO_REVIEWER_V2 = `\`\`\`json
@@ -201,6 +239,7 @@ var SEED_HANDOFFS = {
   "frontend/reviewer": FRONTEND_TO_REVIEWER,
   "frontend/test": FRONTEND_TO_TEST,
   "infra/reviewer": INFRA_TO_REVIEWER,
+  "infra/test": INFRA_TO_TEST,
   "mobile/frontend": MOBILE_TO_FRONTEND,
   "mobile/reviewer": MOBILE_TO_REVIEWER,
   "mobile/test": MOBILE_TO_TEST,
@@ -214,6 +253,10 @@ var SEED_HANDOFFS = {
   "reviewer/refactor": REVIEWER_TO_REFACTOR,
   "reviewer/scribe": REVIEWER_TO_SCRIBE,
   "reviewer/test": REVIEWER_TO_TEST,
+  "scribe/backend": SCRIBE_TO_BACKEND,
+  "scribe/frontend": SCRIBE_TO_FRONTEND,
+  "scribe/infra": SCRIBE_TO_INFRA,
+  "scribe/mobile": SCRIBE_TO_MOBILE,
   "scribe/test": SCRIBE_TO_TEST,
   "test/backend": TEST_TO_BACKEND,
   "test/frontend": TEST_TO_FRONTEND,
@@ -227,9 +270,11 @@ var PRIOR_SEEDS = {
     '```json\n{\n  "handoff_details": {\n    "files_added_removed_renamed": ["<list, or \'none\'>"],\n    "api_contracts": ["<endpoint \u2014 request/response shape the app consumes>"],\n    "integration_notes": ["<how the mobile app should wire it up, or \'none\'>"],\n    "edge_cases": ["<edge case the app must handle, or \'none\'>"]\n  }\n}\n```'
   ],
   "backend/reviewer": [
+    BACKEND_TO_REVIEWER_V2,
     '```json\n{\n  "handoff_details": {\n    "files_added_removed_renamed": ["<list, or \'none\'>"],\n    "what_changed": ["<file:area \u2014 summary of the change>"],\n    "design_decisions": ["<decision and rationale, or \'none\'>"],\n    "areas_of_concern": ["<spot the reviewer should scrutinize, or \'none\'>"]\n  }\n}\n```'
   ],
   "backend/test": [
+    BACKEND_TO_TEST_V3,
     BACKEND_TO_TEST_V2,
     '```json\n{\n  "handoff_details": {\n    "files_added_removed_renamed": ["<list, or \'none\'>"],\n    "behaviors_to_test": ["<endpoint/function \u2014 expected behavior>"],\n    "how_to_run": ["<command to exercise the new code, or \'none\'>"],\n    "edge_cases": ["<edge case the implementation handles, or \'none\'>"]\n  }\n}\n```'
   ],
@@ -237,19 +282,24 @@ var PRIOR_SEEDS = {
     '```json\n{\n  "handoff_details": {\n    "files_added_removed_renamed": ["<list, or \'none\'>"],\n    "component_or_screen": "<the web feature being ported>",\n    "business_logic_to_reuse": ["<shared logic/hook/util the mobile version should reuse, or \'none\'>"],\n    "platform_differences_to_handle": ["<web-only API, layout, or interaction that needs a native equivalent, or \'none\'>"]\n  }\n}\n```'
   ],
   "frontend/reviewer": [
+    FRONTEND_TO_REVIEWER_V2,
     '```json\n{\n  "handoff_details": {\n    "files_added_removed_renamed": ["<list, or \'none\'>"],\n    "what_changed": ["<file:area \u2014 summary of the change>"],\n    "design_decisions": ["<decision and rationale, or \'none\'>"],\n    "areas_of_concern": ["<spot the reviewer should scrutinize, or \'none\'>"]\n  }\n}\n```'
   ],
   "frontend/test": [
+    FRONTEND_TO_TEST_V3,
     FRONTEND_TO_TEST_V2,
     '```json\n{\n  "handoff_details": {\n    "files_added_removed_renamed": ["<list, or \'none\'>"],\n    "behaviors_to_test": ["<component/page \u2014 expected behavior>"],\n    "how_to_run": ["<command to exercise the new UI, or \'none\'>"],\n    "edge_cases": ["<edge case the implementation handles, or \'none\'>"]\n  }\n}\n```'
   ],
   "mobile/frontend": [
     '```json\n{\n  "handoff_details": {\n    "files_added_removed_renamed": ["<list, or \'none\'>"],\n    "component_or_screen": "<the mobile feature being ported>",\n    "business_logic_to_reuse": ["<shared logic/hook/util the web version should reuse, or \'none\'>"],\n    "platform_differences_to_handle": ["<native-only API, gesture, or interaction that needs a web equivalent, or \'none\'>"]\n  }\n}\n```'
   ],
+  "infra/reviewer": [INFRA_TO_REVIEWER_V2],
   "mobile/reviewer": [
+    MOBILE_TO_REVIEWER_V2,
     '```json\n{\n  "handoff_details": {\n    "files_added_removed_renamed": ["<list, or \'none\'>"],\n    "what_changed": ["<file:area \u2014 summary of the change>"],\n    "design_decisions": ["<decision and rationale, or \'none\'>"],\n    "areas_of_concern": ["<spot the reviewer should scrutinize, or \'none\'>"]\n  }\n}\n```'
   ],
   "mobile/test": [
+    MOBILE_TO_TEST_V3,
     MOBILE_TO_TEST_V2,
     '```json\n{\n  "handoff_details": {\n    "files_added_removed_renamed": ["<list, or \'none\'>"],\n    "behaviors_to_test": ["<screen/component \u2014 expected behavior>"],\n    "how_to_run": ["<command to exercise the new UI, or \'none\'>"],\n    "edge_cases": ["<edge case the implementation handles, or \'none\'>"]\n  }\n}\n```'
   ],
@@ -296,6 +346,7 @@ var PRIOR_SEEDS = {
   "reviewer/test": [
     '```json\n{\n  "handoff_details": {\n    "failing_tests": ["<test name \u2014 failure reason>"],\n    "missing_coverage": ["<endpoint or behavior that lacks a test>"]\n  }\n}\n```'
   ],
+  "scribe/test": [SCRIBE_TO_TEST_V1],
   "test/backend": [
     '```json\n{\n  "handoff_details": {\n    "failing_tests": ["<test name \u2014 behavior it expects>"],\n    "test_files_added": ["<list, or \'none\'>"],\n    "implementation_targets": ["<endpoint/function the backend must implement>"],\n    "how_to_run": ["<command to run the failing tests, or \'none\'>"]\n  }\n}\n```'
   ],

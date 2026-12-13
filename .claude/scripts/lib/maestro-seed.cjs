@@ -25,6 +25,7 @@ var maestro_seed_exports = {};
 __export(maestro_seed_exports, {
   MAESTRO_CONFIG_FILE: () => MAESTRO_CONFIG_FILE,
   SCRIBE_TEST_FOLLOWUP_LABEL: () => SCRIBE_TEST_FOLLOWUP_LABEL,
+  builderFollowupRoutes: () => builderFollowupRoutes,
   defaultSkillLists: () => defaultSkillLists,
   defaultV3Config: () => defaultV3Config,
   maestroConfigRefusal: () => maestroConfigRefusal,
@@ -32,6 +33,24 @@ __export(maestro_seed_exports, {
   seededAgentNames: () => seededAgentNames
 });
 module.exports = __toCommonJS(maestro_seed_exports);
+
+// src/core/builder-followup-routes.ts
+var SCRIBE_BUILDER_PARTIAL_LABEL = "PARTIAL: a code change or published plugin doc the scribe may not make";
+var BUILDER_RE_REVIEW_LABEL = "a fix asked for after the review (by reviewer, refactor or scribe) is done: re-review";
+function builderTestPartialLabel(builder) {
+  return `PARTIAL: a test file or test run the ${builder} could not write or make`;
+}
+function builderFollowupRoutes(builders) {
+  return builders.flatMap((b) => [
+    { from: b, to: "reviewer", label: BUILDER_RE_REVIEW_LABEL },
+    { from: b, to: "test", label: builderTestPartialLabel(b) },
+    {
+      from: "scribe",
+      to: b,
+      label: builders.length > 1 ? `${SCRIBE_BUILDER_PARTIAL_LABEL} (${b})` : SCRIBE_BUILDER_PARTIAL_LABEL
+    }
+  ]);
+}
 
 // src/core/label-layout.ts
 var NODE_W = 176;
@@ -333,6 +352,7 @@ function buildWorkflow(name, kind, impl, skillCount = () => 0) {
   } else {
     for (const a of impl) edges.push(c(MANAGER_REVIEW_ID, a, MANAGER_DIRECTION_CHANGE_LABEL));
   }
+  for (const r of builderFollowupRoutes(impl)) edges.push(c(r.from, r.to, r.label));
   return placeConditionLabels({ name, nodes, edges }, skillCount);
 }
 function linearWorkflow(name, steps, skillCount = () => 0) {
@@ -532,6 +552,7 @@ function maestroConfigRefusal(raw) {
 0 && (module.exports = {
   MAESTRO_CONFIG_FILE,
   SCRIBE_TEST_FOLLOWUP_LABEL,
+  builderFollowupRoutes,
   defaultSkillLists,
   defaultV3Config,
   maestroConfigRefusal,

@@ -70,6 +70,8 @@ const {
   hookProjectDir,
   appendHandoffIssue,
   readGlobalHandoff,
+  clearHandbackRefusal,
+  refusedHandbackIds,
 } = require("./lib/maestro-session.cjs");
 
 // How long to wait for the agent's hand-back to be flushed to its transcript. MAESTRO_HANDBACK_WAIT_MS
@@ -195,6 +197,21 @@ function parseHandoff(msg) {
       // instance and is never the orchestrator moving on, so it only clears its own marker (if any).
       // Limit: a workflow agent started inside another agent's run cannot be told from the
       // orchestrator's own dispatch, so it counts as moving on.
+      // `275`: a resume starts a new run, so the hand-back gate may refuse this agent once again.
+      if (agentId) {
+        try {
+          const st = readSession(sess.state);
+          if (st.handback_refusals && st.handback_refusals[agentId]) {
+            const rest = clearHandbackRefusal(st.handback_refusals, agentId);
+            const next = { ...st };
+            if (rest) next.handback_refusals = rest;
+            else delete next.handback_refusals;
+            writeSession(sess.state, next);
+          }
+        } catch {
+          // Best-effort: the mark is also keyed by the run's start, which a resume changes.
+        }
+      }
       if (agentType && !inMeeting && !inOwnerRun) {
         try {
           const st = readSession(sess.state);
@@ -273,6 +290,14 @@ function parseHandoff(msg) {
         // `missing` issue once nothing resumed it. Set below when the readable transcript shows no
         // hand-back call in this run (a workflow agent only).
         let interim = false;
+        // `275`: the hand-back call the gate refused in this run, never read as the run's hand-back,
+        // even before its denial's tool_result reaches the transcript.
+        let refusedIds = [];
+        try {
+          refusedIds = refusedHandbackIds(readSession(sess.state).handback_refusals, agentId);
+        } catch {
+          refusedIds = [];
+        }
         if (!inMeeting && !inOwnerRun && status === "unknown" && p.agent_transcript_path) {
           try {
             const viaSend = await awaitHandback(
@@ -287,7 +312,8 @@ function parseHandoff(msg) {
               // MAESTRO_HANDBACK_WAIT_MS shortens the flush wait (the test suite sets 0); unset keeps the default.
               handbackWaitMs(),
               undefined,
-              runSince
+              runSince,
+              refusedIds
             );
             if (viaSend) {
               handoffMsg = viaSend;
@@ -296,7 +322,7 @@ function parseHandoff(msg) {
               // No labelled hand-back. A labelless call is a real `missing` (the final stop); no call
               // at all, in a readable transcript, is an interim stop. Unreadable: cannot tell, judge.
               const text = fs.readFileSync(p.agent_transcript_path, "utf8");
-              interim = isInterimStop(text, runSince) && !!offeredSkills(claudeDir, agentType, sess.state);
+              interim = isInterimStop(text, runSince, refusedIds) && !!offeredSkills(claudeDir, agentType, sess.state);
             }
           } catch {
             // No readable transcript — keep the unknown entry.
@@ -335,7 +361,7 @@ function parseHandoff(msg) {
               let reverifyOnly = false;
               if (p.agent_transcript_path) {
                 try {
-                  const prof = runProfile(fs.readFileSync(p.agent_transcript_path, "utf8"), runSince);
+                  const prof = runProfile(fs.readFileSync(p.agent_transcript_path, "utf8"), runSince, refusedIds);
                   reverifyOnly = prof.resumed && !prof.wroteFiles;
                 } catch {
                   // Unreadable transcript — keep checking.

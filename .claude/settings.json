@@ -126,6 +126,15 @@
             "command": "node \"$(git rev-parse --show-toplevel 2>/dev/null || echo \"$CLAUDE_PROJECT_DIR\")/.claude/scripts/maestro-manager-question-gate.cjs\""
           }
         ]
+      },
+      {
+        "matcher": "SubagentHandback|SendMessage",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$(git rev-parse --show-toplevel 2>/dev/null || echo \"$CLAUDE_PROJECT_DIR\")/.claude/scripts/maestro-handback-gate.cjs\""
+          }
+        ]
       }
     ],
     "SubagentStart": [

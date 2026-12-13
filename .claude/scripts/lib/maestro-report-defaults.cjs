@@ -46,6 +46,14 @@ var import_node_fs = __toESM(require("node:fs"), 1);
 var import_node_os = __toESM(require("node:os"), 1);
 var import_node_path = __toESM(require("node:path"), 1);
 var import_node_sqlite = require("node:sqlite");
+
+// src/core/builder-followup-routes.ts
+var SCRIBE_BUILDER_PARTIAL_LABEL = "PARTIAL: a code change or published plugin doc the scribe may not make";
+
+// src/core/scribe-test-label.ts
+var SCRIBE_TEST_FOLLOWUP_LABEL = "test change needed that scribe cannot make";
+
+// src/core/report-defaults.ts
 var DEFAULT_REPORT_DEFAULTS_DB_PATH = import_node_path.default.join(import_node_os.default.homedir(), ".claude", "maestro-report-defaults.sqlite");
 function skillGapsChannelNoteUnscoped(subagent) {
   return `If a skill you loaded was missing something you had to work out from the code yourself, write \`.claude/channels/scribe/${subagent}.1.md\` with a fenced \`json\` block: \`{ "skill_gaps": [{ "skill": "<skill-id>", "missing": "<what it did not tell you>" }] }\`. Leave it unwritten when nothing was missing \u2014 do not write a gap just to fill the file.`;
@@ -96,15 +104,23 @@ function backendLikeBody(subagent, gapsNote) {
 }
 var SCRIBE_REPORT_V2 = 'Always return a JSON report at the end of your work. Output it as a fenced `json` code block:\n\n```json\n{\n  "subagent": "scribe",\n  "skillsTriage": { "loaded": ["<skill-id>"], "skipped": [{ "id": "<skill-id>", "reason": "<why skipped>" }] },\n  "agentsMdUpdated": 0,\n  "docsUpdated": 0,\n  "claudeFilesUpdated": 0,\n  "conceptSkillsUpdated": 0,\n  "changelogUpdated": false,\n  "description": "<summary of what was updated>"\n}\n```\n\n"Claude files" covers any file under `.claude/agents/`, `.claude/rules/`, or `.claude/skills/`. Use the counts to keep the handoff message small \u2014 do not list individual file names unless the caller asks.\n\n`conceptSkillsUpdated` counts concept skills you created or revised \u2014 it is a subset of `claudeFilesUpdated`, broken out because the caller usually wants to know whether the concept list moved without reading the whole summary.';
 var SCRIBE_REPORT_V1 = 'Always return a JSON report at the end of your work. Output it as a fenced `json` code block:\n\n```json\n{\n  "subagent": "scribe",\n  "skillsTriage": { "loaded": ["<skill-id>"], "skipped": [{ "id": "<skill-id>", "reason": "<why skipped>" }] },\n  "agentsMdUpdated": 0,\n  "docsUpdated": 0,\n  "claudeFilesUpdated": 0,\n  "changelogUpdated": false,\n  "description": "<summary of what was updated>"\n}\n```\n\n"Claude files" covers any file under `.claude/agents/`, `.claude/rules/`, or `.claude/skills/`. Use the counts to keep the handoff message small \u2014 do not list individual file names unless the caller asks.';
-function scribeEndingNote(gapsDir) {
+var SCRIBE_UNFINISHED_V1 = "When you could not finish, end with a condition label from your injected routes when one fits, else `HANDOFF: partial` with the reason in the body: the orchestrator's unrouted check stops there and asks the user.";
+var SCRIBE_UNFINISHED = `When an edit you may not make is left, pick the label by the files that must still change:
+   - Every remaining edit is in a test file (a pin to widen or update): \`HANDOFF: ${SCRIBE_TEST_FOLLOWUP_LABEL}\`.
+   - Any other file must change too, even when the test edit follows from it: \`HANDOFF: ${SCRIBE_BUILDER_PARTIAL_LABEL}\`. When your injected routes hold one such label per builder, copy the one that names the builder of those files.
+   - Your injected routes have no such label: \`HANDOFF: partial\` with the reason in the body. The orchestrator's unrouted check stops there and asks the user. Write the bare word only in this case: where the label above exists, \`partial\` is read as that label.
+   Use each of the first two labels at most once per task: report a second need as a known gap in the body and end with \`HANDOFF: success\`.`;
+function scribeEndingNote(gapsDir, unfinished) {
   return `End your final message with these plain-text lines, in this order:
 
 1. \`SKILL_GAPS_HANDLED: <file>, <file>, \u2026\` \u2014 only when you acted on skill-gap reports from \`${gapsDir}\`. Name every gap file you acted on, including one handled by enrichment only, one with a remainder left to enrich, and one with no graph to enrich. A gap file you do not name stays in your channel for the next scribe run.
-2. \`HANDOFF: <label>\` \u2014 always last. \`HANDOFF: success\` when the documentation is done, even if you skipped a step (a graph refresh skipped for lack of a tsconfig, targets left to enrich): report skipped steps in the report body, never through the label. \`done\` or \`complete\` is not a label \u2014 no workflow routes it. When you could not finish, end with a condition label from your injected routes when one fits, else \`HANDOFF: partial\` with the reason in the body: the orchestrator's unrouted check stops there and asks the user.`;
+2. \`HANDOFF: <label>\` \u2014 always last. \`HANDOFF: success\` when the documentation is done, even if you skipped a step (a graph refresh skipped for lack of a tsconfig, targets left to enrich): report skipped steps in the report body, never through the label. \`done\` or \`complete\` is not a label \u2014 no workflow routes it. ` + unfinished;
 }
-var SCRIBE_REPORT_V3 = SCRIBE_REPORT_V1 + "\n\n" + scribeEndingNote(".claude/channels/scribe/");
-var SCRIBE_REPORT_V4 = SCRIBE_REPORT_V1 + "\n\n" + scribeEndingNote(".claude/channels/<scope>/scribe/");
-var SCRIBE_REPORT = 'Always return a JSON report at the end of your work. Output it as a fenced `json` code block:\n\n```json\n{\n  "subagent": "scribe",\n  "skillsTriage": { "loaded": ["<skill-id>"], "skipped": [{ "id": "<skill-id>", "reason": "<why skipped>" }] },\n  "agentsMdUpdated": 0,\n  "docsUpdated": 0,\n  "claudeFilesUpdated": 0,\n  "changelogUpdated": false,\n  "description": "<summary of what was updated>",\n  "files": [\n    {\n      "path": "<file path>",\n      "action": "edited | stamped-only",\n      "verifiedAgainstCode": ["<source file(s) actually read to support the claims>"],\n      "stampFailures": ["<exact error text, or omit if none>"]\n    }\n  ],\n  "changelogEntryAdded": "yes | no (<why>)",\n  "intentionallyNotTouched": ["<published, generated or changelog files left alone>"]\n}\n```\n\nAfter the JSON block, add these lines in plain text:\n\n- `Verified against code: <source file(s) read>` for each edited file.\n- `CHANGELOG entry added: yes/no (<why>)`.\n- `Files: <path> \u2014 edited | stamped only` per file, then `Stamp failures: <path> \u2014 <exact error>` (or `none`).\n- `Intentionally NOT touched: <files left alone>` (or `none`).\n\nThe scribe is read-only on application code and on published or generated files: never edit them.\n\n' + scribeEndingNote(".claude/channels/<scope>/scribe/") + '\n\n"Claude files" covers any file under `.claude/agents/`, `.claude/rules/`, or `.claude/skills/`. Use the counts to keep the handoff message small \u2014 do not list individual file names unless the caller asks.';
+var SCRIBE_REPORT_V3 = SCRIBE_REPORT_V1 + "\n\n" + scribeEndingNote(".claude/channels/scribe/", SCRIBE_UNFINISHED_V1);
+var SCRIBE_REPORT_V4 = SCRIBE_REPORT_V1 + "\n\n" + scribeEndingNote(".claude/channels/<scope>/scribe/", SCRIBE_UNFINISHED_V1);
+var scribeReport = (unfinished) => 'Always return a JSON report at the end of your work. Output it as a fenced `json` code block:\n\n```json\n{\n  "subagent": "scribe",\n  "skillsTriage": { "loaded": ["<skill-id>"], "skipped": [{ "id": "<skill-id>", "reason": "<why skipped>" }] },\n  "agentsMdUpdated": 0,\n  "docsUpdated": 0,\n  "claudeFilesUpdated": 0,\n  "changelogUpdated": false,\n  "description": "<summary of what was updated>",\n  "files": [\n    {\n      "path": "<file path>",\n      "action": "edited | stamped-only",\n      "verifiedAgainstCode": ["<source file(s) actually read to support the claims>"],\n      "stampFailures": ["<exact error text, or omit if none>"]\n    }\n  ],\n  "changelogEntryAdded": "yes | no (<why>)",\n  "intentionallyNotTouched": ["<published, generated or changelog files left alone>"]\n}\n```\n\nAfter the JSON block, add these lines in plain text:\n\n- `Verified against code: <source file(s) read>` for each edited file.\n- `CHANGELOG entry added: yes/no (<why>)`.\n- `Files: <path> \u2014 edited | stamped only` per file, then `Stamp failures: <path> \u2014 <exact error>` (or `none`).\n- `Intentionally NOT touched: <files left alone>` (or `none`).\n\nThe scribe is read-only on application code and on published or generated files: never edit them.\n\n' + scribeEndingNote(".claude/channels/<scope>/scribe/", unfinished) + '\n\n"Claude files" covers any file under `.claude/agents/`, `.claude/rules/`, or `.claude/skills/`. Use the counts to keep the handoff message small \u2014 do not list individual file names unless the caller asks.';
+var SCRIBE_REPORT_V5 = scribeReport(SCRIBE_UNFINISHED_V1);
+var SCRIBE_REPORT = scribeReport(SCRIBE_UNFINISHED);
 function testReportBody(gapsNote) {
   return 'Always return a JSON report at the end of your work. Output it as a fenced `json` code block:\n\n```json\n{\n  "subagent": "test",\n  "verdict": "SUCCESS | FAIL",\n  "skillsTriage": { "loaded": ["<skill-id>"], "skipped": [{ "id": "<skill-id>", "reason": "<why skipped>" }] },\n  "testResult": "<N passed, N failed>",\n  "description": "<summary of what was tested>"\n}\n```\n\n' + gapsNote;
 }
@@ -191,7 +207,7 @@ var PRIOR_SEEDS = (() => {
       backendLikeV5("mobile")
     ],
     infra: [backendLikeV3("infra"), backendLikeV4("infra"), backendLikeV5("infra")],
-    scribe: [SCRIBE_REPORT_V2, SCRIBE_REPORT_V1, SCRIBE_REPORT_V3, SCRIBE_REPORT_V4],
+    scribe: [SCRIBE_REPORT_V2, SCRIBE_REPORT_V1, SCRIBE_REPORT_V3, SCRIBE_REPORT_V4, SCRIBE_REPORT_V5],
     test: [
       testV1,
       testV2,

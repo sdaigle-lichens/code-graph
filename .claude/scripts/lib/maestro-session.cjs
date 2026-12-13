@@ -40,7 +40,9 @@ __export(maestro_session_exports, {
   CHANNEL_ONLY_AGENTS: () => CHANNEL_ONLY_AGENTS,
   CLAIM_IDLE_CAP_MS: () => CLAIM_IDLE_CAP_MS,
   DEFAULT_RECENT_RUNS: () => DEFAULT_RECENT_RUNS,
+  DELIBERATELY_UNROUTED: () => DELIBERATELY_UNROUTED,
   HANDBACK_POLL_MS: () => HANDBACK_POLL_MS,
+  HANDBACK_REFUSAL_MARKER: () => HANDBACK_REFUSAL_MARKER,
   HANDBACK_TOOLS: () => HANDBACK_TOOLS,
   HANDBACK_WAIT_MS: () => HANDBACK_WAIT_MS,
   HEARTBEAT_INTERVAL_ENV: () => HEARTBEAT_INTERVAL_ENV,
@@ -71,6 +73,7 @@ __export(maestro_session_exports, {
   SESSION_STATE_NAME: () => SESSION_STATE_NAME,
   SESSION_TASKS_NAME: () => SESSION_TASKS_NAME,
   SESSION_WORKTREE_NAME: () => SESSION_WORKTREE_NAME,
+  acceptedLabels: () => acceptedLabels,
   acknowledgeGaps: () => acknowledgeGaps,
   adoptionVerdict: () => adoptionVerdict,
   agentRunStartedAt: () => agentRunStartedAt,
@@ -103,6 +106,7 @@ __export(maestro_session_exports, {
   checkWorktreeWrite: () => checkWorktreeWrite,
   checkoutDifferences: () => checkoutDifferences,
   checkoutRootOf: () => checkoutRootOf,
+  clearHandbackRefusal: () => clearHandbackRefusal,
   clearInterimStop: () => clearInterimStop,
   closeMeeting: () => closeMeeting,
   closeOwnerRuns: () => closeOwnerRuns,
@@ -147,6 +151,7 @@ __export(maestro_session_exports, {
   freeformWorktreePathFor: () => freeformWorktreePathFor,
   gitTopLevel: () => gitTopLevel,
   handbackHandoff: () => handbackHandoff,
+  handbackRefusalReason: () => handbackRefusalReason,
   handoffId: () => handoffId,
   handoffPairs: () => handoffPairs,
   handoffRoutes: () => handoffRoutes,
@@ -169,6 +174,7 @@ __export(maestro_session_exports, {
   isFreeformBranch: () => isFreeformBranch,
   isGapReport: () => isGapReport,
   isGeneratedSessionName: () => isGeneratedSessionName,
+  isHandbackCall: () => isHandbackCall,
   isIgnoredFile: () => isIgnoredFile,
   isInMaestroRun: () => isInMaestroRun,
   isInterimStop: () => isInterimStop,
@@ -183,6 +189,7 @@ __export(maestro_session_exports, {
   isSeededHandoff: () => isSeededHandoff,
   isValidHandoffId: () => isValidHandoffId,
   isValidSessionId: () => isValidSessionId,
+  judgeHandback: () => judgeHandback,
   landedHandback: () => landedHandback,
   landingRecordLine: () => landingRecordLine,
   landingRecordSubject: () => landingRecordSubject,
@@ -258,11 +265,14 @@ __export(maestro_session_exports, {
   readWorktreePointer: () => readWorktreePointer,
   recentRunsLimit: () => recentRunsLimit,
   recordActiveTask: () => recordActiveTask,
+  recordHandbackRefusal: () => recordHandbackRefusal,
   recordInterimStop: () => recordInterimStop,
   recordResumeDeliveries: () => recordResumeDeliveries,
   recordRun: () => recordRun,
   recordSessionRun: () => recordSessionRun,
   rederiveSessionName: () => rederiveSessionName,
+  refusedHandbackIds: () => refusedHandbackIds,
+  refusedThisRun: () => refusedThisRun,
   regenerateConflicts: () => regenerateConflicts,
   removeSessionState: () => removeSessionState,
   removedUncheckedDirs: () => removedUncheckedDirs,
@@ -675,9 +685,9 @@ function brokenRegistrations(mainRoot) {
 function shq(s) {
   return `'${s.replace(/'/g, `'\\''`)}'`;
 }
-function recoveryCommands(mainRoot, b) {
+function recoveryCommands(mainRoot, b, recoverDir = `/tmp/maestro-recover-${b.branch}`) {
   const gitDir = import_node_path2.default.join(mainRoot, ".git");
-  const tmp = `/tmp/maestro-recover-${b.branch}`;
+  const tmp = recoverDir;
   const idx = `GIT_INDEX_FILE=${shq(`${tmp}/index`)} git --git-dir=${shq(gitDir)} --work-tree=${shq(b.folder)}`;
   const fresh2 = `${b.folder}.new`;
   return [
@@ -1627,9 +1637,17 @@ function validateConfig(cfg) {
 // src/core/handoff-seeds.ts
 var BACKEND_TO_FRONTEND = '```json\n{\n  "files_added_removed_renamed": ["<list, or \'none\'>"],\n  "api_contracts": ["<endpoint \u2014 request/response shape the UI consumes>"],\n  "integration_notes": ["<how the frontend should wire it up, or \'none\'>"],\n  "edge_cases": ["<edge case the UI must handle, or \'none\'>"]\n}\n```';
 var BACKEND_TO_MOBILE = '```json\n{\n  "files_added_removed_renamed": ["<list, or \'none\'>"],\n  "api_contracts": ["<endpoint \u2014 request/response shape the app consumes>"],\n  "integration_notes": ["<how the mobile app should wire it up, or \'none\'>"],\n  "edge_cases": ["<edge case the app must handle, or \'none\'>"]\n}\n```';
-var BACKEND_TO_REVIEWER = '```json\n{\n  "files_added_removed_renamed": ["<list, or \'none\'>"],\n  "what_changed": ["<file:area \u2014 summary of the change>"],\n  "design_decisions": ["<decision and rationale, or \'none\'>"],\n  "areas_of_concern": ["<spot the reviewer should scrutinize, or \'none\'>"]\n}\n```';
-var INFRA_TO_REVIEWER = '```json\n{\n  "files_added_removed_renamed": ["<list, or \'none\'>"],\n  "what_changed": ["<file:area \u2014 summary of the change>"],\n  "verification_output": ["<format/validate/lint/plan-diff command \u2014 result summary>"],\n  "areas_of_concern": ["<spot the reviewer should scrutinize, or \'none\'>"]\n}\n```';
+var BACKEND_TO_REVIEWER_V2 = '```json\n{\n  "files_added_removed_renamed": ["<list, or \'none\'>"],\n  "what_changed": ["<file:area \u2014 summary of the change>"],\n  "design_decisions": ["<decision and rationale, or \'none\'>"],\n  "areas_of_concern": ["<spot the reviewer should scrutinize, or \'none\'>"]\n}\n```';
+var INFRA_TO_REVIEWER_V2 = '```json\n{\n  "files_added_removed_renamed": ["<list, or \'none\'>"],\n  "what_changed": ["<file:area \u2014 summary of the change>"],\n  "verification_output": ["<format/validate/lint/plan-diff command \u2014 result summary>"],\n  "areas_of_concern": ["<spot the reviewer should scrutinize, or \'none\'>"]\n}\n```';
 var TEST_HINTS_ONLY = "Implementer hints, not the test scope. Derive your test plan from the ticket's acceptance criteria and the code first, then check these hints against it. They never narrow what you test: this list is biased toward what the implementer already handled, and the gaps are what it did not think of.";
+var PARTIAL_REQUEST_FIELD = `  "partialRequest": "<only when you end with the PARTIAL label that routes to test: the test file or test run you could not write or make, and why. Use that label at most once per task: a second need goes in notHandled and you end with success. Else 'none'>"`;
+var RE_REVIEW_FIELD = `  "fixes_requested_after_review": ["<only when you end with the re-review label: the request (who asked, what for) => the fix. One re-review per request: with no new request since your last hand-off, never use that label. Else 'none'>"]`;
+function withField(body, field) {
+  return body.replace(/\n}\n```$/, () => `,
+${field}
+}
+\`\`\``);
+}
 function testHints(behavior, failureModes) {
   return `\`\`\`json
 {
@@ -1649,24 +1667,38 @@ function testHints(behavior, failureModes) {
 \`\`\``;
 }
 var BACKEND_TO_TEST_V2 = '```json\n{\n  "files_added_removed_renamed": ["<list, or \'none\'>"],\n  "behaviors_to_test": ["<endpoint/function \u2014 expected behavior>"],\n  "how_to_run": ["<command to exercise the new code, or \'none\'>"],\n  "edge_cases": ["<edge case the implementation handles, or \'none\'>"]\n}\n```';
-var BACKEND_TO_TEST = testHints(
+var BACKEND_TO_TEST_V3 = testHints(
   "function/endpoint/store method",
   "empty/closed input | missing row | conflict | stale generated copy | edge input"
 );
+var BACKEND_TO_TEST = withField(BACKEND_TO_TEST_V3, PARTIAL_REQUEST_FIELD);
+var INFRA_TO_TEST = withField(
+  testHints(
+    "module/manifest/playbook",
+    "missing or invalid variable | unexpected plan or diff | not idempotent | edge input"
+  ),
+  PARTIAL_REQUEST_FIELD
+);
 var FRONTEND_TO_MOBILE = '```json\n{\n  "files_added_removed_renamed": ["<list, or \'none\'>"],\n  "component_or_screen": "<the web feature being ported>",\n  "business_logic_to_reuse": ["<shared logic/hook/util the mobile version should reuse, or \'none\'>"],\n  "platform_differences_to_handle": ["<web-only API, layout, or interaction that needs a native equivalent, or \'none\'>"]\n}\n```';
-var FRONTEND_TO_REVIEWER = '```json\n{\n  "files_added_removed_renamed": ["<list, or \'none\'>"],\n  "what_changed": ["<file:area \u2014 summary of the change>"],\n  "design_decisions": ["<decision and rationale, or \'none\'>"],\n  "areas_of_concern": ["<spot the reviewer should scrutinize, or \'none\'>"]\n}\n```';
+var FRONTEND_TO_REVIEWER_V2 = '```json\n{\n  "files_added_removed_renamed": ["<list, or \'none\'>"],\n  "what_changed": ["<file:area \u2014 summary of the change>"],\n  "design_decisions": ["<decision and rationale, or \'none\'>"],\n  "areas_of_concern": ["<spot the reviewer should scrutinize, or \'none\'>"]\n}\n```';
 var FRONTEND_TO_TEST_V2 = '```json\n{\n  "files_added_removed_renamed": ["<list, or \'none\'>"],\n  "behaviors_to_test": ["<component/page \u2014 expected behavior>"],\n  "how_to_run": ["<command to exercise the new UI, or \'none\'>"],\n  "edge_cases": ["<edge case the implementation handles, or \'none\'>"]\n}\n```';
-var FRONTEND_TO_TEST = testHints(
+var FRONTEND_TO_TEST_V3 = testHints(
   "component/page",
   "empty/loading/error state | invalid input | missing data | edge input"
 );
+var FRONTEND_TO_TEST = withField(FRONTEND_TO_TEST_V3, PARTIAL_REQUEST_FIELD);
 var MOBILE_TO_FRONTEND = '```json\n{\n  "files_added_removed_renamed": ["<list, or \'none\'>"],\n  "component_or_screen": "<the mobile feature being ported>",\n  "business_logic_to_reuse": ["<shared logic/hook/util the web version should reuse, or \'none\'>"],\n  "platform_differences_to_handle": ["<native-only API, gesture, or interaction that needs a web equivalent, or \'none\'>"]\n}\n```';
-var MOBILE_TO_REVIEWER = '```json\n{\n  "files_added_removed_renamed": ["<list, or \'none\'>"],\n  "what_changed": ["<file:area \u2014 summary of the change>"],\n  "design_decisions": ["<decision and rationale, or \'none\'>"],\n  "areas_of_concern": ["<spot the reviewer should scrutinize, or \'none\'>"]\n}\n```';
+var MOBILE_TO_REVIEWER_V2 = '```json\n{\n  "files_added_removed_renamed": ["<list, or \'none\'>"],\n  "what_changed": ["<file:area \u2014 summary of the change>"],\n  "design_decisions": ["<decision and rationale, or \'none\'>"],\n  "areas_of_concern": ["<spot the reviewer should scrutinize, or \'none\'>"]\n}\n```';
 var MOBILE_TO_TEST_V2 = '```json\n{\n  "files_added_removed_renamed": ["<list, or \'none\'>"],\n  "behaviors_to_test": ["<screen/component \u2014 expected behavior>"],\n  "how_to_run": ["<command to exercise the new UI, or \'none\'>"],\n  "edge_cases": ["<edge case the implementation handles, or \'none\'>"]\n}\n```';
-var MOBILE_TO_TEST = testHints(
+var MOBILE_TO_TEST_V3 = testHints(
   "screen/component",
   "empty/loading/error state | offline | invalid input | edge input"
 );
+var MOBILE_TO_TEST = withField(MOBILE_TO_TEST_V3, PARTIAL_REQUEST_FIELD);
+var BACKEND_TO_REVIEWER = withField(BACKEND_TO_REVIEWER_V2, RE_REVIEW_FIELD);
+var INFRA_TO_REVIEWER = withField(INFRA_TO_REVIEWER_V2, RE_REVIEW_FIELD);
+var FRONTEND_TO_REVIEWER = withField(FRONTEND_TO_REVIEWER_V2, RE_REVIEW_FIELD);
+var MOBILE_TO_REVIEWER = withField(MOBILE_TO_REVIEWER_V2, RE_REVIEW_FIELD);
 var REFACTOR_TO_BACKEND = '```json\n{\n  "issues": ["<file:line \u2014 description of the problem>"]\n}\n```';
 var REFACTOR_TO_FRONTEND = '```json\n{\n  "issues": ["<file:line \u2014 description of the problem>"]\n}\n```';
 var REFACTOR_TO_REVIEWER = '```json\n{\n  "summary": "<brief summary of what was delegated, for re-review>"\n}\n```';
@@ -1697,7 +1729,23 @@ var REVIEWER_TO_SCRIBE = `\`\`\`json
 }
 \`\`\``;
 var REVIEWER_TO_TEST = '```json\n{\n  "failing_tests": ["<test name \u2014 failure reason>"],\n  "missing_coverage": ["<endpoint or behavior that lacks a test>"]\n}\n```';
-var SCRIBE_TO_TEST = '```json\n{\n  "test_edits_needed": ["<file:line - the exact test edit (a pin to widen or update) and the documentation change that requires it>"],\n  "documentation_files_changed": ["<list, or \'none\'>"],\n  "first_request_this_run": "<true; the scribe asks for a test edit at most once per run, so a second need is reported as a known gap instead>"\n}\n```';
+var SCRIBE_TO_TEST = '```json\n{\n  "test_edits_needed": ["<file:line - the exact test edit (a pin to widen or update) and the documentation change that requires it>"],\n  "documentation_files_changed": ["<list, or \'none\'>"],\n  "first_request_this_task": "<true; the scribe asks for a test edit at most once per task, so a second need is reported as a known gap instead>"\n}\n```';
+var SCRIBE_TO_TEST_V1 = '```json\n{\n  "test_edits_needed": ["<file:line - the exact test edit (a pin to widen or update) and the documentation change that requires it>"],\n  "documentation_files_changed": ["<list, or \'none\'>"],\n  "first_request_this_run": "<true; the scribe asks for a test edit at most once per run, so a second need is reported as a known gap instead>"\n}\n```';
+function scribeToBuilder(files) {
+  return `\`\`\`json
+{
+  "changes_needed": ["<file:line - the exact change to ${files}, and what the scribe found that requires it>"],
+  "test_edits_that_follow": ["<test file:line - the edit that follows from a change above, or 'none'>"],
+  "documentation_files_changed": ["<list, or 'none'>"],
+  "documentation_left": ["<what the scribe still has to write once the change is in, or 'none'>"],
+  "first_request_this_task": "<true; the scribe asks for a change at most once per task, so a second need is reported as a known gap instead>"
+}
+\`\`\``;
+}
+var SCRIBE_TO_BACKEND = scribeToBuilder("application code, a generated file's source or a published plugin doc");
+var SCRIBE_TO_FRONTEND = scribeToBuilder("a component, a page, user-facing text or a published plugin doc");
+var SCRIBE_TO_MOBILE = scribeToBuilder("a screen, a component, user-facing text or a published plugin doc");
+var SCRIBE_TO_INFRA = scribeToBuilder("a manifest, a module, a generated file's source or a published plugin doc");
 var TEST_TO_BACKEND = '```json\n{\n  "failing_tests": ["<test name \u2014 behavior it expects>"],\n  "test_files_added": ["<list, or \'none\'>"],\n  "implementation_targets": ["<endpoint/function the backend must implement>"],\n  "how_to_run": ["<command to run the failing tests, or \'none\'>"]\n}\n```';
 var TEST_TO_FRONTEND = '```json\n{\n  "failing_tests": ["<test name \u2014 behavior it expects>"],\n  "test_files_added": ["<list, or \'none\'>"],\n  "implementation_targets": ["<component/page the frontend must implement>"],\n  "how_to_run": ["<command to run the failing tests, or \'none\'>"]\n}\n```';
 var TEST_TO_REVIEWER_V2 = `\`\`\`json
@@ -1778,6 +1826,7 @@ var SEED_HANDOFFS = {
   "frontend/reviewer": FRONTEND_TO_REVIEWER,
   "frontend/test": FRONTEND_TO_TEST,
   "infra/reviewer": INFRA_TO_REVIEWER,
+  "infra/test": INFRA_TO_TEST,
   "mobile/frontend": MOBILE_TO_FRONTEND,
   "mobile/reviewer": MOBILE_TO_REVIEWER,
   "mobile/test": MOBILE_TO_TEST,
@@ -1791,6 +1840,10 @@ var SEED_HANDOFFS = {
   "reviewer/refactor": REVIEWER_TO_REFACTOR,
   "reviewer/scribe": REVIEWER_TO_SCRIBE,
   "reviewer/test": REVIEWER_TO_TEST,
+  "scribe/backend": SCRIBE_TO_BACKEND,
+  "scribe/frontend": SCRIBE_TO_FRONTEND,
+  "scribe/infra": SCRIBE_TO_INFRA,
+  "scribe/mobile": SCRIBE_TO_MOBILE,
   "scribe/test": SCRIBE_TO_TEST,
   "test/backend": TEST_TO_BACKEND,
   "test/frontend": TEST_TO_FRONTEND,
@@ -1804,9 +1857,11 @@ var PRIOR_SEEDS = {
     '```json\n{\n  "handoff_details": {\n    "files_added_removed_renamed": ["<list, or \'none\'>"],\n    "api_contracts": ["<endpoint \u2014 request/response shape the app consumes>"],\n    "integration_notes": ["<how the mobile app should wire it up, or \'none\'>"],\n    "edge_cases": ["<edge case the app must handle, or \'none\'>"]\n  }\n}\n```'
   ],
   "backend/reviewer": [
+    BACKEND_TO_REVIEWER_V2,
     '```json\n{\n  "handoff_details": {\n    "files_added_removed_renamed": ["<list, or \'none\'>"],\n    "what_changed": ["<file:area \u2014 summary of the change>"],\n    "design_decisions": ["<decision and rationale, or \'none\'>"],\n    "areas_of_concern": ["<spot the reviewer should scrutinize, or \'none\'>"]\n  }\n}\n```'
   ],
   "backend/test": [
+    BACKEND_TO_TEST_V3,
     BACKEND_TO_TEST_V2,
     '```json\n{\n  "handoff_details": {\n    "files_added_removed_renamed": ["<list, or \'none\'>"],\n    "behaviors_to_test": ["<endpoint/function \u2014 expected behavior>"],\n    "how_to_run": ["<command to exercise the new code, or \'none\'>"],\n    "edge_cases": ["<edge case the implementation handles, or \'none\'>"]\n  }\n}\n```'
   ],
@@ -1814,19 +1869,24 @@ var PRIOR_SEEDS = {
     '```json\n{\n  "handoff_details": {\n    "files_added_removed_renamed": ["<list, or \'none\'>"],\n    "component_or_screen": "<the web feature being ported>",\n    "business_logic_to_reuse": ["<shared logic/hook/util the mobile version should reuse, or \'none\'>"],\n    "platform_differences_to_handle": ["<web-only API, layout, or interaction that needs a native equivalent, or \'none\'>"]\n  }\n}\n```'
   ],
   "frontend/reviewer": [
+    FRONTEND_TO_REVIEWER_V2,
     '```json\n{\n  "handoff_details": {\n    "files_added_removed_renamed": ["<list, or \'none\'>"],\n    "what_changed": ["<file:area \u2014 summary of the change>"],\n    "design_decisions": ["<decision and rationale, or \'none\'>"],\n    "areas_of_concern": ["<spot the reviewer should scrutinize, or \'none\'>"]\n  }\n}\n```'
   ],
   "frontend/test": [
+    FRONTEND_TO_TEST_V3,
     FRONTEND_TO_TEST_V2,
     '```json\n{\n  "handoff_details": {\n    "files_added_removed_renamed": ["<list, or \'none\'>"],\n    "behaviors_to_test": ["<component/page \u2014 expected behavior>"],\n    "how_to_run": ["<command to exercise the new UI, or \'none\'>"],\n    "edge_cases": ["<edge case the implementation handles, or \'none\'>"]\n  }\n}\n```'
   ],
   "mobile/frontend": [
     '```json\n{\n  "handoff_details": {\n    "files_added_removed_renamed": ["<list, or \'none\'>"],\n    "component_or_screen": "<the mobile feature being ported>",\n    "business_logic_to_reuse": ["<shared logic/hook/util the web version should reuse, or \'none\'>"],\n    "platform_differences_to_handle": ["<native-only API, gesture, or interaction that needs a web equivalent, or \'none\'>"]\n  }\n}\n```'
   ],
+  "infra/reviewer": [INFRA_TO_REVIEWER_V2],
   "mobile/reviewer": [
+    MOBILE_TO_REVIEWER_V2,
     '```json\n{\n  "handoff_details": {\n    "files_added_removed_renamed": ["<list, or \'none\'>"],\n    "what_changed": ["<file:area \u2014 summary of the change>"],\n    "design_decisions": ["<decision and rationale, or \'none\'>"],\n    "areas_of_concern": ["<spot the reviewer should scrutinize, or \'none\'>"]\n  }\n}\n```'
   ],
   "mobile/test": [
+    MOBILE_TO_TEST_V3,
     MOBILE_TO_TEST_V2,
     '```json\n{\n  "handoff_details": {\n    "files_added_removed_renamed": ["<list, or \'none\'>"],\n    "behaviors_to_test": ["<screen/component \u2014 expected behavior>"],\n    "how_to_run": ["<command to exercise the new UI, or \'none\'>"],\n    "edge_cases": ["<edge case the implementation handles, or \'none\'>"]\n  }\n}\n```'
   ],
@@ -1873,6 +1933,7 @@ var PRIOR_SEEDS = {
   "reviewer/test": [
     '```json\n{\n  "handoff_details": {\n    "failing_tests": ["<test name \u2014 failure reason>"],\n    "missing_coverage": ["<endpoint or behavior that lacks a test>"]\n  }\n}\n```'
   ],
+  "scribe/test": [SCRIBE_TO_TEST_V1],
   "test/backend": [
     '```json\n{\n  "handoff_details": {\n    "failing_tests": ["<test name \u2014 behavior it expects>"],\n    "test_files_added": ["<list, or \'none\'>"],\n    "implementation_targets": ["<endpoint/function the backend must implement>"],\n    "how_to_run": ["<command to run the failing tests, or \'none\'>"]\n  }\n}\n```'
   ],
@@ -3207,6 +3268,7 @@ function checkHumanReview(input) {
 // src/core/handoff-label.ts
 var HANDOFF_RE = /[`*]*HANDOFF:[ \t]*([^\n`*]+)[`*]*/gi;
 var HANDBACK_TOOLS = ["SubagentHandback", "SendMessage"];
+var HANDBACK_REFUSAL_MARKER = "[maestro-handback-gate]";
 var LABEL_EDGE_RE = /^[\s"'“”‘’]+|[\s"'“”‘’.,;:!]+$/g;
 function normalizeHandoffLabel(raw) {
   return raw.replace(LABEL_EDGE_RE, "");
@@ -3235,15 +3297,15 @@ function carriesMalformedHandoff(input) {
     (v) => typeof v === "string" && MALFORMED_HANDOFF_LINE_RE.test(v)
   );
 }
-function landedHandback(transcript, sinceMs = null) {
-  const scan = scanRun(transcript, sinceMs);
+function landedHandback(transcript, sinceMs = null, refusedIds = []) {
+  const scan = scanRun(transcript, sinceMs, refusedIds);
   return scan.sawCall ? { message: scan.text } : null;
 }
-function handbackHandoff(transcript, sinceMs = null) {
-  return scanHandbacks(transcript, sinceMs).text;
+function handbackHandoff(transcript, sinceMs = null, refusedIds = []) {
+  return scanHandbacks(transcript, sinceMs, refusedIds).text;
 }
-function hasHandbackCall(transcript, sinceMs = null) {
-  return scanHandbacks(transcript, sinceMs).sawCall;
+function hasHandbackCall(transcript, sinceMs = null, refusedIds = []) {
+  return scanHandbacks(transcript, sinceMs, refusedIds).sawCall;
 }
 var DISPATCH_SLACK_MS = 1e3;
 function startsRun(e, state, sawCall) {
@@ -3260,24 +3322,56 @@ function startsRun(e, state, sawCall) {
   }
   return opens;
 }
-function scanHandbacks(transcript, sinceMs = null) {
-  const { text: text2, sawCall } = scanRun(transcript, sinceMs);
+function scanHandbacks(transcript, sinceMs = null, refusedIds = []) {
+  const { text: text2, sawCall } = scanRun(transcript, sinceMs, refusedIds);
   return { text: text2, sawCall };
 }
 var EDIT_TOOLS = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
-function runProfile(transcript, sinceMs = null) {
-  const { resumed, wroteFiles } = scanRun(transcript, sinceMs);
+function runProfile(transcript, sinceMs = null, refusedIds = []) {
+  const { resumed, wroteFiles } = scanRun(transcript, sinceMs, refusedIds);
   return { resumed, wroteFiles };
 }
-function isInterimStop(transcript, sinceMs = null) {
-  return !scanRun(transcript, sinceMs).sawCall;
+function isInterimStop(transcript, sinceMs = null, refusedIds = []) {
+  return !scanRun(transcript, sinceMs, refusedIds).sawCall;
 }
-function scanRun(transcript, sinceMs) {
+function isHandbackCall(toolName, input) {
+  if (toolName === "SubagentHandback") return true;
+  if (toolName !== "SendMessage") return false;
+  return UPPER_HANDOFF_LABEL_RE.test(messageText(input)) || carriesMalformedHandoff(input);
+}
+function resultText(content) {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.map((b) => b && typeof b === "object" && typeof b.text === "string" ? b.text : "").join("\n");
+}
+function refusedCallIds(transcript) {
+  const ids = /* @__PURE__ */ new Set();
+  if (!transcript.includes(HANDBACK_REFUSAL_MARKER)) return ids;
+  for (const line of transcript.split("\n")) {
+    if (!line.includes(HANDBACK_REFUSAL_MARKER)) continue;
+    let e;
+    try {
+      e = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const content = e?.message?.content ?? e?.content;
+    if (!Array.isArray(content)) continue;
+    for (const b of content) {
+      if (!b || b.type !== "tool_result" || b.is_error === false || typeof b.tool_use_id !== "string") continue;
+      if (resultText(b.content).includes(HANDBACK_REFUSAL_MARKER)) ids.add(b.tool_use_id);
+    }
+  }
+  return ids;
+}
+function scanRun(transcript, sinceMs, refusedIds = []) {
   let found = null;
   let sawCall = false;
   let resumed = false;
   let wroteFiles = false;
   const state = { prompt: null };
+  const refused = refusedCallIds(transcript);
+  for (const id of refusedIds) if (typeof id === "string" && id) refused.add(id);
   for (const line of transcript.split("\n")) {
     const named = HANDBACK_TOOLS.some((t) => line.includes(t));
     const edits = EDIT_TOOLS.some((t) => line.includes(`"${t}"`));
@@ -3309,14 +3403,14 @@ function scanRun(transcript, sinceMs) {
     if (!Array.isArray(content)) continue;
     for (const block of content) {
       if (block && block.type === "tool_use" && HANDBACK_TOOLS.includes(block.name)) {
+        if (typeof block.id === "string" && refused.has(block.id)) continue;
         const at = typeof e.timestamp === "string" ? Date.parse(e.timestamp) : NaN;
         if (sinceMs !== null && !Number.isNaN(at) && at < sinceMs - DISPATCH_SLACK_MS) {
           resumed = true;
           continue;
         }
         const text2 = messageText(block.input);
-        if (block.name === "SendMessage" && !UPPER_HANDOFF_LABEL_RE.test(text2) && !carriesMalformedHandoff(block.input))
-          continue;
+        if (!isHandbackCall(block.name, block.input)) continue;
         sawCall = true;
         if (text2) found = text2;
       }
@@ -3326,12 +3420,12 @@ function scanRun(transcript, sinceMs) {
 }
 var HANDBACK_WAIT_MS = 3e3;
 var HANDBACK_POLL_MS = 100;
-async function awaitHandback(read, sleep, waitMs = HANDBACK_WAIT_MS, pollMs = HANDBACK_POLL_MS, sinceMs = null) {
+async function awaitHandback(read, sleep, waitMs = HANDBACK_WAIT_MS, pollMs = HANDBACK_POLL_MS, sinceMs = null, refusedIds = []) {
   const attempts = Math.max(1, Math.ceil(waitMs / pollMs) + 1);
   for (let i = 0; i < attempts; i++) {
     const transcript = read();
     if (transcript === null) return null;
-    const scan = scanHandbacks(transcript, sinceMs);
+    const scan = scanHandbacks(transcript, sinceMs, refusedIds);
     if (scan.sawCall) return scan.text;
     if (i < attempts - 1) await sleep(pollMs);
   }
@@ -3476,6 +3570,90 @@ function checkPayload(msg, routes, written, allRoutes) {
     files,
     message: "The subagent ended HANDOFF: " + label + " but wrote no payload to " + files.join(", ") + " during this run. Do not dispatch " + receivers.join(", ") + " without it, and do not skip it: resume this agent (SendMessage to its agent_id) and ask it to write that file, then route."
   };
+}
+
+// src/core/handback-gate.ts
+var DELIBERATELY_UNROUTED = {
+  scribe: ["partial", "test change needed that scribe cannot make"]
+};
+function reportText(input) {
+  if (typeof input === "string") return input;
+  if (!input || typeof input !== "object") return "";
+  const o = input;
+  const fields = ["message", "content", "text", "summary", "report"];
+  for (const k of fields) if (typeof o[k] === "string" && lastHandoffLabel(o[k])) return o[k];
+  for (const k of fields) if (typeof o[k] === "string") return o[k];
+  return "";
+}
+function judgeRoute(text2, routes, workflow, agentType) {
+  const issue = checkRoute(text2, routes, workflow);
+  if (!issue) return { refuse: false, why: "sound" };
+  if (issue.kind === "near_miss") return { refuse: false, why: "near_miss" };
+  if (issue.kind === "blocked") return { refuse: false, why: "blocked" };
+  if (issue.kind !== "unrouted") return { refuse: false, why: "sound" };
+  const kept = DELIBERATELY_UNROUTED[bareAgentName(agentType)] ?? [];
+  if (!issue.candidates?.length && kept.includes((issue.label ?? "").toLowerCase()))
+    return { refuse: false, why: "deliberately_unrouted" };
+  return { refuse: true, issue };
+}
+function acceptedLabels(routes, workflow = "", agentType = "") {
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  const candidates = ["success", ...routes.map((r) => r.label), BLOCKED_LABEL];
+  for (const label of candidates) {
+    const key = label.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const v = judgeRoute(`HANDOFF: ${label}`, routes, workflow, agentType);
+    if (!v.refuse && (v.why === "sound" || v.why === "blocked")) out.push(label);
+  }
+  return out;
+}
+function handbackRefusalReason(issue, routes, workflow, toolName, agentType = "") {
+  const ends = !routes.some((r) => r.label.toLowerCase() === "success");
+  const what = issue.kind === "missing" ? "your report has no `HANDOFF: <label>` line" : issue.kind === "contradiction" ? "your report's verdict is FAIL but it ends `HANDOFF: success`" : issue.candidates && issue.candidates.length ? `you wrote \`HANDOFF: ${issue.label}\`, which fits more than one route of this step in workflow "${workflow}" (${issue.candidates.join("; ")})` : `you wrote \`HANDOFF: ${issue.label}\`, which no route of this step in workflow "${workflow}" accepts`;
+  const labels = acceptedLabels(routes, workflow, agentType).map(
+    (l) => l === BLOCKED_LABEL ? `- \`HANDOFF: ${l}\` (only when you cannot go on without the user: a setup or environment problem)` : l.toLowerCase() === "success" ? `- \`HANDOFF: ${l}\` (the work is done${ends ? "; this step ends the workflow's path" : ""})` : `- \`HANDOFF: ${l}\``
+  );
+  const fix = issue.kind === "contradiction" ? " A FAIL verdict ends with the condition label for that defect; if the verdict itself is wrong, correct the verdict instead." : "";
+  return `${HANDBACK_REFUSAL_MARKER} Your hand-back was NOT delivered: ${what}.${fix}
+This step accepts exactly these labels:
+${labels.join("\n")}
+Call ${toolName} again with your whole report, its last line changed to one of these labels, copied exactly (including any text in parentheses). Change nothing else about your work. This check refuses a hand-back only once per run.`;
+}
+function judgeHandback(input) {
+  const toolName = typeof input.toolName === "string" ? input.toolName : "";
+  if (!isHandbackCall(toolName, input.toolInput)) return { refuse: false, why: "not_handback" };
+  const text2 = reportText(input.toolInput);
+  let issue = checkHandoff(text2);
+  if (!issue) {
+    const v = judgeRoute(text2, input.routes, input.workflow, input.agentType);
+    if (!v.refuse) return v;
+    issue = v.issue;
+  }
+  return {
+    refuse: true,
+    issue,
+    reason: handbackRefusalReason(issue, input.routes, input.workflow, toolName, input.agentType)
+  };
+}
+function refusedThisRun(refusals, agentId, runSince) {
+  const mark = refusals?.[agentId];
+  if (!mark) return false;
+  return (mark.run_since ?? null) === runSince;
+}
+function recordHandbackRefusal(refusals, mark) {
+  return { ...refusals ?? {}, [mark.agent_id]: mark };
+}
+function clearHandbackRefusal(refusals, agentId) {
+  if (!refusals) return void 0;
+  const rest = { ...refusals };
+  delete rest[agentId];
+  return Object.keys(rest).length ? rest : void 0;
+}
+function refusedHandbackIds(refusals, agentId) {
+  const id = refusals?.[agentId]?.tool_use_id;
+  return typeof id === "string" && id ? [id] : [];
 }
 
 // src/core/handoff-payload.ts
@@ -4021,7 +4199,14 @@ function provisionExcludedDirs(git, mainRoot, wtPath) {
     if (import_node_fs18.default.existsSync(dest)) continue;
     try {
       import_node_fs18.default.mkdirSync(import_node_path15.default.dirname(dest), { recursive: true });
-      import_node_fs18.default.cpSync(src, dest, { recursive: true, force: false, errorOnExist: false, dereference: false });
+      import_node_fs18.default.cpSync(src, dest, {
+        recursive: true,
+        force: false,
+        errorOnExist: false,
+        dereference: false,
+        verbatimSymlinks: true
+      });
+      repointLinksUnder(dest, mainRoot, wtPath);
       done.push(clean);
       copied.push(clean);
     } catch {
@@ -4074,13 +4259,65 @@ function pathPresent(p) {
     return false;
   }
 }
+function isWithin(p, base) {
+  return p === base || p.startsWith(base.endsWith(import_node_path15.default.sep) ? base : `${base}${import_node_path15.default.sep}`);
+}
+function worktreeLinkText(text2, linkPath, mainRoot, wtPath) {
+  const resolved = import_node_path15.default.resolve(import_node_path15.default.dirname(linkPath), text2);
+  if (isWithin(resolved, wtPath)) return text2;
+  let real = mainRoot;
+  try {
+    real = import_node_fs18.default.realpathSync(mainRoot);
+  } catch {
+  }
+  for (const base of /* @__PURE__ */ new Set([import_node_path15.default.resolve(mainRoot), real])) {
+    if (!isWithin(resolved, base)) continue;
+    const target = import_node_path15.default.join(wtPath, import_node_path15.default.relative(base, resolved));
+    return import_node_path15.default.isAbsolute(text2) ? target : import_node_path15.default.relative(import_node_path15.default.dirname(linkPath), target) || ".";
+  }
+  return text2;
+}
+function repointLink(linkPath, mainRoot, wtPath) {
+  try {
+    if (!import_node_fs18.default.lstatSync(linkPath).isSymbolicLink()) return false;
+    const text2 = import_node_fs18.default.readlinkSync(linkPath);
+    const next = worktreeLinkText(text2, linkPath, mainRoot, wtPath);
+    if (next === text2) return false;
+    import_node_fs18.default.rmSync(linkPath, { force: true });
+    import_node_fs18.default.symlinkSync(next, linkPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function repointLinksUnder(dir, mainRoot, wtPath) {
+  let entries;
+  try {
+    if (import_node_fs18.default.lstatSync(dir).isSymbolicLink()) {
+      repointLink(dir, mainRoot, wtPath);
+      return;
+    }
+    entries = import_node_fs18.default.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const e of entries) {
+    const p = import_node_path15.default.join(dir, e.name);
+    if (e.isSymbolicLink()) repointLink(p, mainRoot, wtPath);
+    else if (e.isDirectory()) repointLinksUnder(p, mainRoot, wtPath);
+  }
+}
 function copyIgnored(git, mainRoot, wtPath, rel) {
   const dest = import_node_path15.default.join(wtPath, rel);
-  if (pathPresent(dest)) return "present";
+  if (pathPresent(dest)) {
+    repointLink(dest, mainRoot, wtPath);
+    return "present";
+  }
   try {
     import_node_fs18.default.mkdirSync(import_node_path15.default.dirname(dest), { recursive: true });
     const src = import_node_path15.default.join(mainRoot, rel);
-    if (import_node_fs18.default.lstatSync(src).isSymbolicLink()) import_node_fs18.default.symlinkSync(import_node_fs18.default.readlinkSync(src), dest);
+    if (import_node_fs18.default.lstatSync(src).isSymbolicLink())
+      import_node_fs18.default.symlinkSync(worktreeLinkText(import_node_fs18.default.readlinkSync(src), dest, mainRoot, wtPath), dest);
     else import_node_fs18.default.cpSync(src, dest);
     if (git(wtPath, ["check-ignore", "-q", "--", rel]).ok) return "copied";
   } catch {
@@ -4104,15 +4341,17 @@ function provisionIgnoredTask(git, mainRoot, wtPath, taskRel) {
   const listed = git(mainRoot, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", ...specs]);
   if (!listed.ok) return { task, runtime, warned, unlisted: true };
   const copied = [];
+  const kept = [];
   for (const rel of listed.out.split("\0").filter((p) => p !== "")) {
     const parts = rel.split("/");
     if (parts.some((p) => NEVER_COPIED_DIRS.includes(p)) || isSecretEnvFile(parts[parts.length - 1])) continue;
     const result = copyIgnored(git, mainRoot, wtPath, rel);
     if (result === "copied") copied.push(rel);
-    else if (result === "failed") warned.push(rel);
+    else if (result === "present") kept.push(rel);
+    else warned.push(rel);
   }
   runtime = copied.length;
-  for (const rel of copied) {
+  for (const rel of [...copied, ...kept]) {
     if (!import_node_fs18.default.existsSync(import_node_path15.default.join(wtPath, rel)) && import_node_fs18.default.existsSync(import_node_path15.default.join(mainRoot, rel))) warned.push(rel);
   }
   return { task, runtime, warned };
@@ -6227,7 +6466,9 @@ function meetingNotice(meeting, agentType) {
   CHANNEL_ONLY_AGENTS,
   CLAIM_IDLE_CAP_MS,
   DEFAULT_RECENT_RUNS,
+  DELIBERATELY_UNROUTED,
   HANDBACK_POLL_MS,
+  HANDBACK_REFUSAL_MARKER,
   HANDBACK_TOOLS,
   HANDBACK_WAIT_MS,
   HEARTBEAT_INTERVAL_ENV,
@@ -6258,6 +6499,7 @@ function meetingNotice(meeting, agentType) {
   SESSION_STATE_NAME,
   SESSION_TASKS_NAME,
   SESSION_WORKTREE_NAME,
+  acceptedLabels,
   acknowledgeGaps,
   adoptionVerdict,
   agentRunStartedAt,
@@ -6290,6 +6532,7 @@ function meetingNotice(meeting, agentType) {
   checkWorktreeWrite,
   checkoutDifferences,
   checkoutRootOf,
+  clearHandbackRefusal,
   clearInterimStop,
   closeMeeting,
   closeOwnerRuns,
@@ -6334,6 +6577,7 @@ function meetingNotice(meeting, agentType) {
   freeformWorktreePathFor,
   gitTopLevel,
   handbackHandoff,
+  handbackRefusalReason,
   handoffId,
   handoffPairs,
   handoffRoutes,
@@ -6356,6 +6600,7 @@ function meetingNotice(meeting, agentType) {
   isFreeformBranch,
   isGapReport,
   isGeneratedSessionName,
+  isHandbackCall,
   isIgnoredFile,
   isInMaestroRun,
   isInterimStop,
@@ -6370,6 +6615,7 @@ function meetingNotice(meeting, agentType) {
   isSeededHandoff,
   isValidHandoffId,
   isValidSessionId,
+  judgeHandback,
   landedHandback,
   landingRecordLine,
   landingRecordSubject,
@@ -6445,11 +6691,14 @@ function meetingNotice(meeting, agentType) {
   readWorktreePointer,
   recentRunsLimit,
   recordActiveTask,
+  recordHandbackRefusal,
   recordInterimStop,
   recordResumeDeliveries,
   recordRun,
   recordSessionRun,
   rederiveSessionName,
+  refusedHandbackIds,
+  refusedThisRun,
   regenerateConflicts,
   removeSessionState,
   removedUncheckedDirs,

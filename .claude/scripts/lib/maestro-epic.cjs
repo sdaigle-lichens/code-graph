@@ -81,6 +81,8 @@ __export(maestro_epic_exports, {
   classifyHostRun: () => classifyHostRun,
   clearChannelsBlocked: () => clearChannelsBlocked,
   clearManagerUnreachable: () => clearManagerUnreachable,
+  closeReport: () => closeReport,
+  closeWorkerPane: () => closeWorkerPane,
   commitLandingRecord: () => commitLandingRecord,
   containerProtections: () => containerProtections,
   createEpic: () => createEpic,
@@ -294,9 +296,9 @@ function brokenRegistrations(mainRoot) {
 function shq(s) {
   return `'${s.replace(/'/g, `'\\''`)}'`;
 }
-function recoveryCommands(mainRoot, b) {
+function recoveryCommands(mainRoot, b, recoverDir = `/tmp/maestro-recover-${b.branch}`) {
   const gitDir = import_node_path.default.join(mainRoot, ".git");
-  const tmp = `/tmp/maestro-recover-${b.branch}`;
+  const tmp = recoverDir;
   const idx = `GIT_INDEX_FILE=${shq(`${tmp}/index`)} git --git-dir=${shq(gitDir)} --work-tree=${shq(b.folder)}`;
   const fresh = `${b.folder}.new`;
   return [
@@ -3497,6 +3499,7 @@ function readyTasks(projectRoot, slug, capArg = void 0, home = import_node_os2.d
   view.slots = Math.max(0, cap - view.running.length - view.pending.length);
   return view;
 }
+var IGNORED_LAUNCH_NOTE = " (the only launch path in this ignored-mode project: from this worktree, after step 1 printed `is ready` with no `NOT ready` or `NOT copied`; never from the main checkout, where the worker has no task worktree with its task file and no commit grant)";
 function formatReady(view) {
   const lines = [
     `Epic ${view.slug}: ${view.ready.length} ready, unclaimed task(s); ${view.running.length} running, ${view.pending.length} spawned but not claimed yet; cap ${view.cap}, ${view.slots} slot(s) free`,
@@ -3508,7 +3511,7 @@ function formatReady(view) {
     if (t.prepare)
       lines.push(
         `    1. prepare (run first, from ${view.cwd}; if it prints a \`!\` command the user runs it, then run this again before launching${t.copiesIgnoredTask ? "; git ignores this task file, so this step copies it into the worktree" : ""}): ${t.prepare}`,
-        `    2. launch from ${t.launchFrom}: ${t.command}`
+        `    2. launch from ${t.launchFrom}${t.copiesIgnoredTask ? IGNORED_LAUNCH_NOTE : ""}: ${t.command}`
       );
     else lines.push(`    launch from ${t.launchFrom}: ${t.command}`);
   });
@@ -4084,6 +4087,7 @@ function landingRecordLine(result) {
 
 // src/core/worker-delivery.ts
 var import_node_child_process2 = require("node:child_process");
+var import_node_path22 = __toESM(require("node:path"), 1);
 var HERDR_TIMEOUT_MS = 15e3;
 var herdrPaneRunner = (pane, line) => {
   const r = (0, import_node_child_process2.spawnSync)("herdr", ["pane", "run", pane, line], { encoding: "utf8", timeout: HERDR_TIMEOUT_MS });
@@ -4149,10 +4153,104 @@ function deliveryReport(result, task) {
   return `NOT delivered to the worker of ${task}: ${result.detail}. Type this into its pane yourself (herdr pane run <pane> "<text>"): ${result.line}
 `;
 }
+function herdrError(output) {
+  try {
+    const error = JSON.parse(output)?.error;
+    if (!error) return null;
+    return [error.code, error.message].filter((v) => typeof v === "string" && v).join(": ") || "unknown error";
+  } catch {
+    return null;
+  }
+}
+var HERDR_USAGE_EXIT = 2;
+var herdrPaneCloser = (pane) => {
+  const r = (0, import_node_child_process2.spawnSync)("herdr", ["pane", "close", pane], { encoding: "utf8", timeout: HERDR_TIMEOUT_MS });
+  if (r.error) return { ok: false, answered: false, error: r.error.message };
+  if (r.status === 0) return { ok: true };
+  const output = (r.stderr || r.stdout || "").trim();
+  const refused = herdrError(output);
+  return {
+    ok: false,
+    answered: refused !== null || r.status === HERDR_USAGE_EXIT,
+    error: refused ?? (output || `herdr exited with ${String(r.status)}`)
+  };
+};
+var HERDR_PANE_ID = /^w\d+:p\d+$/;
+function isHerdrPaneId(pane) {
+  return HERDR_PANE_ID.test(pane);
+}
+function otherWorkerOnPane(projectRoot, slug, name, pane) {
+  for (const epic of listEpics(projectRoot)) {
+    const other = (readEpicState(projectRoot, epic)?.workers ?? []).find(
+      (w) => !w.finished_at && w.pane?.trim() === pane && !(epic === slug && w.name === name)
+    );
+    if (other) return other.name;
+  }
+  return null;
+}
+function closeWorkerPane(projectRoot, slug, name, closer = herdrPaneCloser, env = process.env) {
+  const state = readEpicState(projectRoot, slug);
+  if (!state) throw new Error(`no epic "${slug}"`);
+  const worker = state.workers.find((w) => w.name === name);
+  if (!worker) throw new Error(`epic "${slug}" has no worker "${name}"`);
+  const pane = worker.pane?.trim() ?? "";
+  const no = (reason, detail) => ({
+    status: "not-closed",
+    reason,
+    detail,
+    ...pane ? { pane } : {}
+  });
+  if (worker.finished_at) return no("already-finished", `it was already finished at ${worker.finished_at}`);
+  if (worker.runtime !== "docker") return no("host-worker", "it is not recorded as a Docker worker");
+  const runtime = worker.task ? mergeRuntimeOf(projectRoot, worker.task, env) : null;
+  if (runtime?.runtime === "host")
+    return no("host-worker", "the host's launch record says its task ran in a host session");
+  if (runtime?.runtime === "unreadable") return no("unreadable-launch", runtime.why);
+  const task = worker.task ? import_node_path22.default.basename(worker.task) : null;
+  const tracked = task ? readTaskTracker(projectRoot)[task] : void 0;
+  if (tracked?.landing?.result !== "merged" || tracked.unmerged)
+    return no("not-merged", task ? `${task} is not recorded as merged` : "no task is recorded for it");
+  if (!pane) return no("no-pane", "no herdr pane is recorded for it");
+  if (!isHerdrPaneId(pane))
+    return no("invalid-pane", `the recorded pane "${pane}" is not an explicit herdr pane id (w<n>:p<n>)`);
+  if (env.HERDR_ENV !== "1") return no("not-in-herdr", "this session does not run inside herdr");
+  if (env.HERDR_PANE_ID?.trim() === pane) return no("own-pane", `pane ${pane} is this session's own pane`);
+  const other = otherWorkerOnPane(projectRoot, slug, name, pane);
+  if (other) return no("shared-pane", `pane ${pane} is also recorded for the unfinished worker "${other}"`);
+  const ran = closer(pane);
+  if (ran.ok) return { status: "closed", pane };
+  const why = ran.error ? `: ${ran.error}` : "";
+  return ran.answered ? no("refused", `herdr refused to close pane ${pane}${why}`) : no("unreachable", `herdr could not be reached to close pane ${pane}${why}`);
+}
+function closeReport(result, slug, name) {
+  const finish = `node .claude/scripts/maestro-epic.cjs finish-worker ${shellQuote(slug)} ${shellQuote(name)}`;
+  const prune = "node .claude/scripts/maestro-worker-runtime.cjs prune";
+  if (result.status === "closed")
+    return `Closed herdr pane ${result.pane} of worker "${name}". Now run finish-worker, then prune:
+${finish}
+${prune}
+`;
+  const head = `NOT closed, worker "${name}": ${result.detail}. Nothing was recorded.`;
+  if (result.reason === "already-finished") return `${head} There is nothing to close. Run the prune:
+${prune}
+`;
+  if (result.reason === "not-merged")
+    return `${head} Closing it would end a worker that may still have work to land. Finish the merge first (or record a hand merge with mark-merged).
+`;
+  if (result.reason === "unreachable" && result.pane)
+    return `${head} Do not retry. Give the user this one command:
+! herdr pane close ${shellQuote(result.pane)} && ${finish} && ${prune}
+`;
+  const unproven = result.reason === "refused" ? " A pane herdr does not find is no proof that the session stopped: a moved pane gets a new id." : "";
+  return `${head}${unproven} Tell the user why and ask them to stop the session in its herdr tab. Only once they confirm, run finish-worker, then prune:
+${finish}
+${prune}
+`;
+}
 
 // src/core/approval-guard.ts
 var import_node_fs24 = __toESM(require("node:fs"), 1);
-var import_node_path23 = __toESM(require("node:path"), 1);
+var import_node_path24 = __toESM(require("node:path"), 1);
 
 // src/core/repl-code.ts
 var REPL_WRITE_WORDS = /\b(?:write|append|unlink|rename|copy|mkdir|rmdir|rm|truncate|chmod|symlink|link|exec|spawn|fork|cp|mv|tee|sed)\w*|\w*Write\w*|\bopen(?:Sync)?\s*\([^)]*['"`](?:[wa]|r\+)[^'"`]*['"`]|O_(?:WRONLY|RDWR|CREAT|APPEND|TRUNC)/i;
@@ -4612,11 +4710,11 @@ function read(text2, start, closer, out) {
 }
 
 // src/core/read-scope.ts
-var import_node_path22 = __toESM(require("node:path"), 1);
+var import_node_path23 = __toESM(require("node:path"), 1);
 function withinDirectory(parent, child) {
   if (!parent || !child) return false;
-  const rel = import_node_path22.default.relative(import_node_path22.default.resolve(parent), import_node_path22.default.resolve(child));
-  return rel === "" || !rel.startsWith(`..${import_node_path22.default.sep}`) && rel !== ".." && !import_node_path22.default.isAbsolute(rel);
+  const rel = import_node_path23.default.relative(import_node_path23.default.resolve(parent), import_node_path23.default.resolve(child));
+  return rel === "" || !rel.startsWith(`..${import_node_path23.default.sep}`) && rel !== ".." && !import_node_path23.default.isAbsolute(rel);
 }
 
 // src/core/approval-guard.ts
@@ -4648,8 +4746,8 @@ var scriptBase = { cwd: "", home: "" };
 function readScript(file) {
   if (!file || file.includes("$")) return null;
   try {
-    const expanded = file === "~" || file.startsWith("~/") ? import_node_path23.default.join(scriptBase.home, file.slice(1)) : file;
-    const abs = import_node_path23.default.resolve(scriptBase.cwd, expanded);
+    const expanded = file === "~" || file.startsWith("~/") ? import_node_path24.default.join(scriptBase.home, file.slice(1)) : file;
+    const abs = import_node_path24.default.resolve(scriptBase.cwd, expanded);
     const stat = import_node_fs24.default.statSync(abs);
     return stat.isFile() && stat.size <= MAX_SCRIPT_BYTES ? import_node_fs24.default.readFileSync(abs, "utf8") : null;
   } catch {
@@ -4658,7 +4756,7 @@ function readScript(file) {
 }
 var REPL_RUN = /\b(node|nodejs|bun|deno|tsx|ts-node|sh|bash|zsh|dash|ksh|python[\d.]*|ruby|perl|php)\b['"`,\s[]+(?:-[\w-]+\s+)*['"`]?([^\s'"`;|&)\]]+)/g;
 function withoutComments(text2, file) {
-  const ext = import_node_path23.default.extname(file).toLowerCase();
+  const ext = import_node_path24.default.extname(file).toLowerCase();
   const slashes = [".js", ".cjs", ".mjs", ".ts", ".mts", ".cts"].includes(ext);
   const hashes = ext === ".py";
   if (!slashes && !hashes) return text2;
@@ -4670,13 +4768,13 @@ function withoutComments(text2, file) {
 var CLI_NAME = ["maestro", "epic.cjs"].join("-");
 var SHIPPED_SCRIPT = /^(?:maestro-sandbox-allow\.cjs|maestro-install\.js)$/;
 function installedMaestro() {
-  const record = readJson3(import_node_path23.default.join(scriptBase.home, ".claude", "plugins", "installed_plugins.json"));
+  const record = readJson3(import_node_path24.default.join(scriptBase.home, ".claude", "plugins", "installed_plugins.json"));
   const out = [];
   for (const [key, entries] of Object.entries(record?.plugins ?? {})) {
     if (!key.startsWith("maestro@") || !Array.isArray(entries)) continue;
     for (const e of entries)
-      if (typeof e?.installPath === "string" && import_node_path23.default.isAbsolute(e.installPath))
-        out.push({ marketplace: key.slice("maestro@".length), scripts: import_node_path23.default.join(e.installPath, "scripts") });
+      if (typeof e?.installPath === "string" && import_node_path24.default.isAbsolute(e.installPath))
+        out.push({ marketplace: key.slice("maestro@".length), scripts: import_node_path24.default.join(e.installPath, "scripts") });
   }
   return out;
 }
@@ -4691,25 +4789,25 @@ function installedPluginScripts() {
   return installedMaestro().map((e) => e.scripts);
 }
 function sourceScriptFolders() {
-  const known = readJson3(import_node_path23.default.join(scriptBase.home, ".claude", "plugins", "known_marketplaces.json"));
+  const known = readJson3(import_node_path24.default.join(scriptBase.home, ".claude", "plugins", "known_marketplaces.json"));
   const out = [];
   for (const e of installedMaestro()) {
     const src = known?.[e.marketplace]?.source;
-    if (src?.source === "directory" && typeof src.path === "string" && import_node_path23.default.isAbsolute(src.path))
-      out.push({ source: import_node_path23.default.join(src.path, "plugins", "maestro", "scripts"), cache: e.scripts });
+    if (src?.source === "directory" && typeof src.path === "string" && import_node_path24.default.isAbsolute(src.path))
+      out.push({ source: import_node_path24.default.join(src.path, "plugins", "maestro", "scripts"), cache: e.scripts });
   }
   return out;
 }
 function libsMatch(source, cache) {
   let names2;
   try {
-    names2 = import_node_fs24.default.readdirSync(import_node_path23.default.join(source, "lib"), { withFileTypes: true });
+    names2 = import_node_fs24.default.readdirSync(import_node_path24.default.join(source, "lib"), { withFileTypes: true });
   } catch {
     return true;
   }
   try {
     return names2.every(
-      (d) => d.isFile() && import_node_fs24.default.readFileSync(import_node_path23.default.join(source, "lib", d.name), "utf8") === import_node_fs24.default.readFileSync(import_node_path23.default.join(cache, "lib", d.name), "utf8")
+      (d) => d.isFile() && import_node_fs24.default.readFileSync(import_node_path24.default.join(source, "lib", d.name), "utf8") === import_node_fs24.default.readFileSync(import_node_path24.default.join(cache, "lib", d.name), "utf8")
     );
   } catch {
     return false;
@@ -4718,9 +4816,9 @@ function libsMatch(source, cache) {
 function sourceFolderTrust(name, text2, at) {
   const here = realTarget(at, scriptBase.cwd, scriptBase.home);
   for (const { source, cache } of sourceScriptFolders()) {
-    if (import_node_path23.default.join(realTarget(source, "/", ""), name) !== here) continue;
+    if (import_node_path24.default.join(realTarget(source, "/", ""), name) !== here) continue;
     try {
-      if (import_node_fs24.default.readFileSync(import_node_path23.default.join(cache, name), "utf8") !== text2) return "differs";
+      if (import_node_fs24.default.readFileSync(import_node_path24.default.join(cache, name), "utf8") !== text2) return "differs";
     } catch {
       return "differs";
     }
@@ -4731,12 +4829,12 @@ function sourceFolderTrust(name, text2, at) {
 function realScriptPlaces(name) {
   const folders = installedPluginScripts();
   if (typeof __dirname === "string") {
-    folders.push(__dirname, import_node_path23.default.join(__dirname, ".."), import_node_path23.default.join(__dirname, "lib"));
-    if (__dirname.endsWith(import_node_path23.default.join("apps", "maestro", "src", "core")))
-      folders.push(import_node_path23.default.join(__dirname, "..", "..", "..", "..", "plugins", "maestro", "scripts"));
+    folders.push(__dirname, import_node_path24.default.join(__dirname, ".."), import_node_path24.default.join(__dirname, "lib"));
+    if (__dirname.endsWith(import_node_path24.default.join("apps", "maestro", "src", "core")))
+      folders.push(import_node_path24.default.join(__dirname, "..", "..", "..", "..", "plugins", "maestro", "scripts"));
   }
-  const places = folders.map((d) => import_node_path23.default.join(d, name));
-  if (name === CLI_NAME) places.push(...folders.map((d) => import_node_path23.default.join(d, "lib", name)));
+  const places = folders.map((d) => import_node_path24.default.join(d, name));
+  if (name === CLI_NAME) places.push(...folders.map((d) => import_node_path24.default.join(d, "lib", name)));
   return places;
 }
 function isRealShippedScript(name, text2, at) {
@@ -4752,7 +4850,7 @@ function isRealShippedScript(name, text2, at) {
 }
 function untrustedBecause(name, text2, at) {
   const places = realScriptPlaces(name);
-  const folders = [.../* @__PURE__ */ new Set([...places.map((p) => import_node_path23.default.dirname(p)), ...sourceScriptFolders().map((f) => f.source)])];
+  const folders = [.../* @__PURE__ */ new Set([...places.map((p) => import_node_path24.default.dirname(p)), ...sourceScriptFolders().map((f) => f.source)])];
   if (at !== void 0) {
     const source = sourceFolderTrust(name, text2, at);
     if (source === "lib")
@@ -4791,10 +4889,10 @@ function judgeScriptFile(file, shell, depth, args = "") {
     hit = judgeProgram(code, code.replace(/\\\n|[\\'"]/g, ""), args);
   }
   if (hit && scriptRefusal === null) {
-    const expanded = file === "~" || file.startsWith("~/") ? import_node_path23.default.join(scriptBase.home, file.slice(1)) : file;
+    const expanded = file === "~" || file.startsWith("~/") ? import_node_path24.default.join(scriptBase.home, file.slice(1)) : file;
     const what = hit === "recorder" ? "names the recording hook or a record writer" : "runs the epic CLI's manager-only `approve` or `approval-escalate`";
     scriptRefusal = {
-      file: import_node_path23.default.resolve(scriptBase.cwd, expanded),
+      file: import_node_path24.default.resolve(scriptBase.cwd, expanded),
       hit,
       check: `${why ? why + "; so " : ""}its text ${what}`
     };
@@ -4803,16 +4901,16 @@ function judgeScriptFile(file, shell, depth, args = "") {
 }
 var WRITES = /(?:^|[\s;&|(`])(?:rm|mv|cp|tee|touch|mkdir|rmdir|ln|install|dd|rsync|truncate|chmod|chown|sed|perl|python3?|node|ruby|sh|bash|zsh)(?=$|[\s;&|)`])|>/;
 function realTarget(file, cwd, home) {
-  const expanded = file === "~" || file.startsWith("~/") ? import_node_path23.default.join(home, file.slice(1)) : file;
-  let current = import_node_path23.default.resolve(cwd, expanded);
+  const expanded = file === "~" || file.startsWith("~/") ? import_node_path24.default.join(home, file.slice(1)) : file;
+  let current = import_node_path24.default.resolve(cwd, expanded);
   const rest = [];
   for (; ; ) {
     try {
-      return import_node_path23.default.join(import_node_fs24.default.realpathSync(current), ...rest);
+      return import_node_path24.default.join(import_node_fs24.default.realpathSync(current), ...rest);
     } catch {
-      const parent = import_node_path23.default.dirname(current);
-      if (parent === current) return import_node_path23.default.join(current, ...rest);
-      rest.unshift(import_node_path23.default.basename(current));
+      const parent = import_node_path24.default.dirname(current);
+      if (parent === current) return import_node_path24.default.join(current, ...rest);
+      rest.unshift(import_node_path24.default.basename(current));
       current = parent;
     }
   }
@@ -4822,8 +4920,8 @@ function escapeRe(text2) {
 }
 function names(command, dir, home) {
   const spellings = [dir];
-  const rel = import_node_path23.default.relative(home, dir);
-  if (!rel.startsWith("..") && !import_node_path23.default.isAbsolute(rel))
+  const rel = import_node_path24.default.relative(home, dir);
+  if (!rel.startsWith("..") && !import_node_path24.default.isAbsolute(rel))
     for (const prefix of ["~", "$HOME", "${HOME}", '"$HOME"', '"${HOME}"']) spellings.push(`${prefix}/${rel}`);
   return spellings.some((s) => new RegExp(`${escapeRe(s)}(?![\\w.-])`).test(command));
 }
@@ -4996,7 +5094,7 @@ function containerProtections(dirs) {
       );
   }
   try {
-    import_node_fs24.default.accessSync(import_node_path23.default.format({ dir: dirs.keys, base: "approval-signing.key" }), import_node_fs24.default.constants.R_OK);
+    import_node_fs24.default.accessSync(import_node_path24.default.format({ dir: dirs.keys, base: "approval-signing.key" }), import_node_fs24.default.constants.R_OK);
     return key("the signing key is readable");
   } catch (e) {
     if (!["ENOENT", "EACCES", "EPERM", "ENOTDIR"].includes(code(e)))
@@ -5147,7 +5245,7 @@ function approvalGuardReason(hit, note = "", refusal = null) {
 
 // src/core/merge-turn-gate.ts
 var import_node_fs25 = __toESM(require("node:fs"), 1);
-var import_node_path24 = __toESM(require("node:path"), 1);
+var import_node_path25 = __toESM(require("node:path"), 1);
 var FULL_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 var FOLDER = String.raw`(?:(\/[A-Za-z0-9_.\/@+,-]*)|'(\/[^'\n\r]*)'|"(\/[^"$\x60\\!\n\r]*)")`;
 var HARMLESS = String.raw`(?:[ \t]+--no-(?:ff|edit))*`;
@@ -5172,7 +5270,7 @@ function decideHandedMerge(facts) {
   const mergeStop = (because) => ({ stop: "merge", because });
   if (!facts.containerWorker || !branch) return mergeStop(null);
   const missed = facts.staleView ? STALE_VIEW : null;
-  if (!facts.turn || facts.turn.task !== import_node_path24.default.basename(facts.task))
+  if (!facts.turn || facts.turn.task !== import_node_path25.default.basename(facts.task))
     return mergeStop(facts.command ? missed ?? NO_TURN : null);
   const { base } = facts.turn;
   if (typeof base !== "string" || !FULL_SHA.test(base))
@@ -5200,7 +5298,7 @@ function handedMergeCommand(worktree, base) {
   return `git -C ${folder} merge ${base}`;
 }
 function mergeTurnSteps(task, worktree, base) {
-  return `(1) get the commit approval for your branch's current commit (git rev-parse HEAD in your worktree); (2) merge the handed commit, never rebase, with exactly this command, alone in the call: ${handedMergeCommand(worktree, base)} (on a conflict, resolve it in your worktree and run git commit: the same commit approval covers it, so ask for nothing new); (3) run the project's full suite: node .claude/scripts/maestro-task-status.cjs tested ${import_node_path24.default.basename(task)} --base ${base}; (4) when it is green, ask for the merge approval for the new commit.`;
+  return `(1) get the commit approval for your branch's current commit (git rev-parse HEAD in your worktree); (2) merge the handed commit, never rebase, with exactly this command, alone in the call: ${handedMergeCommand(worktree, base)} (on a conflict, resolve it in your worktree and run git commit: the same commit approval covers it, so ask for nothing new); (3) run the project's full suite: node .claude/scripts/maestro-task-status.cjs tested ${import_node_path25.default.basename(task)} --base ${base}; (4) when it is green, ask for the merge approval for the new commit.`;
 }
 function realOrNull(p) {
   try {
@@ -5213,7 +5311,7 @@ function judgeHandedMerge(input) {
   const { task, containerWorker, turn, staleView, git: git2 } = input;
   const command = parseHandedMerge(input.toolName, input.toolInput);
   const main = mainCheckoutRoot(input.root);
-  const worktreePath = worktreePathFor(main, import_node_path24.default.basename(task));
+  const worktreePath = worktreePathFor(main, import_node_path25.default.basename(task));
   const dir = realOrNull(command?.dir ?? null);
   const worktree = realOrNull(worktreePath);
   const here = containerWorker && dir && dir === worktree ? dir : null;
@@ -5299,6 +5397,8 @@ function judgeHandedMerge(input) {
   classifyHostRun,
   clearChannelsBlocked,
   clearManagerUnreachable,
+  closeReport,
+  closeWorkerPane,
   commitLandingRecord,
   containerProtections,
   createEpic,

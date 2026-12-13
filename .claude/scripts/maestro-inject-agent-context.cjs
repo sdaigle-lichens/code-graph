@@ -327,7 +327,7 @@ function collectReportContext(cfg, projectDir, agentType) {
   const parts = [];
 
   // `074`: this session works in a git worktree (another live session held a claim). Said first and
-  // on resumed runs too — a subagent that edits the main checkout instead would defeat the isolation.
+  // on resumed runs too — a subagent that edits the main checkout instead would defeat the worktree.
   const sessionState = sess ? readJson(sess.state) : null;
   const wt = sessionState && sessionState.worktree;
   // `163`: set in a worktree session; every channel path shown below goes through channelPathFor with it.
@@ -350,7 +350,7 @@ function collectReportContext(cfg, projectDir, agentType) {
     const mainRoot = typeof wt.main_root === "string" && wt.main_root ? wt.main_root : projectDir;
     worktreeRef = { main_root: mainRoot };
     parts.push(
-      `Git worktree: this task runs in an isolated worktree, because another Maestro session is working in the main checkout.\n` +
+      `Git worktree: this task runs in its own git worktree, because another Maestro session is working in the main checkout.\n` +
         `- Work ONLY inside ${wt.path} (branch ${wt.branch || "unknown"}). Use that directory as your working directory and absolute paths under it for every read, edit and command.\n` +
         `- Never edit files under ${mainRoot} outside \`.claude/\` — that is the other session's working tree.\n` +
         `- The shared \`.claude/\` state stays in the main checkout: the task queue (${mainRoot}/.claude/maestro-tasks/) and this task's handoff channels (${mainRoot}/.claude/channels/${scope}/) are read and written at those absolute paths, not inside the worktree. Write exactly the channel file your routes name, with the Write tool (it creates the folder); never mkdir it from Bash.\n` +

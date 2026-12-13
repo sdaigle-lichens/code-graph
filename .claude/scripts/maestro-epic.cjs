@@ -43,9 +43,15 @@
 //       worker, prefers the name recorded on the --task claim instead (and the caller's own stored
 //       name only when the caller is a worker that is not the epic's manager).
 //   node maestro-epic.cjs remove-worker <slug> <session name>
+//   node maestro-epic.cjs close-worker <slug> <session name>
+//       `280`: closes the herdr pane recorded for a Docker worker whose task is recorded as merged, by that
+//       pane id only, and records nothing: finish-worker comes next (it drops the pane id). Exit 1 and the
+//       reason when it did not close: a host worker, no usable pane, a pane this session or another unfinished
+//       worker uses, herdr refusing. When herdr cannot be reached (the sandbox), it prints one `!` command
+//       covering the close, finish-worker and prune. Host only.
 //   node maestro-epic.cjs finish-worker <slug> <session name>
-//       `180`: run after the USER confirmed the worker's session was stopped. Marks the worker
-//       finished and drops its pane id, so `show` no longer lists it or its pane as active.
+//       `180`: run after the USER confirmed the worker's session was stopped, or after close-worker
+//       closed it. Marks the worker finished and drops its pane id, so `show` no longer lists it or its pane as active.
 //       `188`: for a containerized worker it also removes the worker's kept transcript directory
 //       (~/.cache/maestro/workers/<project>/<worker>), so it can no longer be resumed.
 //       `238`: it also removes the worker's task worktree and branch task-NNN, which `merge` keeps while the worker
@@ -482,8 +488,20 @@ try {
       );
       break;
     }
+    case "close-worker": {
+      const usage = "close-worker <slug> <name>";
+      if (epics.isContainerWorker())
+        fail("a worker's pane is closed by the manager on the host, never from a worker container");
+      const slug = need(positional[0], usage);
+      const name = need(positional[1], usage);
+      const result = epics.closeWorkerPane(projectDir, slug, name);
+      process.stdout.write(`Maestro epic: ${epics.closeReport(result, slug, name)}`);
+      if (result.status !== "closed") process.exitCode = 1;
+      break;
+    }
     case "finish-worker": {
-      // `180`: the user confirmed this worker's session was stopped; its pane is no longer active.
+      // `180`: this worker's session was stopped (the user confirmed, or close-worker did it); its pane is
+      // no longer active.
       const slug = need(positional[0], "finish-worker <slug> <name>");
       const name = need(positional[1], "finish-worker <slug> <name>");
       const task = (
@@ -1083,7 +1101,7 @@ try {
     default:
       fail(
         "unknown command. Usage:\n  create <slug>\n  list [--json]\n  link <slug> <task.md>...\n  unlink <task.md>...\n  show <slug> [--json]\n  ready <slug> [--cap <n>] [--json]\n" +
-          "  set-manager <slug> <name>\n  add-worker <slug> <name>\n  remove-worker <slug> <name>\n  finish-worker <slug> <name>\n  report --task <task.md> [--file <path>|-]\n" +
+          "  set-manager <slug> <name>\n  add-worker <slug> <name>\n  remove-worker <slug> <name>\n  close-worker <slug> <name>\n  finish-worker <slug> <name>\n  report --task <task.md> [--file <path>|-]\n" +
           "  note <to-slug> --from-epic <slug> [--from <name>] [--subject <text>] [--needs-reply] --file <path>|-\n" +
           "  open-policy <slug>\n  open-manager <slug> [--json]\n  open-always <slug>\n  channel-blocked <slug> [--from <name>] [--clear]\n" +
           "  review-request --task <task.md> --file <review file> [--from <name>]\n" +
