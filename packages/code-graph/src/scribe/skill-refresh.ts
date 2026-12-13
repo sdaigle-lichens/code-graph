@@ -22,6 +22,9 @@ import { checkoutOf } from "../skills/state.js";
 import { readConceptSkill } from "./ast-output.js";
 import { EXIT_RENAMES_DEFERRED } from "./exit-codes.js";
 import { takeRenameNotice } from "./hook-notice.js";
+import { removeTempFilesOf } from "./atomic-write.js";
+import { astWritePath } from "./ast-path.js";
+import { emptyMemo, inputsKey, readMemo, storedKey, writeMemo, type RefreshMemo } from "./refresh-memo.js";
 import { ensureStateIgnore } from "./state-ignore.js";
 
 // Defined in ./exit-codes.ts (shared with apply, which must not import this hook module); re-exported.
@@ -53,7 +56,15 @@ export type ChangedSkill = { concept: string; skillPath: string };
 
 export type RefreshOutcome =
   | { concept: string; status: "refreshed" }
-  | { concept: string; status: "deferred"; detail: string }
+  | {
+      concept: string;
+      status: "deferred";
+      detail: string;
+      /** The hook did not redo the work: nothing it depends on changed since the stop that deferred it. */
+      reused?: true;
+    }
+  /** The hook ran out of time: the child was stopped (`step`) or never started. Retried at a later stop. */
+  | { concept: string; status: "unfinished"; step?: "extract" | "apply"; detail: string }
   | { concept: string; status: "failed"; step: "extract" | "apply"; detail: string };
 
 export type RefreshReport = {
@@ -278,18 +289,35 @@ function lastLine(text: string): string {
 }
 
 /** Runs this CLI with `args` in `cwd`; the same script and Node flags (tsx under tests) as the parent. */
-function runCli(cliScript: string, args: string[], cwd: string) {
+function runCli(cliScript: string, args: string[], cwd: string, timeoutMs?: number) {
   return spawnSync(process.execPath, [...process.execArgv, cliScript, ...args], {
     cwd,
     encoding: "utf-8",
     env: process.env,
     stdio: ["ignore", "pipe", "pipe"],
+    ...(timeoutMs === undefined ? {} : { timeout: Math.max(1, Math.floor(timeoutMs)), killSignal: "SIGKILL" as const }),
   });
 }
+
+/** The hook's time limit (task 099): when the run must end, what it keeps for what follows it, and the least worth starting. */
+export type RefreshBudget = {
+  /** Epoch ms by which the hook's own work, the commit step included, must be done. */
+  deadlineMs: number;
+  /** Kept free for the commit step after the loop. */
+  reserveMs: number;
+  /** A child is not started with less than this left (default 10 s: an extract rarely ends sooner). */
+  minStartMs?: number;
+};
+
+const MIN_START_MS = 10_000;
 
 /**
  * Detect changed SKILL.md files under the config found from `cwd` and refresh each concept.
  * Never throws for an expected condition: a missing config, store or tsconfig is `skipped`.
+ *
+ * As the hook (`kind` "hook refresh") it also: leaves a concept alone that an earlier stop deferred on a
+ * rename decision while nothing its result depended on has changed (`refresh-memo.ts`; it is reported as
+ * deferred again, `reused`), and works within `budget`. A manual refresh never skips and has no time limit.
  */
 export async function refreshSkills(
   cwd: string,
@@ -302,7 +330,8 @@ export async function refreshSkills(
   around?: {
     before: (config: ScribeConfig, concepts: string[]) => Promise<void>;
     after: (results: RefreshOutcome[]) => Promise<void>;
-  }
+  },
+  budget?: RefreshBudget
 ): Promise<RefreshReport> {
   const started = Date.now();
   const done = (r: Omit<RefreshReport, "ms">): RefreshReport => ({ ...r, ms: Date.now() - started });
@@ -311,21 +340,47 @@ export async function refreshSkills(
   const reason = refreshSkipReason(config);
   if (reason || !config) return done({ skipped: reason ?? "no scribe.config.json", changed: [], results: [] });
 
-  const { resolveDbPath, closeStores } = await import("./db.js");
+  const { resolveDbPath, closeStores, getStore } = await import("./db.js");
   const dbPath = resolveDbPath(config);
   if (!existsSync(dbPath)) return done({ skipped: "no graph store", changed: [], results: [] });
+  const stateDir = dirname(dbPath);
+  const hook = kind === "hook refresh";
 
   let changed: ChangedSkill[];
+  let toRun: ChangedSkill[];
+  const reused: RefreshOutcome[] = [];
+  const inputs = new Map<string, string>();
+  const memo = hook ? readMemo(stateDir) : emptyMemo();
   try {
     changed = await changedSkillConcepts(config, dbPath);
+    toRun = changed;
+    if (hook && changed.length > 0) {
+      toRun = [];
+      for (const c of changed) {
+        try {
+          const key = inputsKey(config, c.concept, (await readConceptSkill(config, c.concept))?.contentHash ?? "");
+          inputs.set(c.concept, key);
+          const was = memo.deferred[c.concept];
+          if (was && was.inputs === key && was.stored === storedKey(getStore(dbPath), config, c.concept)) {
+            reused.push({ concept: c.concept, status: "deferred", detail: was.detail, reused: true });
+            continue;
+          }
+        } catch {
+          // the fingerprint cannot be taken: the refresh runs
+        }
+        toRun.push(c);
+      }
+    }
   } finally {
     closeStores(); // the children write the same store
   }
+  if (hook) pruneMemo(stateDir, memo, changed);
   if (changed.length === 0) return done({ changed: [], results: [] });
+  if (toRun.length === 0) return done({ changed: changed.map((c) => c.concept), results: reused });
 
-  const lockPath = join(dirname(dbPath), LOCK_FILE);
-  ensureStateIgnore(dirname(dbPath), basename(dbPath));
-  const lockToken = takeLock(lockPath, { kind, concepts: changed.map((c) => c.concept) });
+  const lockPath = join(stateDir, LOCK_FILE);
+  ensureStateIgnore(stateDir, basename(dbPath));
+  const lockToken = takeLock(lockPath, { kind, concepts: toRun.map((c) => c.concept) });
   if (!lockToken) {
     return done({
       skipped: lockHeldReason(lockPath),
@@ -338,16 +393,47 @@ export async function refreshSkills(
   try {
     await around?.before(
       config,
-      changed.map((c) => c.concept)
+      toRun.map((c) => c.concept)
     );
-    for (const { concept } of changed) {
-      const ex = runCli(cliScript, ["extract", concept], config.configRoot);
+    // The concepts that failed or ran out of time at an earlier stop go last, in the order `memo.slow` queues
+    // them (indexOf is -1 for the others, so they go first), so one that uses up the time at every stop cannot
+    // keep the others, queued or not, from being refreshed.
+    const order = [...toRun].sort((x, y) => memo.slow.indexOf(x.concept) - memo.slow.indexOf(y.concept));
+    const timeLeft = (): number => (budget ? budget.deadlineMs - Date.now() - budget.reserveMs : Infinity);
+    const minStart = budget?.minStartMs ?? MIN_START_MS;
+    const tempDirs = [stateDir, join(config.configRoot, "scribe-output")];
+    const timedOut = (r: ReturnType<typeof runCli>, concept: string): boolean => {
+      if ((r.error as NodeJS.ErrnoException | undefined)?.code !== "ETIMEDOUT") return false;
+      removeTempFilesOf([...tempDirs, dirname(astWritePath(config.configRoot, concept))], r.pid);
+      return true;
+    };
+    const slow: string[] = [];
+    for (const { concept } of order) {
+      if (timeLeft() < minStart) {
+        results.push({ concept, status: "unfinished", detail: "no time was left in this stop" });
+        continue;
+      }
+      const ex = runCli(cliScript, ["extract", concept], config.configRoot, budget && timeLeft());
+      if (timedOut(ex, concept)) {
+        slow.push(concept);
+        results.push({ concept, status: "unfinished", step: "extract", detail: "stopped at the hook's time limit" });
+        continue;
+      }
       if (ex.status !== 0) {
+        slow.push(concept); // it may have failed late: it goes to the back of the queue too
         results.push({ concept, status: "failed", step: "extract", detail: lastLine(ex.stderr || ex.stdout) });
         continue;
       }
-      const ap = runCli(cliScript, ["apply", concept, "--defer-renames"], config.configRoot);
-      if (ap.status === 0) results.push({ concept, status: "refreshed" });
+      if (timeLeft() < 1) {
+        slow.push(concept); // its extract used the time up: it goes to the back of the queue
+        results.push({ concept, status: "unfinished", step: "apply", detail: "no time was left in this stop" });
+        continue;
+      }
+      const ap = runCli(cliScript, ["apply", concept, "--defer-renames"], config.configRoot, budget && timeLeft());
+      if (timedOut(ap, concept)) {
+        slow.push(concept);
+        results.push({ concept, status: "unfinished", step: "apply", detail: "stopped at the hook's time limit" });
+      } else if (ap.status === 0) results.push({ concept, status: "refreshed" });
       else if (ap.status === EXIT_RENAMES_DEFERRED) {
         const count = /Deferred: (\d+) rename/.exec(ap.stdout)?.[1];
         results.push({
@@ -356,9 +442,11 @@ export async function refreshSkills(
           detail: count ? `${count} rename candidate(s)` : "rename candidates",
         });
       } else {
+        slow.push(concept);
         results.push({ concept, status: "failed", step: "apply", detail: lastLine(ap.stderr || ap.stdout) });
       }
     }
+    if (hook) await rememberRun(config, dbPath, memo, changed, results, inputs, slow);
   } finally {
     try {
       await around?.after(results);
@@ -366,7 +454,64 @@ export async function refreshSkills(
       releaseLock(lockPath, lockToken);
     }
   }
-  return done({ changed: changed.map((c) => c.concept), results });
+  return done({ changed: changed.map((c) => c.concept), results: [...reused, ...results] });
+}
+
+/** Drops what the memo holds for concepts that are no longer changed (their rename was decided). */
+function pruneMemo(stateDir: string, memo: RefreshMemo, changed: ChangedSkill[]): void {
+  const names = new Set(changed.map((c) => c.concept));
+  const deferred = Object.keys(memo.deferred).filter((c) => !names.has(c));
+  const slow = memo.slow.filter((c) => names.has(c));
+  if (deferred.length === 0 && slow.length === memo.slow.length) return;
+  for (const c of deferred) delete memo.deferred[c];
+  memo.slow = slow;
+  writeMemo(stateDir, memo);
+}
+
+/** Records what this run deferred (with its fingerprint) and which concepts failed or ran out of time. Never throws. */
+async function rememberRun(
+  config: ScribeConfig,
+  dbPath: string,
+  memo: RefreshMemo,
+  changed: ChangedSkill[],
+  results: RefreshOutcome[],
+  inputs: Map<string, string>,
+  slow: string[]
+): Promise<void> {
+  try {
+    const { closeStores, getStore } = await import("./db.js");
+    const next: RefreshMemo = emptyMemo();
+    const ran = new Set(results.map((r) => r.concept));
+    const names = new Set(changed.map((c) => c.concept));
+    // A concept this run did not touch keeps what the memo had (reused, or not yet changed).
+    for (const [concept, entry] of Object.entries(memo.deferred))
+      if (!ran.has(concept) && names.has(concept)) next.deferred[concept] = entry;
+    try {
+      for (const r of results) {
+        const key = inputs.get(r.concept);
+        if (r.status === "deferred" && key) {
+          next.deferred[r.concept] = {
+            detail: r.detail,
+            inputs: key,
+            stored: storedKey(getStore(dbPath), config, r.concept),
+          };
+        }
+      }
+    } finally {
+      closeStores();
+    }
+    // A queue: one not reached keeps its place, ahead of those that failed or ran out of time in this run; one
+    // that finished (refreshed or deferred) leaves it.
+    next.slow = [
+      ...memo.slow.filter(
+        (c) => names.has(c) && results.some((r) => r.concept === c && r.status === "unfinished" && !slow.includes(c))
+      ),
+      ...slow,
+    ];
+    writeMemo(dirname(dbPath), next);
+  } catch {
+    // the memo is an optimisation: the next stop runs the refresh
+  }
 }
 
 /**
@@ -385,6 +530,11 @@ export function hookMessage(report: RefreshReport): string | null {
         `code-graph: ${r.concept} NOT applied, ${r.detail} need a decision. ` +
           `Run \`code-graph apply ${r.concept}\` in a terminal and answer the rename prompts ` +
           `(do not use --approve-drift).`
+      );
+    } else if (r.status === "unfinished") {
+      lines.push(
+        `code-graph: refresh of ${r.concept} not finished${r.step ? ` (stopped at ${r.step})` : ""}: ${r.detail}. ` +
+          `It is tried again at a later stop, or run \`code-graph extract ${r.concept} && code-graph apply ${r.concept}\`.`
       );
     } else if (r.status === "failed") {
       lines.push(

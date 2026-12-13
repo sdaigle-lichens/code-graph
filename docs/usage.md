@@ -197,6 +197,21 @@ someone applies it, but the hook asks only once per HEAD, and only a stop somebo
 **Notices for a person**); `refresh-skills` run by hand names it every time. Measured on a copy of a 16-concept repo (0.3.30): 0.07 s with no change,
 about 15 s to refresh 11 concepts (about 1.4 s per concept).
 
+**A deferred concept is not redone (0.3.68).** An apply left waiting on a rename decision writes nothing, so its SKILL.md still
+counts as changed at every stop. The hook remembers such a concept, with what the result depended on, in
+`.refresh-skills.deferred.json` next to `graph.db`, and does not run its `extract` or `apply` again until one of these changes: its
+SKILL.md, a source file its globs match (edited, added or removed), its entry in `scribe.config.json`, its stored data (the store's rows
+for it or its `.ast.json`), or the code-graph version. The check hashes the SKILL.md and every code file its globs match, and reads the
+concept's doc row, all its vertex rows and its `.ast.json`; it loads no ts-morph and extracts nothing. The rename question is unchanged: once per HEAD, and again at a new HEAD even though the work was skipped. A missing or unreadable
+record means the refresh runs. `refresh-skills` and `apply` run by hand always do the work, and once the rename is decided the next
+SKILL.md edit is refreshed by the hook as usual. A concept whose `extract` or `apply` fails is still retried at later stops.
+
+**Time limit (0.3.68).** The hook ends its own work within 105 s of its start (the timeout is 120 s) and keeps 15 s of that for its
+`.ast.json` commit. It starts no concept with under 10 s left, stops a child that would overrun (the store write is one transaction and
+`.ast.json` / `.enriched.json` are written by rename, so a stopped child leaves both usable), and always releases the lock. It names a stopped
+or unstarted concept ("not finished") and tries it at a later stop; a concept that failed or was stopped for time goes last the next time,
+so one that uses up the time at every stop does not keep the others from being refreshed. A refresh by hand has no limit.
+
 **Paused while a task branch is unmerged (0.3.62).** When the checkout the hook runs in has another
 worktree whose branch is not merged into the current HEAD, the hook starts neither the refresh nor the
 unattended update and writes nothing (no SKILL.md, `.ast.json`, store, state record or commit). It prints
@@ -408,7 +423,7 @@ nothing else. These leave tracked files modified in the checkout:
 
 **State files stay out of git.** code-graph writes a `.gitignore` in the directory that holds its state
 (next to `graph.db`) listing `.update-skills.head`, `.update-skills.json`, `.update-skills.baseline.json`, `.refresh-skills.lock*`,
-`.update-skills.tracked`, `.refresh-skills.renames`, `update-staging/`, `update-skills-report.md`, `ambiguous-renames.json`,
+`.update-skills.tracked`, `.refresh-skills.renames`, `.refresh-skills.deferred.json`, `update-staging/`, `update-skills-report.md`, `ambiguous-renames.json`,
 `deleted/` and `graph.db*`. It is created when missing and only appended to; your own lines are kept. The
 folder itself stays tracked, so `.ast.json` and `.enriched.json` can be committed. The new `.gitignore` goes
 into the next run's commit when code-graph's lines for that directory are its only change and you have
@@ -416,7 +431,7 @@ nothing staged for it (a staged change or removal is left as you staged it). If 
 project root, the state files live there and the lines are appended to the project's own root `.gitignore`.
 In the root, where any other name may be yours, only the runner's own file names count as state files
 (`.update-skills.head`, `.update-skills.json`, `.update-skills.baseline.json`, `.update-skills.tracked`,
-`.refresh-skills.renames`, `.refresh-skills.lock`,
+`.refresh-skills.renames`, `.refresh-skills.deferred.json`, `.refresh-skills.lock`,
 `ambiguous-renames.json`, `update-skills-report.md`): no directory and not `graph.db*`, which you ignore
 yourself.
 

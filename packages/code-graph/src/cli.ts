@@ -488,26 +488,36 @@ program
         const { noticesAllowed } = await import("./scribe/hook-notice.js");
         const allowed = noticesAllowed(stdin);
         const lines: string[] = [];
-        const { commitRefresh, HOOK_BUDGET_MS, refreshCommitMessage, snapshotBeforeRefresh } =
+        const { commitRefresh, HOOK_BUDGET_MS, HOOK_REFRESH_RESERVE_MS, refreshCommitMessage, snapshotBeforeRefresh } =
           await import("./scribe/update-commit.js");
         let before: Awaited<ReturnType<typeof snapshotBeforeRefresh>> = null;
         let committed: string | null = null;
         try {
           // The commit is made under the refresh lock and before the trigger: the refresh's .ast.json files are
           // committed whether or not an update starts, and no run or other refresh writes them meanwhile.
-          const report = await refreshSkills(cwd, process.argv[1], "hook refresh", {
-            before: async (config, ids) => {
-              before = await snapshotBeforeRefresh(config, ids, process.env);
+          const report = await refreshSkills(
+            cwd,
+            process.argv[1],
+            "hook refresh",
+            {
+              before: async (config, ids) => {
+                before = await snapshotBeforeRefresh(config, ids, process.env);
+              },
+              after: async (results) => {
+                if (!before) return;
+                const refreshed = results.filter((r) => r.status === "refreshed").map((r) => r.concept);
+                const timeLeftMs = HOOK_BUDGET_MS - process.uptime() * 1000;
+                committed = refreshCommitMessage(
+                  await commitRefresh({ before, refreshed, env: process.env, timeLeftMs })
+                );
+              },
             },
-            after: async (results) => {
-              if (!before) return;
-              const refreshed = results.filter((r) => r.status === "refreshed").map((r) => r.concept);
-              const timeLeftMs = HOOK_BUDGET_MS - process.uptime() * 1000;
-              committed = refreshCommitMessage(
-                await commitRefresh({ before, refreshed, env: process.env, timeLeftMs })
-              );
-            },
-          });
+            {
+              // The whole hook ends within HOOK_BUDGET_MS of this process's start; the commit step keeps its share.
+              deadlineMs: Date.now() + HOOK_BUDGET_MS - process.uptime() * 1000,
+              reserveMs: HOOK_REFRESH_RESERVE_MS,
+            }
+          );
           const message = hookMessage(gateRenameNotice(report, cwd, allowed));
           if (message) lines.push(message);
         } catch (err) {

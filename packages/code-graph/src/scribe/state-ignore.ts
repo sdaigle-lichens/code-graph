@@ -22,6 +22,12 @@ export const RENAME_NOTICE_FILE = ".refresh-skills.renames";
 /** The HEAD at which the hook last said that the unattended update was skipped because claude is not logged in. */
 export const LOGIN_NOTICE_FILE = ".update-skills.login";
 
+/**
+ * What the hook's refresh remembers (task 099): the concepts left deferred on a rename question with what the
+ * result depended on, and the ones that ran out of time. Local state: ignored by git.
+ */
+export const REFRESH_MEMO_FILE = ".refresh-skills.deferred.json";
+
 /** The SKILL.md files the staged drafts of an update run were written against (`update-staging.ts`). */
 export const BASELINE_FILE = ".update-skills.baseline.json";
 
@@ -40,6 +46,7 @@ export function stateIgnorePatterns(dbName: string = "graph.db"): string[] {
     `/${UNTRACK_NOTICE_FILE}`,
     `/${RENAME_NOTICE_FILE}`,
     `/${LOGIN_NOTICE_FILE}`,
+    `/${REFRESH_MEMO_FILE}`,
     "/.refresh-skills.lock*",
     "/update-staging/",
     "/update-skills-report.md",
@@ -57,6 +64,7 @@ const ROOT_STATE_PATTERNS = [
   `/${UNTRACK_NOTICE_FILE}`,
   `/${RENAME_NOTICE_FILE}`,
   `/${LOGIN_NOTICE_FILE}`,
+  `/${REFRESH_MEMO_FILE}`,
   "/.refresh-skills.lock",
   "/ambiguous-renames.json",
   "/update-skills-report.md",
