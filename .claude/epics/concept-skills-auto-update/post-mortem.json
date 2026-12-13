@@ -1,0 +1,60 @@
+{
+  "items": [
+    {
+      "id": "p001",
+      "source": {
+        "kind": "worker",
+        "task": "099-stop-the-stop-hook-from-redoing-a-refresh-that-waits-on-a-rename-decision-and-keep-it-inside-its-time-budget.md",
+        "session": "concept-skills-auto-update-099"
+      },
+      "at": "2026-12-13T00:40:39.532Z",
+      "description": "The task worktree carried runtime 0.16.53 while the plugin was 0.16.61, so the approval guard refused the project epic script and the worker was held until the manager committed the update and fast-forwarded the task branch.",
+      "evidence": "Readiness hook message at start; approval guard refusal of maestro-epic.cjs; resolved by commit e8a62ad. The worker cannot run the installer itself because edits to the scripts folder are denied in auto mode.",
+      "topic": "stale runtime in worktree",
+      "priority": "high",
+      "status": "unreviewed"
+    },
+    {
+      "id": "p002",
+      "source": {
+        "kind": "worker",
+        "task": "099-stop-the-stop-hook-from-redoing-a-refresh-that-waits-on-a-rename-decision-and-keep-it-inside-its-time-budget.md",
+        "session": "concept-skills-auto-update-099"
+      },
+      "at": "2026-12-13T00:40:39.926Z",
+      "description": "The first test round passed although a concept could be starved for ever by two slow concepts; the tests covered only one slow concept, and the reviewer found the defect, costing a fix round, a second test round and a second review.",
+      "evidence": "Review round 1 FAIL on skill-refresh.ts queue ordering after 30 of 30 tests passed in test round 1.",
+      "topic": "starvation criterion untested",
+      "priority": "normal",
+      "status": "unreviewed"
+    },
+    {
+      "id": "p003",
+      "source": {
+        "kind": "worker",
+        "task": "099-stop-the-stop-hook-from-redoing-a-refresh-that-waits-on-a-rename-decision-and-keep-it-inside-its-time-budget.md",
+        "session": "concept-skills-auto-update-099"
+      },
+      "at": "2026-12-13T00:40:40.332Z",
+      "description": "In a fresh worktree the first full verification fails because the gitignored graph.db does not exist; running just store-fresh fixes it.",
+      "evidence": "First just verify failed in the desktop graph.test.ts with unable to open database file; the second run after just store-fresh passed.",
+      "topic": "fresh worktree has no graph store",
+      "priority": "low",
+      "status": "unreviewed"
+    },
+    {
+      "id": "p004",
+      "source": {
+        "kind": "worker",
+        "task": "099-stop-the-stop-hook-from-redoing-a-refresh-that-waits-on-a-rename-decision-and-keep-it-inside-its-time-budget.md",
+        "session": "concept-skills-auto-update-099"
+      },
+      "at": "2026-12-13T00:40:40.880Z",
+      "description": "Finished test subagents left background work running, kept re-sending old reports and were judged missing_payload although the reviewer had already received the payload; they had to be stopped by hand.",
+      "evidence": "handoff-issues NO PAYLOAD flags for two test agents (a6ec0af20839f4939, a2cac03147547f05e), both false positives.",
+      "topic": "finished test agents re-report",
+      "priority": "low",
+      "status": "unreviewed"
+    }
+  ]
+}
