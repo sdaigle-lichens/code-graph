@@ -44,6 +44,7 @@ const {
   locateSessions,
   enclosingProjectRoot,
   isInMaestroRun,
+  channelRootRef,
   logChannelWriteAttempt,
 } = require("./lib/maestro-session.cjs");
 
@@ -95,12 +96,12 @@ const WRITE_PATH_KEYS = {
     // Applies to every agent AND the main session. Fails open: it only ever narrows.
     let worktreeVerdict = { allow: true };
     // `163`: a worktree session's routes name the main checkout's channel directory by absolute path,
-    // so a confined agent's own check accepts that base too (same scope confinement).
+    // so a confined agent's own check accepts that base too (same scope confinement). `294`: so do those
+    // of a session in a linked worktree that has no `worktree` block yet.
     let worktreeMainRoot = null;
     try {
       if (p.cwd) {
-        const mr = state && state.worktree && state.worktree.main_root;
-        if (typeof mr === "string" && mr) worktreeMainRoot = mr;
+        worktreeMainRoot = channelRootRef(projectDir, state && state.worktree)?.main_root ?? null;
         worktreeVerdict = checkWorktreeWrite({
           cwd: p.cwd,
           toolName: p.tool_name,

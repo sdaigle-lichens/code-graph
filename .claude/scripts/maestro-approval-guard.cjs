@@ -66,6 +66,8 @@ function gitRead(cwd, args) {
 // record for that stop and commit exists: the same lookup `maestro-epic.cjs approval-check` makes. Where
 // the user approves in this conversation (`ask-here`, or no epic) no record exists to check, so the
 // call is left to the skill's own order. Returns { deny: text } | { ask: text } | null.
+// `297`: one merge is judged as a commit stop: a Docker worker, in its merge turn, bringing the handed
+// default-branch commit into its own task branch (the rule is `judgeHandedMerge`; this supplies facts).
 function landingVerdict(p, epics) {
   const stops = epics.landingStops(p.tool_name, p.tool_input);
   if (!stops.length) return null;
@@ -83,7 +85,22 @@ function landingVerdict(p, epics) {
     const cfg = lib.readJson(path.join(root, ".claude", "maestro.json"));
     const { route, epic } = epics.approvalRouteForTask(root, task, cfg, container);
     if (!epic || route === "ask-here") continue;
-    for (const stop of stops) {
+    // Only a call whose single landing stop is a merge can be that one merge. With a lib bundle older than
+    // this hook (a partial refresh) there is no exception: the merge stop stays.
+    const handed =
+      stops.length === 1 && stops[0] === "merge" && typeof epics.judgeHandedMerge === "function"
+        ? epics.judgeHandedMerge({
+            toolName: p.tool_name,
+            toolInput: p.tool_input,
+            root,
+            task,
+            containerWorker: container,
+            turn: epics.mergeTurnOf(root, epic),
+            staleView: !!epics.staleEpicStateMessage(root, epic),
+            git: gitRead,
+          })
+        : null;
+    for (const stop of handed ? [handed.stop] : stops) {
       const commit = epics.stopCommitFor(root, task, container, gitRead, stop);
       const check = epics.findApproval(
         epics.approvalsDir(os.homedir()),
@@ -94,7 +111,9 @@ function landingVerdict(p, epics) {
           noCommitBecause: commit ? undefined : epics.noStopCommitReason(root, task, container),
         }
       );
-      if (!check.ok) messages.push(epics.approvalGuidance(check, task, stop, route));
+      if (check.ok) continue;
+      if (!handed || !handed.relaunch) messages.push(epics.approvalGuidance(check, task, stop, route));
+      if (handed && handed.hint) messages.push(handed.hint);
     }
   }
   return messages.length ? { deny: `Maestro landing gate: ${messages.join(" ")}` } : null;

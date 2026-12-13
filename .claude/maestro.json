@@ -1240,7 +1240,7 @@
     "backend",
     "frontend"
   ],
-  "runtimeVersion": "0.16.53",
+  "runtimeVersion": "0.16.61",
   "reports": {
     "backend": {
       "id": "backend",
@@ -1259,8 +1259,8 @@
     "test": {
       "id": "test",
       "syncedFrom": {
-        "version": 8,
-        "hash": "2944411ed2d63bbad095ad2107c862ef76d93dda23939ebaf5266d9650520ddf"
+        "version": 9,
+        "hash": "f4eb0e73409c5c8360f5bfbb73ee1097b8b2cd5405d7a76a34d8289849b31e09"
       }
     },
     "frontend": {
@@ -1282,8 +1282,8 @@
     "test/reviewer": {
       "id": "test/reviewer",
       "syncedFrom": {
-        "version": 5,
-        "hash": "6cb1a176da96f8d277d9c7d52a9a7843b51eadc35e831cc3c1579eb11f42b7bf"
+        "version": 6,
+        "hash": "4370543a73a4e07f2192ae2af18969626bd14e8ad89de0d2cae19ee2ce3ab4bd"
       }
     },
     "reviewer/scribe": {
@@ -1390,7 +1390,8 @@
     "maestro": [],
     "to_maestro_tasks": [
       "confidence-check"
-    ]
+    ],
+    "maestro_manager": []
   },
   "end_skills": {
     "maestro": [],
@@ -1400,7 +1401,8 @@
   },
   "worker_model": "sonnet",
   "approvals_in_manager": true,
-  "worker_runtime": "docker",
-  "manager_approval": true,
-  "worker_code_mode": true
+  "auto_spawn_workers": true,
+  "manager_channels": true,
+  "landing_skill": "maestro:land-the-task",
+  "pr_skill": "git:create-pr"
 }

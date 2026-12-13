@@ -8,7 +8,7 @@
   "acceptance_coverage": ["<acceptance criterion> => <test names, or 'untested: <reason>'>"],
   "hints_skipped": ["<implementer hint> - <reason>, or 'none'"],
   "results": ["<pass/fail summary>"],
-  "commands_run": ["<exact command> => <exit code, N passed / N failed>; include the project's own format, lint and type checks and the tests you report, every one run AFTER your last edit — re-run them if you edited anything since, never report an earlier run>"],
+  "commands_run": ["<exact command> => <exit code, N passed / N failed>; include the project's own format, lint and type checks and the tests you report, every one run AFTER your last edit — re-run them if you edited anything since, never report an earlier run; unless the orchestrator asked for the full suite, add the line 'full suite: left to the landing'>"],
   "verified_tree": "<the tree those commands ran against: the commit, or the working tree state (e.g. uncommitted changes on top of a commit) — and confirm no file was edited after the runs>",
   "negative_control": ["<new test> - <how it was shown to fail without the fix or against the broken behaviour, or 'not demonstrated'>"],
   "real_path_exercised": ["<what ran for real: process, window, filesystem, CLI; or 'unit only'>"],

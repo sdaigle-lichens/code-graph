@@ -99,6 +99,7 @@ const {
   channelScopeOf,
   channelRelPath,
   channelPathFor,
+  channelRootRef,
   resolveSessionId,
   ensureSessionPaths,
   hasCompletedRun,
@@ -111,6 +112,16 @@ const {
   readLogLines,
   readGlobalHandoff,
 } = require("./lib/maestro-session.cjs");
+
+/** `294`: is the session's project folder the worktree itself (or inside it)? False when either is gone. */
+function startedInside(projectDir, worktreePath) {
+  try {
+    const rel = path.relative(fs.realpathSync(worktreePath), fs.realpathSync(projectDir));
+    return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+  } catch {
+    return false;
+  }
+}
 
 // ── nested-skill fallback (`061`) ───────────────────────────────────────────
 //
@@ -320,8 +331,22 @@ function collectReportContext(cfg, projectDir, agentType) {
   const sessionState = sess ? readJson(sess.state) : null;
   const wt = sessionState && sessionState.worktree;
   // `163`: set in a worktree session; every channel path shown below goes through channelPathFor with it.
-  let worktreeRef = null;
-  if (wt && typeof wt.path === "string" && wt.path) {
+  // `294`: a session in a linked worktree that has no block yet reads its lanes in the main checkout too.
+  let worktreeRef = channelRootRef(projectDir, wt);
+  if (wt && typeof wt.path === "string" && wt.path && startedInside(projectDir, wt.path)) {
+    // `294`: a session STARTED in its worktree (a host worker): its shell and project folder are the
+    // worktree, so what the note below says about both would be wrong.
+    const mainRoot = worktreeRef ? worktreeRef.main_root : projectDir;
+    parts.push(
+      `Git worktree: this session was started inside its task's own git worktree, ${wt.path} (branch ${wt.branch || "unknown"}).\n` +
+        `- Work ONLY inside ${wt.path}. Your shell starts there, so a bare \`pnpm\` or \`git\` already runs against it. Never \`cd\` to the main checkout (${mainRoot}) or aim a command at it.\n` +
+        `- Never edit files under ${mainRoot} outside its shared \`.claude/\` folders: that is another working tree, and a file-tool write there is refused.\n` +
+        `- The shared \`.claude/\` state stays in the main checkout: the task queue (${mainRoot}/.claude/maestro-tasks/) and this task's handoff channels (${mainRoot}/.claude/channels/${scope}/) are read and written at those absolute paths, not inside the worktree. Write exactly the channel file your routes name, with the Write tool (it creates the folder); never mkdir it from Bash.\n` +
+        `- If writing your handoff payload to a channel file under ${mainRoot}/.claude/channels/${scope}/ is denied, do not stall, retry in a loop or ask the user: include the full payload (the JSON block) in your final message, before your HANDOFF: line. The orchestrator writes the channel file for you from it.\n` +
+        `- Run every command of the skill-stamping tool the scribe step uses (\`skills extract\`, \`apply\`, \`refresh-skills\`, any stamp) by passing \`--root ${wt.path}\`, so the stamp always uses this branch's skills and HEAD.\n` +
+        `- Do not merge, push, or remove the worktree or branch; the user does that.`
+    );
+  } else if (wt && typeof wt.path === "string" && wt.path) {
     const mainRoot = typeof wt.main_root === "string" && wt.main_root ? wt.main_root : projectDir;
     worktreeRef = { main_root: mainRoot };
     parts.push(

@@ -20,7 +20,7 @@ Always return a JSON report at the end of your work. Output it as a fenced `json
 }
 ```
 
-`gates` lists the exact verify commands you ran, copied verbatim with their result: the project test suite, lint, static check or typecheck, and any parity or generated-artifact check the change touches. Any of those you did not run goes in `gatesSkipped` with a reason. A verdict of SUCCESS is invalid if any of them was skipped without a stated reason.
+`gates` lists the exact verify commands you ran, copied verbatim with their result: the tests you wrote plus those affected by the change, lint, static check or typecheck, and any parity or generated-artifact check the change touches. Any of those you did not run goes in `gatesSkipped` with a reason. A verdict of SUCCESS is invalid if any of them was skipped without a stated reason. The project's full suite runs once, at the landing: unless the orchestrator asked you to run it, list it in `gatesSkipped` with the reason `full suite: left to the landing`, which is a valid reason.
 
 Build your test plan from the ticket's acceptance criteria and the code (the diff and the modules it touches) before you read any implementer hints in your channel. The hints are neither the minimum nor the scope, and they never narrow your plan. Then compare: add a hint that names a real behavior, failure mode or `notHandled` case your plan missed; drop one you judge wrong or redundant and list it in `hintsSkipped` with the reason. Run tests through the project's own recipe or script (the hints' `howToRun` names it), never the raw tool under it.
 

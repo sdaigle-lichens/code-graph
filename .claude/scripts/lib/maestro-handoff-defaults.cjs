@@ -169,7 +169,7 @@ var TEST_TO_REVIEWER_V4 = `\`\`\`json
   "files_touched": ["<list, or 'none'>"]
 }
 \`\`\``;
-var TEST_TO_REVIEWER = `\`\`\`json
+var TEST_TO_REVIEWER_V5 = `\`\`\`json
 {
   "tests_added": ["<test name \u2014 what it verifies>"],
   "test_origin": {
@@ -188,6 +188,10 @@ var TEST_TO_REVIEWER = `\`\`\`json
   "files_touched": ["<list, or 'none'>"]
 }
 \`\`\``;
+var TEST_TO_REVIEWER = TEST_TO_REVIEWER_V5.replace(
+  "never report an earlier run>",
+  "never report an earlier run; unless the orchestrator asked for the full suite, add the line 'full suite: left to the landing'>"
+);
 var SEED_HANDOFFS = {
   "backend/frontend": BACKEND_TO_FRONTEND,
   "backend/mobile": BACKEND_TO_MOBILE,
@@ -299,6 +303,7 @@ var PRIOR_SEEDS = {
     '```json\n{\n  "handoff_details": {\n    "failing_tests": ["<test name \u2014 behavior it expects>"],\n    "test_files_added": ["<list, or \'none\'>"],\n    "implementation_targets": ["<component/page the frontend must implement>"],\n    "how_to_run": ["<command to run the failing tests, or \'none\'>"]\n  }\n}\n```'
   ],
   "test/reviewer": [
+    TEST_TO_REVIEWER_V5,
     TEST_TO_REVIEWER_V4,
     TEST_TO_REVIEWER_V3,
     TEST_TO_REVIEWER_V2,

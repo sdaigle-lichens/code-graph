@@ -70,6 +70,7 @@ const {
   appendHandoffIssue,
   channelScopeOf,
   channelPathFor,
+  channelRootRef,
   resolveSessionId,
   readGlobalHandoff,
 } = require("./lib/maestro-session.cjs");
@@ -102,6 +103,8 @@ try {
         let changed = false;
         // `144`: this session's own channel scope — another session's lane is never delivered.
         const scope = channelScopeOf(projectDir, resolveSessionId());
+        // `294`: the main checkout, also for a session started in a worktree that has no block yet.
+        const laneRoot = channelRootRef(projectDir, state.worktree);
         // `159`: a payload delivered to a run a restart cut off goes back into the lane first, so it
         // is delivered again below and never reported missing.
         restoreInterruptedDeliveries(projectDir, scope, agentType, runId, lines);
@@ -120,7 +123,7 @@ try {
         if (id) {
           // `163`: in a worktree session the line names the absolute main-checkout path (the agent would
           // otherwise resolve a relative one against its worktree). Stored identity stays relative.
-          for (const d of deliveries) out.push(`deliver: ${channelPathFor(d.file, state.worktree)}`);
+          for (const d of deliveries) out.push(`deliver: ${channelPathFor(d.file, laneRoot)}`);
           state = recordResumeDeliveries(state, id, deliveries);
           changed = true;
         }
@@ -135,7 +138,7 @@ try {
           if (issue) {
             for (const r of expected) {
               if (issue.files.includes(r.channelFile))
-                out.push(`missing: ${channelPathFor(r.channelFile, state.worktree)} (from ${r.sender})`);
+                out.push(`missing: ${channelPathFor(r.channelFile, laneRoot)} (from ${r.sender})`);
             }
             state = { ...state, handoff_issues: appendHandoffIssue(state.handoff_issues, issue) };
             changed = true;

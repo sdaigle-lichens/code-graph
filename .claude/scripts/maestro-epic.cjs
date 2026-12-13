@@ -87,7 +87,7 @@
 //       `245`: adds the slug to open_closed_managers_always in maestro.json (never hand-edit the file).
 //   node maestro-epic.cjs channel-blocked <slug> [--from "<session name>"] [--clear]
 //       `249`: the manager's report that the doorbell channel is blocked (the startup notice says "blocked by
-//       org policy ... channelsEnabled"). Writes the record the /maestro page warns from, in the main
+//       org policy ... channelsEnabled"; a silent doorbell alone is not that, `247`). Writes the record the /maestro page warns from, in the main
 //       checkout's .claude/maestro_channels_blocked.json; never write that file by hand. --clear removes it,
 //       once the org allows channels and a test event arrived. The policy follows the login, not the epic.
 //   node maestro-epic.cjs review-request --task <NNN-task.md> --file <review file> [--from "<session name>"]
@@ -111,7 +111,8 @@
 //   node maestro-epic.cjs reports <slug>
 //       the unacknowledged reports and notes, and the review requests waiting for a verdict, oldest first
 //   node maestro-epic.cjs watch <slug> [--for <seconds>] [--interval <seconds>]
-//       `176`: the manager's inbox watcher, meant to run under Monitor. Prints one line per unacknowledged
+//       `176`: the manager's inbox watcher, meant to run under Monitor. `247`: the fallback for a session
+//       the doorbell (`watch_epic`) does not reach. Prints one line per unacknowledged
 //       report, note and unanswered review request, in the words of a worker's SendMessage line
 //       ("report r003 for 087-x.md is in <file>"): those already waiting when it starts, then each new
 //       arrival, each once per run. It reads the ack and verdict state and writes nothing, so an acked
@@ -124,11 +125,13 @@
 //       before `171`) is refused with each entry's handle (`r009-167`); `reports` prints that handle
 //       in place of the id, and `ack` takes it, or the report's file name, like an id.
 //   node maestro-epic.cjs approve --task <NNN-task.md> --stop "<human review|commit|merge>" --commit <sha> --decision <approved|rejected>
-//                          [--note "<text>"] [--suite <green|red|partial>] [--escalation <reason,...>] [--op "<git command>"] [--paths <a,b>]
+//                          [--note "<text>"] [--suite <green|affected-green|red|partial>] [--escalation <reason,...>] [--op "<git command>"] [--paths <a,b>]
 //       `177`: the manager's own decision on a containerized worker's stop, written to the approvals
 //       directory (~/.config/maestro/approvals, outside the repo, mounted read-only into workers).
-//       Needs `manager_approval: true` in maestro.json. An approval is REFUSED when the suite is not
-//       green or any escalation reason applies (scope change, decision conflict, a push or other
+//       Needs `manager_approval: true` in maestro.json. `298`: `--suite affected-green`
+//       means the affected tests are green and the full verification is left to the landing: accepted for
+//       the human review and commit stops and kept in the record's `suite` field, refused for a merge.
+//       An approval is REFUSED when the suite is red, partial or missing (for a merge: not green) or any escalation reason applies (scope change, decision conflict, a push or other
 //       outward/destructive git operation, a change to agents/skills/workflows/rules/settings, a
 //       security finding, a second redirect), or while an escalation awaits the user. A rejection is
 //       always recorded (with --note). Refused inside a worker container.
@@ -149,6 +152,29 @@
 //       this task, stop and commit (default: the task's commit); for a stop the user answers in the
 //       manager session, only a signed record of the user's own answer. Otherwise the reason and exit
 //       2, or `NOT-APPLICABLE` (exit 4) when no approval record covers this stop (ask the user).
+//   node maestro-epic.cjs merge-turn <NNN-task.md> --base <default-branch sha> | --release
+//       `288`: the manager gives ONE worker at a time the merge turn and the default-branch commit its
+//       branch must contain. A second task asking while another holds an open turn is refused. The turn is
+//       over when the holder is merged or finished, or on --release. Host only.
+//   node maestro-epic.cjs suite-failed --task <NNN-task.md> --kind <worker-broke|temporary|preexisting|weakens|security|push>
+//       `288`: records one red suite on the task (counted per TASK in the epic state, never per commit) and
+//       prints where it goes: the worker once, a rerun once, otherwise the user. It never makes a red suite
+//       approvable: `approve` refuses any non-green suite. Host only.
+//   node maestro-epic.cjs post-mortem-add (--task <NNN-task.md> | <slug>) --description "<text>" --evidence "<text>"
+//                          [--topic "<short label>"] [--priority high|normal|low] [--from "<session name>"]
+//       `252`: records ONE post-mortem item, unreviewed, in the epic's post-mortem store (never hand-edit
+//       it). A worker passes --task (the epic is the task's; a task in no epic is refused with exit 1 and nothing is written) and runs
+//       it before its done report, asking the user nothing and applying no fix; the manager passes the
+//       slug for what a worker cannot see. Each item carries its source (task and session, or the
+//       manager), the date, the description, the evidence and the status. --topic names the cause, so the
+//       same problem on several tasks is grouped and counted.
+//   node maestro-epic.cjs post-mortem-review <slug> [--json]
+//       The manager's list when the user asks to review the post-mortem items: ONLY the unreviewed ones,
+//       repeats grouped and counted, highest priority first, then most repeated, then oldest. The
+//       manager adds a recommendation (fix, explore the cause, create a task or drop) to each.
+//   node maestro-epic.cjs post-mortem-decide <slug> <fix|explore|task|drop> <id>... [--note "<text>"]
+//       Records the user's decision on the named items, which are then never listed again. All or
+//       nothing: an unknown or already decided id writes nothing.
 //   node maestro-epic.cjs boundary <slug> start|end [--force]
 //       Decides whether the epic's start or end step is due, claims it and writes its scope, then
 //       prints one line: nothing configured, not due with the reason, already ran, or the skills to
@@ -239,6 +265,7 @@ function parse(args) {
     else if (args[i] === "--clear") flags.clear = true;
     else if (args[i] === "--unreachable") flags.unreachable = true;
     else if (args[i] === "--needs-reply") flags.needsReply = true;
+    else if (args[i] === "--release") flags.release = true;
     else if (args[i].startsWith("--") && i + 1 < args.length) {
       flags[args[i].slice(2)] = args[i + 1];
       i += 1;
@@ -882,7 +909,9 @@ try {
       if (container) fail("approval records are written by the manager on the host, never from a worker container");
       const judges = epics.managerApprovalForTask(projectDir, task, cfg, true);
       const inManager = epics.approvalsInManagerForTask(projectDir, task, cfg);
-      if (!judges && !inManager)
+      // `288`: a host-run-change escalation is the merge's own request for the user's answer; it needs neither setting.
+      const hostRunAsk = command === "approval-escalate" && flags.reason === "host-run-change";
+      if (!judges && !inManager && !hostRunAsk)
         fail(
           "manager_approval is not enabled for this task's worker (the value in .claude/maestro.json when the worker was launched): the user approves these stops"
         );
@@ -946,8 +975,100 @@ try {
       });
       if (!r.ok) fail(r.message);
       process.stdout.write(
-        `Maestro epic: ${decision} recorded for ${path.basename(task)} / ${r.record.stop} at ${r.record.commit} (${r.file})\n`
+        `Maestro epic: ${decision} recorded for ${path.basename(task)} / ${r.record.stop} at ${r.record.commit}${r.record.suite === epics.AFFECTED_GREEN ? ", affected tests green, full verification left to the landing" : ""} (${r.file})\n`
       );
+      break;
+    }
+    case "merge-turn": {
+      // `288`: the manager gives ONE worker the merge turn and the default-branch commit it must contain.
+      const usage = "merge-turn <NNN-task.md> --base <default-branch sha> | merge-turn <NNN-task.md> --release";
+      if (epics.isContainerWorker())
+        fail("the merge turn is given by the manager on the host, never from a worker container");
+      const task = need(flags.task || positional[0], usage);
+      const slug = epics.epicSlugForTask(projectDir, task);
+      if (!slug) fail(`"${path.basename(task)}" belongs to no epic: there is no merge turn to give`);
+      if (flags.release === true || flags.release === "true") {
+        const had = epics.releaseMergeTurn(projectDir, slug, task);
+        process.stdout.write(
+          had
+            ? `Maestro epic: ${path.basename(task)} no longer holds the merge turn of "${slug}".\n`
+            : `Maestro epic: ${path.basename(task)} did not hold the merge turn of "${slug}"; nothing changed.\n`
+        );
+        break;
+      }
+      const sha = need(flags.base, usage);
+      const resolved = gitRunner(projectDir, ["rev-parse", "--verify", "--quiet", `${sha}^{commit}`]);
+      if (!resolved.ok || !resolved.out) fail(`"${sha}" is not a commit in this repository`);
+      // Checked before the turn is taken: a turn given to a task that cannot use it blocks the others.
+      const worktree = epics.worktreePathFor(epics.mainCheckoutRoot(projectDir), path.basename(task));
+      if (!worktree) fail(`"${path.basename(task)}" has no task number, so it has no worktree to merge into`);
+      const taken = epics.claimMergeTurn(projectDir, slug, task, resolved.out);
+      if (!taken.ok) fail(taken.message);
+      process.stdout.write(
+        `Maestro epic: ${path.basename(task)} has the merge turn of "${slug}" with the default branch at ${taken.turn.base}. The other finished workers wait.\n` +
+          `Tell its worker (a containerized one with herdr pane run, never SendMessage): "[manager message] Your merge turn. ${epics.mergeTurnSteps(task, worktree, taken.turn.base)}"\n` +
+          "If the worker answers that its container shows an old copy of the epic's state, stop it and relaunch it with --resume: the turn stays given.\n" +
+          `When the merge is done, or the worker is sent back, release the turn: merge-turn ${path.basename(task)} --release (a merged or finished task's turn is also free for the next one).\n`
+      );
+      break;
+    }
+    case "suite-failed": {
+      // `288`: record one red suite on the task and print where it goes. It only routes: approve refuses a red suite whatever this says.
+      const usage = `suite-failed --task <NNN-task.md> --kind <${epics.FAILURE_KINDS.join("|")}>`;
+      if (epics.isContainerWorker())
+        fail("a red suite is routed by the manager on the host, never from a worker container");
+      const task = need(flags.task || positional[0], usage);
+      const kind = need(flags.kind, usage);
+      if (!epics.isFailureKind(kind))
+        fail(`"${kind}" is not a failure kind (one of ${epics.FAILURE_KINDS.join(", ")})`);
+      const slug = epics.epicSlugForTask(projectDir, task);
+      if (!slug) fail(`"${path.basename(task)}" belongs to no epic: its red suite goes to the user`);
+      const d = epics.recordSuiteFailure(projectDir, slug, task, kind);
+      process.stdout.write(
+        `Maestro epic: red suite number ${d.attempts} on ${path.basename(task)} (${kind}) goes to: ${d.route.toUpperCase()}. ${d.text}.\n` +
+          "A merge with a red suite is never approved, whatever the count: approve refuses it.\n"
+      );
+      break;
+    }
+    case "post-mortem-add": {
+      const usage =
+        'post-mortem-add (--task <NNN-task.md> | <slug>) --description "<text>" --evidence "<text>" [--topic "<label>"] [--priority high|normal|low] [--from "<session name>"]';
+      const input = {
+        description: need(flags.description, usage),
+        evidence: need(flags.evidence, usage),
+        topic: flags.topic,
+        priority: flags.priority,
+        session: preferOwn(flags.from),
+      };
+      if (flags.task) {
+        const r = epics.recordPostMortemForTask(projectDir, flags.task, input);
+        if (!r)
+          fail(
+            `"${path.basename(flags.task)}" belongs to no epic, so there is no store to record into: nothing was recorded. Keep the problem in the task's own \`## Post-Mortem\` section (maestro-task-status.cjs post-mortem)`
+          );
+        process.stdout.write(`Maestro epic: post-mortem item ${r.item.id} recorded unreviewed in "${r.epic}"\n`);
+        break;
+      }
+      const slug = need(positional[0], usage);
+      const item = epics.recordPostMortemItem(projectDir, slug, input);
+      process.stdout.write(
+        `Maestro epic: post-mortem item ${item.id} recorded unreviewed in "${slug}" (source: manager)\n`
+      );
+      break;
+    }
+    case "post-mortem-review": {
+      const slug = need(positional[0], "post-mortem-review <slug> [--json]");
+      const groups = epics.reviewPostMortem(projectDir, slug);
+      process.stdout.write(flags.json ? `${JSON.stringify(groups)}\n` : epics.formatPostMortemReview(slug, groups));
+      break;
+    }
+    case "post-mortem-decide": {
+      const usage = 'post-mortem-decide <slug> <fix|explore|task|drop> <id>... [--note "<text>"]';
+      const slug = need(positional[0], usage);
+      const decision = need(positional[1], usage);
+      if (!epics.isPostMortemDecision(decision)) fail(`"${decision}" is not a decision. Usage: ${usage}`);
+      const done = epics.decidePostMortem(projectDir, slug, positional.slice(2), decision, flags.note);
+      process.stdout.write(`Maestro epic: ${done.map((i) => i.id).join(", ")} decided: ${decision}\n`);
       break;
     }
     case "boundary": {
@@ -970,10 +1091,13 @@ try {
           "  question --task <task.md> --file <question file> [--from <name>]\n" +
           "  answer --task <task.md> --file <answer file> [--id <qNNN>] [--by <name>]\n" +
           "  answer-check --task <task.md>\n  reports <slug>\n  watch <slug> [--for <seconds>] [--interval <seconds>]\n  ack <slug> <id>...\n" +
+          "  merge-turn <task.md> --base <sha> | merge-turn <task.md> --release\n  suite-failed --task <task.md> --kind <worker-broke|temporary|preexisting|weakens|security|push>\n" +
           "  approve --task <task.md> --stop <stop> --commit <sha> --decision <approved|rejected>\n" +
           "  approval-escalate --task <task.md> --stop <stop> --commit <sha> --reason <reason>\n" +
           "  approval-request --task <task.md> --stop <stop> [--commit <sha>] [--unreachable]\n" +
           "  approval-check --task <task.md> --stop <stop> [--commit <sha>]\n" +
+          "  post-mortem-add (--task <task.md> | <slug>) --description <text> --evidence <text> [--topic <label>] [--priority <p>]\n" +
+          "  post-mortem-review <slug> [--json]\n  post-mortem-decide <slug> <fix|explore|task|drop> <id>... [--note <text>]\n" +
           "  boundary <slug> start|end [--force]"
       );
   }

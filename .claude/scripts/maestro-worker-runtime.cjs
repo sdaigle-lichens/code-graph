@@ -639,6 +639,22 @@ const root = mainCheckoutRoot(process.env.CLAUDE_PROJECT_DIR || process.cwd());
           const gitDir = path.join(root, ".git");
           if (fs.existsSync(gitDir) && fs.statSync(gitDir).isDirectory())
             for (const rel of rt.GIT_REQUIRED_DIRS) fs.mkdirSync(path.join(root, rel), { recursive: true });
+          // `288`: the host's own record that this task runs in a container, under the user's home where no
+          // container reaches. `merge` reads it, not the epic state or the tracker (a worker can write those),
+          // to choose the git-only merge. The first write wins, so a later launch cannot turn it into host.
+          try {
+            const epicLib = require("./lib/maestro-epic.cjs");
+            epicLib.writeLaunchRecord(
+              epicLib.launchesDir(os.homedir(), process.env),
+              epicLib.projectKeyFor(root),
+              taskRel,
+              "docker"
+            );
+          } catch (err) {
+            fail(
+              `could not write the launch record under ~/.config/maestro/launches (${err.message}): the merge could not tell this worker from a host one, so nothing was started`
+            );
+          }
           // `191`: a worker cannot move the host's branches other than its own.
           installRefGuardForLaunch(root);
           // `191`: stamp the tracker and epic state as they are now, so the container can tell if the host changes them
