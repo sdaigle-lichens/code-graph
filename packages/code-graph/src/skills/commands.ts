@@ -28,6 +28,7 @@ import {
   conceptSkillsStatus,
   findConceptStatus,
   headSha,
+  isCommitSha,
   mappedFiles,
   summarizeStatus,
   trackedByGit,
@@ -53,6 +54,25 @@ import {
 /** `skills stamp <skill>...`: a stamp was computed but its SKILL.md write was blocked (read-only or
  *  sandboxed filesystem); the lines to apply by hand were printed (every blocked skill's, in a batch). */
 export const EXIT_STAMP_NOT_WRITTEN = 9;
+
+/** `skills stamp`: no commit to record (HEAD unreadable without `--sha`, or a `--sha` that names no commit);
+ *  nothing was written, in every stamp form (one skill, several, the repo-level record). */
+export const EXIT_STAMP_NO_COMMIT = 16;
+
+/**
+ * The commit a stamp records: `--sha` when given, else HEAD. Exits `EXIT_STAMP_NO_COMMIT` with one line when it
+ * names no commit of the repository, so a blank or unknown `last-update` is never written.
+ */
+function stampCommit(projectRoot: string, sha: string | undefined): string {
+  const commit = sha ?? headSha(projectRoot);
+  if (commit && isCommitSha(projectRoot, commit)) return commit;
+  const what =
+    sha === undefined
+      ? `git could not resolve HEAD in ${projectRoot}; pass --sha <commit> to record a commit of this repository`
+      : `git could not resolve --sha "${sha}" to a commit in ${projectRoot}; pass --sha <commit> naming a commit of this repository`;
+  process.stderr.write(`code-graph skills: nothing stamped: ${what}\n`);
+  process.exit(EXIT_STAMP_NO_COMMIT);
+}
 
 /** Cap on files listed per concept in the text status view. */
 const MAX_LISTED_FILES = 10;
@@ -290,7 +310,7 @@ export function registerSkillsCommands(program: Command): void {
         "blocked write does not stop the rest); with no skill, stamp the repo-level `skills` block of scribe.config.json"
     )
     .option("--bump <kind>", "minor | major | initial")
-    .option("--sha <sha>", "commit to record (default: HEAD)")
+    .option("--sha <sha>", "commit to record (default: HEAD); one git cannot resolve refuses the stamp (exit 16)")
     .option("--print", "compute and print the lines to set without writing the SKILL.md (exit 0)")
     .option("--json", "with a blocked write, --print or several skills: machine-readable output")
     .option(
@@ -301,7 +321,7 @@ export function registerSkillsCommands(program: Command): void {
     .action(async (targetsArg: string[] | undefined, opts: StampOpts) => {
       const targets = targetsArg ?? [];
       const projectRoot = resolveProjectRoot(opts.root, process.env, "create");
-      const lastUpdate = opts.sha || headSha(projectRoot);
+      const lastUpdate = stampCommit(projectRoot, opts.sha);
 
       if (targets.length === 0) {
         const current = readConceptSkillsState(projectRoot);
@@ -367,9 +387,12 @@ export function registerSkillsCommands(program: Command): void {
 
   skills
     .command("check")
-    .description("concepts without a SKILL.md, path mismatches, unmarked skills, and docs-only skills")
+    .description(
+      "concepts without a SKILL.md, path mismatches, unmarked skills, docs-only skills, and stamps whose " +
+        "last-update names no commit"
+    )
     .option("--json", "machine-readable output")
-    .option("--strict", "exit 1 when a concept is missing its skill or has a path mismatch")
+    .option("--strict", "exit 1 when a concept is missing its skill, has a path mismatch or a bad stamp")
     .option(rootOption, rootHelp)
     .action(async (opts: RootOpts & { json?: boolean; strict?: boolean }) => {
       const report = await checkConceptSkills(resolveProjectRoot(opts.root));
@@ -383,6 +406,11 @@ export function registerSkillsCommands(program: Command): void {
           out(`  mismatch  ${m.concept}: declared ${m.declared}, marked skill found at ${m.found}`);
         }
         for (const u of report.unmarked) out(`  unmarked  ${u.concept}: ${u.path} has no concept-skill marker`);
+        for (const b of report.badStamps) {
+          const what = b.reason === "empty" ? "is empty" : "does not resolve to a commit";
+          const key = b.concept === null ? "the repo-level skills.last_update" : "its last-update";
+          out(`  bad-stamp ${b.concept ?? "(repo-level)"}: ${b.path}: ${key} ${what} (${b.reason})`);
+        }
         for (const d of report.docsOnly) out(`  docs-only ${d.id}: ${d.path}`);
       }
       if (opts.strict && !report.ok) process.exit(1);

@@ -48,7 +48,7 @@ const rel = (projectRoot: string, p: string) => relative(projectRoot, p).replace
 // ---------------------------------------------------------------------------
 
 export interface CheckReport {
-  /** No missing skills and no path mismatches. Unmarked and docs-only entries do not clear it. */
+  /** No missing skills, no path mismatches and no bad stamps. Unmarked and docs-only entries do not clear it. */
   ok: boolean;
   /** Concepts with no SKILL.md: none declared and none found by name, or a declared path that is not there. */
   missing: { concept: string; declared: string | null }[];
@@ -58,12 +58,22 @@ export interface CheckReport {
   unmarked: { concept: string; path: string }[];
   /** Marked skills that belong to no concept — allowed: docs-only concepts. */
   docsOnly: { id: string; path: string }[];
+  /**
+   * Marked skills, and the repo-level record, whose `last-update` names no commit of the repository: `empty`
+   * (blank) or `unresolvable` (malformed, or unknown to git). `concept` is the concept key, a docs-only skill's
+   * id, or null for the repo-level record (`path` is then the file holding it). Never listed outside git.
+   */
+  badStamps: { concept: string | null; path: string; reason: StampProblem }[];
 }
 
 export async function checkConceptSkills(projectRoot: string): Promise<CheckReport> {
   const skills = await discoverConceptSkills(projectRoot);
   const matched = matchConcepts(projectRoot, skills);
-  const report: CheckReport = { ok: true, missing: [], mismatches: [], unmarked: [], docsOnly: [] };
+  const report: CheckReport = { ok: true, missing: [], mismatches: [], unmarked: [], docsOnly: [], badStamps: [] };
+  const badStamp = (concept: string | null, path: string, lastUpdate: string) => {
+    const reason = stampProblem(projectRoot, lastUpdate);
+    if (reason) report.badStamps.push({ concept, path, reason });
+  };
   const claimed = new Set<string>();
 
   for (const m of matched) {
@@ -83,11 +93,17 @@ export async function checkConceptSkills(projectRoot: string): Promise<CheckRepo
     if (m.declared && declaredExists && !m.byPath) {
       report.unmarked.push({ concept: m.concept, path: rel(projectRoot, m.declared) });
     }
+    const skill = m.byPath ?? m.byName;
+    if (skill) badStamp(m.concept, rel(projectRoot, skill.skillPath), skill.lastUpdate);
   }
   for (const s of skills) {
-    if (!claimed.has(s.skillPath)) report.docsOnly.push({ id: s.id, path: rel(projectRoot, s.skillPath) });
+    if (claimed.has(s.skillPath)) continue;
+    report.docsOnly.push({ id: s.id, path: rel(projectRoot, s.skillPath) });
+    badStamp(s.id, rel(projectRoot, s.skillPath), s.lastUpdate);
   }
-  report.ok = report.missing.length === 0 && report.mismatches.length === 0;
+  const state = readConceptSkillsState(projectRoot);
+  if (state) badStamp(null, state.source, state.last_update);
+  report.ok = report.missing.length === 0 && report.mismatches.length === 0 && report.badStamps.length === 0;
   return report;
 }
 
@@ -214,6 +230,24 @@ export function trackedByGit(projectRoot: string, path: string): boolean | null 
 /** HEAD of the project's repository, or `""` outside one. */
 export function headSha(projectRoot: string): string {
   return git(projectRoot, ["rev-parse", "HEAD"])?.trim() ?? "";
+}
+
+/** True when `sha` is a plain hex object name (what a stored `last-update` may hold) of a commit in the repository. */
+export function isCommitSha(projectRoot: string, sha: string): boolean {
+  return SHA_RE.test(sha) && git(projectRoot, ["cat-file", "-e", `${sha}^{commit}`]) !== null;
+}
+
+/** Why a recorded `last-update` names no commit: blank, or a value git cannot resolve to one. */
+export type StampProblem = "empty" | "unresolvable";
+
+/**
+ * The problem with a marked skill's (or the repo-level record's) `last-update`; null when it names a commit, and
+ * always null outside a git repository (there is no commit to name, so nothing can be told).
+ */
+export function stampProblem(projectRoot: string, lastUpdate: string): StampProblem | null {
+  if (git(projectRoot, ["rev-parse", "--git-dir"]) === null) return null;
+  if (!lastUpdate.trim()) return "empty";
+  return isCommitSha(projectRoot, lastUpdate) ? null : "unresolvable";
 }
 
 /** A concept's globs as git pathspecs: the one way a changed file is matched to a concept through git. */

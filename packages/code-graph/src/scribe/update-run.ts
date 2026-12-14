@@ -525,13 +525,16 @@ async function defaultSelfStamp(root: string, concepts: string[]): Promise<Map<s
 /**
  * Concept keys with a commit since their skill's `last-update` that `skills status` counts (countable windows
  * only; a commit that updated the SKILL.md is not one), leaving out those that only code-graph's own commits
- * put behind.
+ * put behind. A marked skill whose `last-update` is empty or names no commit (malformed, unknown to git) is
+ * behind too, but only where HEAD resolves: outside git, or for a concept with no marked skill, nothing is.
  */
 export async function conceptsBehindHead(root: string): Promise<string[]> {
   const { behindOnlyBySubject, conceptSkillsStatus } = await import("../skills/report.js");
   const report = await conceptSkillsStatus(root);
+  const badStamp = (c: (typeof report.concepts)[number]) =>
+    report.head !== "" && c.skill !== null && (c.lastUpdate === "" || c.unknownFreshness === true);
   const behind = report.concepts
-    .filter((c) => c.concept !== null && (c.commitsSince ?? 0) > 0)
+    .filter((c) => c.concept !== null && ((c.commitsSince ?? 0) > 0 || badStamp(c)))
     .map((c) => c.concept as string);
   const own = await behindOnlyBySubject(root, behind, [COMMIT_SUBJECT, REFRESH_SUBJECT]);
   return behind.filter((c) => !own.has(c));

@@ -58,7 +58,7 @@ $ARGUMENTS
    count is still right, only what needs the SKILL.md's own history (the stamp-without-review check)
    cannot be told; pass that on, never read it as stale or fresh. Offer `update-concept-skills` when
    anything trails. Run `cg skills check --json` and mention concepts with no SKILL.md, path
-   mismatches or unmarked skills.
+   mismatches, unmarked skills or bad stamps (`badStamps`).
 
 6. **Refactor scout at epic boundaries?** Only when `${CLAUDE_PROJECT_DIR:-.}/.claude/maestro.json`
    exists. Read it: `end_skills` and `start_skills` are objects keyed by caller, and only their

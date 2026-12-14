@@ -175,7 +175,7 @@ for one concept's file list) gives per concept `id`, `v` (version), `at` (last-u
 and `files` since (over the concept's globs) and a `graph` count block; `list` carries the
 repo-level window. `commits: null` means the window could not be counted (unstamped, unknown
 commit, not a git repo): treat that skill as stale. `check` lists concepts with no
-SKILL.md, path mismatches, unmarked skills and docs-only skills. **Each skill is diffed from its own
+SKILL.md, path mismatches, unmarked skills, docs-only skills and `badStamps` (a `last-update` that is empty or names no commit; reported as `ok: false`). **Each skill is diffed from its own
 `lastUpdate`**, not the repo's — a skill deepened by `update-single-concept-skill` is ahead, and
 re-doing it wastes the pass. A concept with `commits: 0` is untouched; skip it. A commit that made a real
 update of the concept's own SKILL.md (beyond its `metadata.version` and `metadata.last-update` lines) is not

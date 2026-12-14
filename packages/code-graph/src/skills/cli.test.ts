@@ -132,6 +132,19 @@ function git(...args: string[]): string {
   ).trim();
 }
 
+/** Makes tmp a git repository with `n` commits and returns their shas, oldest first: a stamp records only a commit. */
+function commits(n = 1): string[] {
+  git("init", "-q");
+  const shas: string[] = [];
+  for (let i = 0; i < n; i++) {
+    write(`.commit-${i}`, String(i));
+    git("add", "-A");
+    git("commit", "-q", "-m", `c${i}`);
+    shas.push(git("rev-parse", "HEAD"));
+  }
+  return shas;
+}
+
 const readConfig = () => JSON.parse(fs.readFileSync(path.join(tmp, "scribe.config.json"), "utf8"));
 const legacyPath = () => path.join(tmp, ".claude", "concept-skills.json");
 
@@ -187,31 +200,32 @@ for (const cli of CLIS) {
       write("scribe.config.json", JSON.stringify(original, null, 2));
       const legacyBody = JSON.stringify({ version: "1.4", last_update: "legacysha", agents: ["backend"] });
       write(".claude/concept-skills.json", legacyBody);
+      const [newsha, s2] = commits(2);
 
-      const r = run(cli.path, ["skills", "stamp", "--bump", "minor", "--sha", "newsha", "--root", tmp]);
+      const r = run(cli.path, ["skills", "stamp", "--bump", "minor", "--sha", newsha, "--root", tmp]);
       assert.equal(r.code, 0, r.stderr);
       assert.deepEqual(json(r), {
         written: true,
         version: "1.5",
-        last_update: "newsha",
+        last_update: newsha,
         path: path.join(tmp, "scribe.config.json"),
       });
       assert.deepEqual(readConfig(), {
         ...original,
-        skills: { version: "1.5", last_update: "newsha", agents: ["backend"] },
+        skills: { version: "1.5", last_update: newsha, agents: ["backend"] },
       });
       assert.equal(fs.readFileSync(legacyPath(), "utf8"), legacyBody, "the legacy file is never written");
 
       const state = json(run(cli.path, ["skills", "state", "--root", tmp]));
-      assert.deepEqual(state, { present: true, version: "1.5", last_update: "newsha", source: "scribe.config.json" });
+      assert.deepEqual(state, { present: true, version: "1.5", last_update: newsha, source: "scribe.config.json" });
 
       // Same values twice: the second reports no write and leaves the config byte-identical.
       assert.equal(
-        json(run(cli.path, ["skills", "stamp", "--bump", "initial", "--sha", "s2", "--root", tmp])).written,
+        json(run(cli.path, ["skills", "stamp", "--bump", "initial", "--sha", s2, "--root", tmp])).written,
         true
       );
       const before = fs.readFileSync(path.join(tmp, "scribe.config.json"));
-      const same = run(cli.path, ["skills", "stamp", "--bump", "initial", "--sha", "s2", "--root", tmp]);
+      const same = run(cli.path, ["skills", "stamp", "--bump", "initial", "--sha", s2, "--root", tmp]);
       assert.equal(json(same).written, false);
       assert.ok(fs.readFileSync(path.join(tmp, "scribe.config.json")).equals(before));
     });
@@ -230,7 +244,8 @@ for (const cli of CLIS) {
     it("stamp refuses a malformed scribe.config.json: exit 1, file untouched", () => {
       const bad = '{ "project": "half-ed';
       write("scribe.config.json", bad);
-      const r = run(cli.path, ["skills", "stamp", "--bump", "minor", "--sha", "x", "--root", tmp]);
+      const [x] = commits();
+      const r = run(cli.path, ["skills", "stamp", "--bump", "minor", "--sha", x, "--root", tmp]);
       assert.equal(r.code, 1);
       assert.match(r.stderr, /refusing to overwrite/);
       assert.equal(fs.readFileSync(path.join(tmp, "scribe.config.json"), "utf8"), bad);
@@ -249,9 +264,10 @@ for (const cli of CLIS) {
       for (const [name, seed] of Object.entries(sources)) {
         it(`refuses over a version in ${name}: exit 1, nothing written, names version and options`, () => {
           seed();
+          const [sha] = commits();
           const cfg = path.join(tmp, "scribe.config.json");
           const before = fs.existsSync(cfg) ? fs.readFileSync(cfg) : null;
-          const r = run(cli.path, ["skills", "stamp", "--sha", "new", "--root", tmp]);
+          const r = run(cli.path, ["skills", "stamp", "--sha", sha, "--root", tmp]);
           assert.equal(r.code, 1);
           assert.match(r.stderr, /1\.30/);
           assert.match(r.stderr, /--bump minor\|major/);
@@ -265,10 +281,11 @@ for (const cli of CLIS) {
 
       it("with no existing version stamps 1.0; --bump initial over an existing version still resets", () => {
         write("scribe.config.json", JSON.stringify({ project: "p" }));
-        assert.equal(json(run(cli.path, ["skills", "stamp", "--sha", "a", "--root", tmp])).version, "1.0");
-        run(cli.path, ["skills", "stamp", "--bump", "minor", "--sha", "b", "--root", tmp]);
+        const [a, b, c] = commits(3);
+        assert.equal(json(run(cli.path, ["skills", "stamp", "--sha", a, "--root", tmp])).version, "1.0");
+        run(cli.path, ["skills", "stamp", "--bump", "minor", "--sha", b, "--root", tmp]);
         assert.equal(json(run(cli.path, ["skills", "state", "--root", tmp])).version, "1.1");
-        const reset = run(cli.path, ["skills", "stamp", "--bump", "initial", "--sha", "c", "--root", tmp]);
+        const reset = run(cli.path, ["skills", "stamp", "--bump", "initial", "--sha", c, "--root", tmp]);
         assert.equal(reset.code, 0, reset.stderr);
         assert.equal(json(reset).version, "1.0");
       });
@@ -276,6 +293,7 @@ for (const cli of CLIS) {
       it("a stamp without --bump never decreases an existing version (repo level and per skill)", () => {
         write("scribe.config.json", JSON.stringify({ project: "p", skills: { version: "1.30", last_update: "old" } }));
         const p = write(".claude/skills/auth/SKILL.md", marked("auth", "2.7"));
+        commits();
         const repo = run(cli.path, ["skills", "stamp", "--root", tmp]);
         const skill = run(cli.path, ["skills", "stamp", "auth", "--root", tmp]);
         assert.equal(repo.code, 1);
@@ -287,28 +305,29 @@ for (const cli of CLIS) {
 
     it("stamp <skill>: an unmarked skill gets the initial 1.0, a marked one needs --bump", () => {
       const p = write("apps/api/.claude/skills/job-queue/SKILL.md", unmarked("job-queue"));
-      const first = run(cli.path, ["skills", "stamp", "job-queue", "--sha", "s1", "--root", tmp]);
+      const [s1, s2, s3] = commits(3);
+      const first = run(cli.path, ["skills", "stamp", "job-queue", "--sha", s1, "--root", tmp]);
       assert.equal(first.code, 0, first.stderr);
-      assert.deepEqual(json(first), { stamped: p, version: "1.0", lastUpdate: "s1", written: true });
+      assert.deepEqual(json(first), { stamped: p, version: "1.0", lastUpdate: s1, written: true });
 
-      const noBump = run(cli.path, ["skills", "stamp", "job-queue", "--sha", "s2", "--root", tmp]);
+      const noBump = run(cli.path, ["skills", "stamp", "job-queue", "--sha", s2, "--root", tmp]);
       assert.equal(noBump.code, 1);
       assert.match(noBump.stderr, /--bump/);
 
-      const major = run(cli.path, ["skills", "stamp", "job-queue", "--bump", "major", "--sha", "s2", "--root", tmp]);
+      const major = run(cli.path, ["skills", "stamp", "job-queue", "--bump", "major", "--sha", s2, "--root", tmp]);
       assert.equal(json(major).version, "2.0");
       const list = json(run(cli.path, ["skills", "list", "--json", "--root", tmp]));
       assert.equal(list.skills[0].version, "2.0");
-      assert.equal(list.skills[0].lastUpdate, "s2");
+      assert.equal(list.skills[0].lastUpdate, s2);
 
       // The same values twice, addressed by directory path: the second must not touch the file.
       const dir = "apps/api/.claude/skills/job-queue";
       assert.equal(
-        json(run(cli.path, ["skills", "stamp", dir, "--bump", "initial", "--sha", "s3", "--root", tmp])).written,
+        json(run(cli.path, ["skills", "stamp", dir, "--bump", "initial", "--sha", s3, "--root", tmp])).written,
         true
       );
       const bytes = fs.readFileSync(p);
-      const again = run(cli.path, ["skills", "stamp", dir, "--bump", "initial", "--sha", "s3", "--root", tmp]);
+      const again = run(cli.path, ["skills", "stamp", dir, "--bump", "initial", "--sha", s3, "--root", tmp]);
       assert.equal(json(again).written, false);
       assert.ok(fs.readFileSync(p).equals(bytes));
     });
@@ -685,6 +704,7 @@ for (const cli of CLIS) {
     });
 
     it("stamp <skill> of something that does not exist exits 1", () => {
+      commits();
       const r = run(cli.path, ["skills", "stamp", "nope", "--root", tmp]);
       assert.equal(r.code, 1);
       assert.match(r.stderr, /no skill "nope"/);
@@ -714,6 +734,7 @@ for (const cli of CLIS) {
         mismatches: [{ concept: "auth", declared: "docs/auth/SKILL.md", found: ".claude/skills/auth/SKILL.md" }],
         unmarked: [{ concept: "plain", path: ".claude/skills/plain/SKILL.md" }],
         docsOnly: [{ id: "tf", path: "infra/.claude/skills/tf/SKILL.md" }],
+        badStamps: [],
       });
       assert.equal(run(cli.path, ["skills", "check", "--strict", "--root", tmp]).code, 1);
 
@@ -723,6 +744,48 @@ for (const cli of CLIS) {
       assert.equal(ok.code, 0);
       assert.match(ok.stdout, /^concept skills: ok\n/);
       assert.match(ok.stdout, /docs-only tf/);
+    });
+
+    it("check names a last-update that is empty or names no commit, in --json and text, and is not ok", () => {
+      const [head] = commits();
+      write(
+        "scribe.config.json",
+        JSON.stringify({
+          project: "p",
+          concepts: { auth: { globs: ["src/auth/**"] }, pay: { globs: ["src/pay/**"] }, ok: { globs: ["src/**"] } },
+          skills: { version: "1.0", last_update: "" },
+        })
+      );
+      write(".claude/skills/auth/SKILL.md", marked("auth", "1.0", ""));
+      write(".claude/skills/pay/SKILL.md", marked("pay", "1.0", "0123456789abcdef0123456789abcdef01234567"));
+      write(".claude/skills/ok/SKILL.md", marked("ok", "1.0", head));
+
+      const r = run(cli.path, ["skills", "check", "--json", "--root", tmp]);
+      assert.equal(r.code, 0, r.stderr);
+      const report = json(r);
+      assert.equal(report.ok, false);
+      assert.deepEqual(report.badStamps, [
+        { concept: "auth", path: ".claude/skills/auth/SKILL.md", reason: "empty" },
+        { concept: "pay", path: ".claude/skills/pay/SKILL.md", reason: "unresolvable" },
+        { concept: null, path: "scribe.config.json", reason: "empty" },
+      ]);
+
+      const text = run(cli.path, ["skills", "check", "--root", tmp]);
+      assert.equal(text.code, 0, text.stderr);
+      assert.match(text.stdout, /^concept skills: problems found\n/);
+      assert.match(
+        text.stdout,
+        /bad-stamp auth: \.claude\/skills\/auth\/SKILL\.md: its last-update is empty \(empty\)/
+      );
+      assert.match(
+        text.stdout,
+        /bad-stamp pay: \.claude\/skills\/pay\/SKILL\.md: its last-update does not resolve to a commit \(unresolvable\)/
+      );
+      assert.match(
+        text.stdout,
+        /bad-stamp \(repo-level\): scribe\.config\.json: the repo-level skills\.last_update is empty \(empty\)/
+      );
+      assert.equal(run(cli.path, ["skills", "check", "--strict", "--root", tmp]).code, 1);
     });
 
     it("status --json counts commits over the concept's globs", () => {

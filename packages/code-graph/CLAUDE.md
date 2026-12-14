@@ -262,6 +262,9 @@ write to stdout, which would crash a host process) and `extract.ts` / `catalog.t
 - `skills stamp` exits **9** (`EXIT_STAMP_NOT_WRITTEN`) when the SKILL.md write hits EROFS/EPERM/EACCES
   (`isWriteBlocked`): `planStamp` computes the result, the CLI prints the lines to apply by hand.
   `--print` forces that path with exit 0.
+- `skills stamp` exits **16** (`EXIT_STAMP_NO_COMMIT`, `stampCommit`) before any write, in every form, when no commit
+  resolves: no `--sha` and HEAD unreadable, or a `--sha` that is not hex and not a commit (`isCommitSha`). Refs like `HEAD~1` are refused.
+- `skills check` reports `badStamps` (`stampProblem`: `empty` or `unresolvable`; repo-level record as `concept: null`); any entry makes `ok` false.
 - `skills stamp <skill>` **warns, never refuses** on a blind stamp (`blindStampWarning`, `skills/report.ts`):
   mapped files changed since the previous `last-update`, SKILL.md unchanged in the window and in the working
   tree (staged or not). Stderr + `warning` in the JSON; `--reviewed` suppresses; exit 9 is unaffected.
