@@ -303,7 +303,10 @@ Pass `--reviewed` only after the comparison above, never by default. Edit the sk
 
 Exit 9 means the sandbox blocked a SKILL.md write: per blocked skill the output says `set exactly these
 lines in its metadata block:` (or, for an unmarked skill, `replace the metadata block (or add it to the
-frontmatter) with exactly:`) and the lines. Apply them with Edit, then re-run `cg skills status`.
+frontmatter) with exactly:`) and the lines. Apply them with Edit, then re-run `cg skills status`. If that
+Edit is refused too (for example auto mode in a worker session), do not retry it or find another route: put the
+printed lines in your report as "stamp left for the lander", skip the repo-level stamp (see "Never advance the record
+over a failure"), and leave that concept's `extract` and `apply` until the stamp is written.
 
 Never call a bare `skills stamp` without `--bump`: at repo level it refuses (exit 1) over an
 existing version; `--bump initial` would reset it to 1.0. Pass `--sha <session-start-commit>` if the session committed since it started.

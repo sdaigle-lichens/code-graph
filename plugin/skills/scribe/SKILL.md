@@ -112,7 +112,9 @@ or a write outside `.claude/`, `docs/` and `scribe.config.json`; never a commit.
 Never hand-edit a concept skill's `metadata.version` or `metadata.last-update`; `skills stamp` writes
 them. A stamp-only needs `skills status <skill>` read first and `--reviewed` only after comparing (see
 the update flows). Exception: on exit 9 (sandbox blocked the write) apply the printed lines with Edit,
-then re-run `skills status`.
+then re-run `skills status`. If that Edit is refused too (for example auto mode in a worker session), do
+not retry it or find another route: put the printed lines in your report as "stamp left for the lander",
+and leave that concept's `extract` and `apply` until the stamp is written.
 
 ## Reporting a gap
 

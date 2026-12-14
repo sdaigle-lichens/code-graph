@@ -117,7 +117,9 @@ never by default.
 
 Alone in its own Bash call. On exit 9 (sandbox blocked the write) the output says `set exactly these
 lines in its metadata block:` (unmarked skill: `replace the metadata block (or add it to the
-frontmatter) with exactly:`) and the lines; apply them with Edit, then re-run `cg skills status`. The repo-level record is **not** touched: the list did not change, only
+frontmatter) with exactly:`) and the lines; apply them with Edit, then re-run `cg skills status`. If that Edit is
+refused too (for example auto mode in a worker session), do not retry it or find another route: put the printed lines
+in your report as "stamp left for the lander", and leave step 8 until the stamp is written. The repo-level record is **not** touched: the list did not change, only
 one skill's depth.
 
 ### 8. Refresh the graph (skip with no tsconfig / no graph)
