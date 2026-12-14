@@ -1703,8 +1703,11 @@ var import_node_crypto3 = __toESM(require("node:crypto"), 1);
 var import_node_fs7 = __toESM(require("node:fs"), 1);
 var import_node_path7 = __toESM(require("node:path"), 1);
 var STAMP_DIR = ".stamps";
+function sha256(data) {
+  return import_node_crypto3.default.createHash("sha256").update(data).digest("hex");
+}
 function stampName(file, text) {
-  return `${import_node_path7.default.basename(file)}.${import_node_crypto3.default.createHash("sha256").update(text).digest("hex").slice(0, 20)}`;
+  return `${import_node_path7.default.basename(file)}.${sha256(text).slice(0, 20)}`;
 }
 function stampsOf(file) {
   const prefix = `${import_node_path7.default.basename(file)}.`;

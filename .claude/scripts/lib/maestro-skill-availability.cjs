@@ -122,6 +122,9 @@ function walkProjectSkillIds(root) {
 }
 
 // src/core/skill-availability.ts
+function isSandboxed(env = process.env) {
+  return env.SANDBOX_RUNTIME === "1";
+}
 function readJson(file) {
   try {
     return JSON.parse(import_node_fs3.default.readFileSync(file, "utf8"));
@@ -129,12 +132,15 @@ function readJson(file) {
     return null;
   }
 }
-function readJsonChecked(file, layer) {
+function readJsonChecked(file, layer, hiddenWhenMissing = false) {
   let text;
   try {
     text = import_node_fs3.default.readFileSync(file, "utf8");
   } catch (err) {
     const code = err?.code;
+    if (code === "ENOENT" && hiddenWhenMissing) {
+      return { json: null, unreadable: { file, reason: "ENOENT inside the sandbox", layer, hidden: true } };
+    }
     if (code === "ENOENT" || code === "ENOTDIR") return { json: null, unreadable: null };
     return { json: null, unreadable: { file, reason: code ?? "read error", layer } };
   }
@@ -158,7 +164,7 @@ function skillDirIds(skillsDir) {
     return [];
   }
 }
-function readSkillSettings(projectRoot, homeDir = import_node_os.default.homedir()) {
+function readSkillSettings(projectRoot, homeDir = import_node_os.default.homedir(), sandboxed = isSandboxed()) {
   const out = {
     plugins: /* @__PURE__ */ new Map(),
     skillOverrides: {},
@@ -172,7 +178,7 @@ function readSkillSettings(projectRoot, homeDir = import_node_os.default.homedir
     import_node_path3.default.join(projectRoot, ".claude", "settings.local.json")
   ];
   for (const [layer, file] of files.entries()) {
-    const { json, unreadable } = readJsonChecked(file, layer);
+    const { json, unreadable } = readJsonChecked(file, layer, sandboxed && layer === 0);
     if (unreadable) out.unreadable.push(unreadable);
     if (!isObject(json)) continue;
     if (isObject(json.enabledPlugins)) {
@@ -195,32 +201,39 @@ function readSkillSettings(projectRoot, homeDir = import_node_os.default.homedir
 function namesWhere(plugins, on) {
   return Array.from(plugins, ([name, v]) => v === on ? name : "").filter(Boolean);
 }
-function readInstalledPluginSkills(homeDir) {
-  const out = {};
+function readInstalledPlugins(homeDir) {
+  const skills = {};
+  const userScope = /* @__PURE__ */ new Set();
   const json = readJson(import_node_path3.default.join(homeDir, ".claude", "plugins", "installed_plugins.json"));
-  if (!isObject(json) || !isObject(json.plugins)) return out;
+  if (!isObject(json) || !isObject(json.plugins)) return { skills, userScope: [] };
   for (const [key, installs] of Object.entries(json.plugins)) {
     if (!Array.isArray(installs)) continue;
     const name = pluginName(key);
     for (const install of installs) {
-      if (!isObject(install) || typeof install.installPath !== "string") continue;
-      out[name] = Array.from(/* @__PURE__ */ new Set([...out[name] ?? [], ...skillDirIds(import_node_path3.default.join(install.installPath, "skills"))]));
+      if (!isObject(install)) continue;
+      if (install.scope === "user") userScope.add(name);
+      if (typeof install.installPath !== "string") continue;
+      skills[name] = Array.from(
+        /* @__PURE__ */ new Set([...skills[name] ?? [], ...skillDirIds(import_node_path3.default.join(install.installPath, "skills"))])
+      );
     }
   }
-  return out;
+  return { skills, userScope: Array.from(userScope) };
 }
-function readSkillSources(projectRoot, homeDir = import_node_os.default.homedir()) {
-  const settings = readSkillSettings(projectRoot, homeDir);
+function readSkillSources(projectRoot, homeDir = import_node_os.default.homedir(), sandboxed = isSandboxed()) {
+  const settings = readSkillSettings(projectRoot, homeDir, sandboxed);
+  const installed = readInstalledPlugins(homeDir);
   return {
     projectSkillIds: walkProjectSkillIds(projectRoot).map((e) => e.id),
     userSkillIds: skillDirIds(import_node_path3.default.join(homeDir, ".claude", "skills")),
     enabledPlugins: namesWhere(settings.plugins, true),
-    installedPluginSkills: readInstalledPluginSkills(homeDir),
+    installedPluginSkills: installed.skills,
     disabledPlugins: namesWhere(settings.plugins, false),
     skillOverrides: settings.skillOverrides,
     disableBundledSkills: settings.disableBundledSkills,
     unreadableSettings: settings.unreadable,
-    pluginSettingLayer: settings.pluginLayer
+    pluginSettingLayer: settings.pluginLayer,
+    userScopePlugins: installed.userScope
   };
 }
 var CLAUDE_CODE_BUNDLED_SKILLS = [
@@ -251,11 +264,17 @@ function whyUnavailable(sources, id) {
   return isUnconfirmed(sources, id, reason) ? null : reason;
 }
 function isUnconfirmed(sources, id, reason) {
-  if (reason !== "plugin-not-enabled" && reason !== "plugin-not-installed") return false;
+  return doubtingFiles(sources, id, reason).length > 0;
+}
+function doubtingFiles(sources, id, reason) {
+  if (reason !== "plugin-not-enabled" && reason !== "plugin-not-installed") return [];
   const colon = id.indexOf(":");
-  if (colon <= 0) return false;
-  const setAt = sources.pluginSettingLayer[id.slice(0, colon)] ?? -1;
-  return sources.unreadableSettings.some((u) => u.layer > setAt);
+  if (colon <= 0) return [];
+  const plugin = id.slice(0, colon);
+  const setAt = sources.pluginSettingLayer[plugin] ?? -1;
+  return sources.unreadableSettings.filter(
+    (u) => u.layer > setAt && (!u.hidden || sources.userScopePlugins.includes(plugin))
+  );
 }
 function whyUnavailableRaw(sources, id) {
   const colon = id.indexOf(":");
@@ -293,9 +312,13 @@ function seedSkillsFor(projectRoot, homeDir) {
   const found = firstAvailableSkill(readSkillSources(projectRoot, homeDir), DESIGN_CHECK_CANDIDATES);
   return found ? { designCheck: found } : {};
 }
-function unconfirmedNote(files, ids) {
+function unconfirmedNote(files, ids, recheckCommand) {
   const named = files.map((u) => `${u.file} (${u.reason})`).join(", ");
-  return `Cannot confirm, settings unreadable: ${named}. These plugin skills may be enabled there, so they are not reported as dangling: ${ids.join(", ")}.`;
+  const note = `Cannot confirm, settings unreadable: ${named}. These plugin skills may be enabled there, so they are not reported as dangling: ${ids.join(", ")}.`;
+  const hidden = files.find((u) => u.hidden);
+  if (!hidden) return note;
+  const command = recheckCommand ?? `cat "${hidden.file}"`;
+  return `${note} The sandbox hides ${hidden.file}. To check for certain, run outside the sandbox: ! ${command}`;
 }
 function strings(v) {
   return Array.isArray(v) ? v.filter((x) => typeof x === "string" && x.trim() !== "").map((x) => x.trim()) : [];
@@ -360,15 +383,19 @@ function missingListsSuggestions(cfg) {
     "This project's maestro.json has no start_skills, so /maestro and /to-maestro-tasks run no start skills. Re-install Maestro (/maestro-install, or Update on the app's /maestro page) to write the defaults, then adjust them on the /maestro page."
   ];
 }
-function findStaleSkillRefs(projectRoot, cfg, homeDir) {
-  const sources = readSkillSources(projectRoot, homeDir);
+function findStaleSkillRefs(projectRoot, cfg, homeDir, options = {}) {
+  const sources = readSkillSources(projectRoot, homeDir, options.sandboxed ?? isSandboxed());
   const dangling = [];
   const unconfirmed = [];
+  const doubting = /* @__PURE__ */ new Set();
   for (const [id, where] of collectSkillRefs(cfg)) {
     const reason = whyUnavailableRaw(sources, id);
     if (!reason) continue;
-    if (isUnconfirmed(sources, id, reason)) unconfirmed.push({ id, where });
-    else dangling.push({ id, reason, where });
+    const files = doubtingFiles(sources, id, reason);
+    if (files.length > 0) {
+      unconfirmed.push({ id, where });
+      for (const f of files) doubting.add(f);
+    } else dangling.push({ id, reason, where });
   }
   const suggestions = dangling.map((d) => {
     const used = d.where.join(", ");
@@ -394,8 +421,9 @@ function findStaleSkillRefs(projectRoot, cfg, homeDir) {
   if (unconfirmed.length > 0) {
     report.unconfirmed = unconfirmed;
     report.unconfirmedNote = unconfirmedNote(
-      sources.unreadableSettings,
-      unconfirmed.map((u) => u.id)
+      sources.unreadableSettings.filter((u) => doubting.has(u)),
+      unconfirmed.map((u) => u.id),
+      options.recheckCommand
     );
   }
   return report;
