@@ -110,12 +110,12 @@
     {
       "name": "haiku-subagents-with-graph-106",
       "task": "106-keep-concept-skill-descriptions-at-300-characters-or-less.md",
-      "pane": "wC:pC",
       "added_at": "2026-12-14T21:10:02.322Z",
       "runtime": "host",
       "manager_approval": false,
       "approvals_in_manager": true,
-      "code_mode": false
+      "code_mode": false,
+      "finished_at": "2026-12-14T22:21:36.942Z"
     },
     {
       "name": "haiku-subagents-with-graph-107",
