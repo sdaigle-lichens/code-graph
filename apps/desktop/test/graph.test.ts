@@ -69,7 +69,7 @@ const truth = (() => {
       return this.liveBy[concept] ?? 0;
     },
   };
-  for (const c of ["code-graph-search", "scribe-pipeline", "concept-skills-layer"]) {
+  for (const c of ["code-graph-search", "scribe-pipeline", "concept-skills-layer", "plugin-skills"]) {
     t.liveBy[c] = one("SELECT count(*) AS c FROM vertices WHERE concept=? AND status='live'", c);
     t.archivedBy[c] = one("SELECT count(*) AS c FROM vertices WHERE concept=? AND status<>'live'", c);
     t.docBy[c] = one("SELECT count(*) AS c FROM docs WHERE concept=?", c) > 0;
@@ -97,8 +97,8 @@ describe("status against a copy of this repo's own graph", () => {
   });
 
   it("lists all concepts with real counts, including the one with no concepts row and the docs-only one", () => {
-    // This repo has no docs-only concept since concept-skills-layer got code globs (0.3.69), so the copy
-    // gets one of its own: a config entry and a skill doc in the store, no vertices (what apply writes).
+    // The repo's own docs-only concept (plugin-skills, since task 103) is checked against the source store;
+    // the copy also gets a never-extracted one of its own: a config entry and a skill doc, no vertices.
     const d = projectCopy();
     const cfgPath = path.join(d, "scribe.config.json");
     const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
@@ -123,8 +123,11 @@ describe("status against a copy of this repo's own graph", () => {
       "code-graph-search",
       "concept-skills-layer",
       "docs-only-fixture",
+      "plugin-skills",
       "scribe-pipeline",
     ]);
+    expect(by["plugin-skills"]!.liveVertices).toBe(truth.live("plugin-skills"));
+    expect(by["plugin-skills"]!.hasSkillDoc).toBe(truth.docBy["plugin-skills"]);
     expect(by["docs-only-fixture"]!.liveVertices).toBe(0);
     expect(by["docs-only-fixture"]!.hasSkillDoc).toBe(true);
     expect(by["docs-only-fixture"]!.badges.neverExtracted).toBe(true);
@@ -264,9 +267,9 @@ describe("delete concept", () => {
     expect(r.stage).toBe("deleted");
     if (r.stage === "deleted") expect(r.archivedVertices).toBe(truth.live("scribe-pipeline"));
     const cfg = JSON.parse(fs.readFileSync(path.join(d, "scribe.config.json"), "utf8"));
-    expect(Object.keys(cfg.concepts)).toEqual(["code-graph-search", "concept-skills-layer"]);
+    expect(Object.keys(cfg.concepts)).toEqual(["code-graph-search", "concept-skills-layer", "plugin-skills"]);
     const list = listConcepts(d).concepts;
-    expect(list.map((c) => c.name)).toEqual(["code-graph-search", "concept-skills-layer"]);
+    expect(list.map((c) => c.name)).toEqual(["code-graph-search", "concept-skills-layer", "plugin-skills"]);
     expect(graphStatus(d).store.counts?.vertices).toBe(truth.vertices - truth.live("scribe-pipeline"));
     // Rows are archived, not hard-deleted.
     closeAllStores();

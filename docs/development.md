@@ -182,11 +182,12 @@ in-process through the library surface above.
 ## This repo's own graph
 
 code-graph dogfoods itself: `scribe.config.json` at the root declares three concepts over its own
-source (`code-graph-search`, `scribe-pipeline`, `concept-skills-layer`), and
-`eval/tasks.code-graph.json` is the Layer-A gate.
+source (`code-graph-search`, `scribe-pipeline`, `concept-skills-layer`) and one docs-only concept over the
+plugin's skill flows (`plugin-skills`, `plugin/skills/**/*.md`), and `eval/tasks.code-graph.json` is the
+Layer-A gate.
 
 ```sh
-just regraph   # extract + apply all three concepts, then run the eval gate (expects 7/7)
+just regraph   # extract + apply all four concepts, then run the eval gate (expects 8/8)
 ```
 
 Run that after anything that changes the body text of a graphed function — including a

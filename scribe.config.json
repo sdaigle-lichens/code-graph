@@ -22,11 +22,17 @@
         "packages/code-graph/src/scribe/**/*.ts"
       ],
       "skill": ".claude/skills/scribe-pipeline/SKILL.md"
+    },
+    "plugin-skills": {
+      "globs": [
+        "plugin/skills/**/*.md"
+      ],
+      "skill": ".claude/skills/plugin-skills/SKILL.md"
     }
   },
   "skills": {
-    "version": "1.19",
-    "last_update": "ff7cfa5817b2f2f101f14101ee4a183a34e705fc",
+    "version": "1.21",
+    "last_update": "e0c4fbabca13cc36cc30a4ce9e3ecf8b04bc1777",
     "agents": [
       "backend",
       "frontend",

@@ -169,6 +169,8 @@ regraph: dist-fresh
     node packages/code-graph/dist/cli.js apply scribe-pipeline
     node packages/code-graph/dist/cli.js extract concept-skills-layer
     node packages/code-graph/dist/cli.js apply concept-skills-layer
+    node packages/code-graph/dist/cli.js extract plugin-skills
+    node packages/code-graph/dist/cli.js apply plugin-skills
     just eval
 
 # Run Layer-A eval harness from the pilot dir instead
