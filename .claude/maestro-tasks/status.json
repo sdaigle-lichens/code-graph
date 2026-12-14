@@ -721,15 +721,35 @@
     }
   },
   "104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md": {
-    "status": "ready",
+    "status": "done",
     "blockedBy": [],
-    "epic": "haiku-subagents-with-graph"
+    "epic": "haiku-subagents-with-graph",
+    "unmerged": true
   },
   "105-keep-concept-skill-skill-md-files-to-a-3-000-token-map-that-stays-searchable-with-its-sub-concepts.md": {
     "status": "blocked",
     "blockedBy": [
+      "104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md",
+      "106-keep-concept-skill-descriptions-at-300-characters-or-less.md",
+      "107-rerun-the-thin-concept-skill-bench-on-sonnet.md"
+    ],
+    "epic": "haiku-subagents-with-graph"
+  },
+  "106-keep-concept-skill-descriptions-at-300-characters-or-less.md": {
+    "status": "ready",
+    "blockedBy": [],
+    "epic": "haiku-subagents-with-graph"
+  },
+  "107-rerun-the-thin-concept-skill-bench-on-sonnet.md": {
+    "status": "blocked",
+    "blockedBy": [
       "104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md"
     ],
+    "epic": "haiku-subagents-with-graph"
+  },
+  "108-bring-the-scribe-skill-md-back-under-its-9-kb-limit.md": {
+    "status": "ready",
+    "blockedBy": [],
     "epic": "haiku-subagents-with-graph"
   }
 }

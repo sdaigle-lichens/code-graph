@@ -5,7 +5,7 @@ criterion below is met.
 
 ## What to build
 
-Gate: start only after the user has accepted a positive verdict from the bench task this one is blocked by (thin skills keep Haiku's pass rate at a lower cost). If the verdict is negative, this task is closed without work.
+Gate: start only after the user has accepted a positive verdict from the Sonnet rerun of the thin-skill bench (task 107). The Haiku verdict (task 104) was "not worth building" on the saving, so it does not open this gate; the user chose to wait for the Sonnet one. If the Sonnet verdict is negative too, this task is closed without work. The concept-skill description limit (task 106) lands first: both change the same skill flows and `skills check`.
 
 Build option A: a concept skill's SKILL.md stays a short map (what the concept is, the invariants and traps a change must not break, one line per sub-concept saying when to read it), and the detail lives in sub-concepts/*.md that a session reads only when needed. The budget is 3,000 tokens, estimated as chars / 4; cleanup aims for about 2,000 so the next small update does not trip it. This needs code changes in packages/code-graph (scribe and skills), Markdown changes in the plugin skill flows and in this repo's own concept skills, tests, a version bump and a bundle regenerate.
 
@@ -17,7 +17,7 @@ Build option A: a concept skill's SKILL.md stays a short map (what the concept i
 
 ## Acceptance criteria
 
-- [ ] Not started unless the user has accepted a positive verdict from the bench task; if the verdict is negative, the task is closed with a note naming that verdict
+- [ ] Not started unless the user has accepted a positive verdict from the Sonnet bench task (107); if that verdict is negative, the task is closed with a note naming it
 - [ ] After extract + apply, a search for a term that appears only in a concept's sub-concepts/*.md returns that concept; a unit test pins it
 - [ ] Editing only a sub-concepts/*.md file makes that concept count as changed for refresh-skills and just store-fresh; a unit test pins it
 - [ ] `skills check` lists `oversized: <concept> <tokens>` for a SKILL.md body over 3,000 tokens (chars / 4), not for one at exactly 3,000, sets ok false, and `--strict` exits 1; unit tests cover the boundary and the JSON field
@@ -41,3 +41,5 @@ Build option A: a concept skill's SKILL.md stays a short map (what the concept i
 ## Blocked by
 
 - `104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md`
+- `106-keep-concept-skill-descriptions-at-300-characters-or-less.md`
+- `107-rerun-the-thin-concept-skill-bench-on-sonnet.md`
