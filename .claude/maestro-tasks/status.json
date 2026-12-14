@@ -695,7 +695,12 @@
   },
   "101-refuse-a-skills-stamp-when-head-cannot-be-resolved-and-make-an-empty-or-unresolvable-last-update-show-up-in-skills-check-and-the-stop-hook.md": {
     "status": "done",
-    "blockedBy": []
+    "blockedBy": [],
+    "landing": {
+      "result": "merged",
+      "sha": "2d662c5160a58bf054e9dcfb67c3673912737f51",
+      "at": "2026-12-14T01:21:29.751Z"
+    }
   },
   "102-notice-when-a-docs-only-concept-s-globs-start-matching-code-record-source-hashes-for-docs-only-extracts-so-skills-status-and-just-store-fresh-see-the-new-files.md": {
     "status": "ready",
