@@ -40,7 +40,7 @@ The store is `<configRoot>/scribe-output/graph.db` (gitignored; override with `d
 - `just eval` / `just eval-as-is` then run `just store-fresh` (`packages/code-graph/scripts/ensure-store.mjs`, node
   only, sandbox-safe): when `graph.db` is missing, empty, lacks a concept of `scribe.config.json` (a fresh worktree:
   the store is gitignored) or holds a concept **behind the code** (source hashes differ from its `.ast.json`
-  `meta.files`, no usable `.ast.json`, the store lags the `.ast.json` (the `unextracted.ts` check), or its SKILL.md differs from the
+  `meta.files` (docs-only concepts too, whose globs may now match code), no usable `.ast.json`, the store lags the `.ast.json` (the `unextracted.ts` check), or its SKILL.md differs from the
   body last applied: `changedSkillsIn`, the comparison `refresh-skills` uses, code or docs-only concept) it runs `extract` +
   `apply --defer-renames` for those concepts only; its `store:` line names each and why, then `store: built just now
   from <root> (...)`. A current concept is never rebuilt (no enriched-file rewrite). A failed build, or a rebuild that

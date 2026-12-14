@@ -110,6 +110,57 @@ describe("ensure-store.mjs", () => {
     assert.ok(fs.readFileSync(file).equals(before));
   });
 
+  it("a docs-only concept whose globs now match code is behind, naming the new files, and is rebuilt", () => {
+    writeConfig(["a", "d"]);
+    writeStore(["a"], ["d"]);
+    fs.mkdirSync(path.join(root, "src"), { recursive: true });
+    fs.writeFileSync(path.join(root, "src", "d.ts"), "export const d = 1;\n");
+    fs.writeFileSync(path.join(root, "README.md"), "docs\n");
+    // Still no code under its globs: current.
+    const cfg = { project: "t", concepts: { a: { globs: [] }, d: { globs: ["*.md"] } } };
+    fs.writeFileSync(path.join(root, "scribe.config.json"), JSON.stringify(cfg));
+    const current = run(["--check"]);
+    assert.equal(current.status, 0, current.stderr);
+    // The globs now match a TypeScript file.
+    cfg.concepts.d.globs = ["*.md", "src/**/*.ts"];
+    fs.writeFileSync(path.join(root, "scribe.config.json"), JSON.stringify(cfg));
+    const check = run(["--check"]);
+    assert.equal(check.status, 1);
+    assert.match(check.stderr, /store: d: code changed since its last extract \(src\/d\.ts new\); would build d$/m);
+    const r = run();
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(
+      r.stdout,
+      /d: code changed since its last extract \(src\/d\.ts new\); rebuilding 1 concept\(s\) \(d\)/
+    );
+    assert.deepEqual(calls(), [`--root ${root} extract d`, `--root ${root} apply --defer-renames d`]);
+  });
+
+  it("an old docs-only .ast.json without meta.files reads as behind (extract again)", () => {
+    writeConfig(["a", "d"]);
+    writeStore(["a"], ["d"]);
+    fs.writeFileSync(
+      path.join(root, "scribe-output", "d.ast.json"),
+      JSON.stringify({ concept: "d", vertices: [], edges: [], meta: { extractor_version: "code-graph@0.3.1" } })
+    );
+    const r = run(["--check"]);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /store: d: its \.ast\.json records no source hashes \(extract again\); would build d$/m);
+    assert.doesNotMatch(r.stderr, /\ba: /, "the current concept is not named");
+  });
+
+  it("a docs-only .ast.json whose meta.files is an array reads as records no source hashes", () => {
+    writeConfig(["a", "d"]);
+    writeStore(["a"], ["d"]);
+    fs.writeFileSync(
+      path.join(root, "scribe-output", "d.ast.json"),
+      JSON.stringify({ concept: "d", vertices: [], edges: [], meta: { files: [] } })
+    );
+    const r = run(["--check"]);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /store: d: its \.ast\.json records no source hashes \(extract again\); would build d$/m);
+  });
+
   it("does not count archived vertices as present", () => {
     writeConfig(["a"]);
     const file = writeStore([]);

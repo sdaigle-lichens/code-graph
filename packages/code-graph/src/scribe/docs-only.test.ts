@@ -173,6 +173,100 @@ describe("docs-only extract / apply / search", () => {
   });
 });
 
+describe("docs-only extract records meta.files", () => {
+  const astPath = () => path.join(tmp, "scribe-output/guide.ast.json");
+
+  it("writes meta.files = {} when no code file matches, and a re-extract leaves the file byte-identical", () => {
+    config();
+    write("docs/SKILL.md", SKILL);
+    write("docs/a.md", "x");
+    write("src/other.ts", "export const x = 1;\n"); // outside the globs: not recorded
+    assert.equal(run(["extract", "guide"]).code, 0);
+    const first = fs.readFileSync(astPath());
+    assert.deepEqual(JSON.parse(first.toString("utf8")).meta.files, {});
+    const again = run(["extract", "guide"]);
+    assert.equal(again.code, 0, again.stderr);
+    assert.ok(fs.readFileSync(astPath()).equals(first), "unchanged input: byte-identical .ast.json");
+  });
+
+  it("records the code files its globs match (no tsconfig: still docs-only), the same scan as a code extract", () => {
+    write(
+      "scribe.config.json",
+      JSON.stringify({ project: "p", concepts: { guide: { globs: ["src/**"], skill: "docs/SKILL.md" } } })
+    );
+    write("docs/SKILL.md", SKILL);
+    write("src/a.ts", "export const a = 1;\n");
+    write("src/logo.svg", "<svg/>");
+    const ex = run(["extract", "guide"]);
+    assert.equal(ex.code, 0, ex.stderr);
+    assert.match(ex.stderr, /docs-only/);
+    const files = JSON.parse(fs.readFileSync(astPath(), "utf8")).meta.files;
+    assert.deepEqual(Object.keys(files), ["src/a.ts"]);
+    assert.match(files["src/a.ts"], /^sha256:[0-9a-f]{64}$/);
+  });
+
+  it("a pre-change .ast.json without meta.files gains it once, keeping extractor_version and extracted_at", () => {
+    config();
+    write("docs/SKILL.md", SKILL);
+    assert.equal(run(["extract", "guide"]).code, 0);
+    const ast = JSON.parse(fs.readFileSync(astPath(), "utf8"));
+    const oldMeta = { extractor_version: "code-graph@0.3.1", extracted_at: "2020-01-01T00:00:00.000Z" };
+    fs.writeFileSync(astPath(), JSON.stringify({ ...ast, meta: oldMeta }, null, 2));
+    assert.equal(run(["extract", "guide"]).code, 0);
+    const rewritten = fs.readFileSync(astPath());
+    assert.deepEqual(JSON.parse(rewritten.toString("utf8")).meta, { ...oldMeta, files: {} });
+    assert.equal(run(["extract", "guide"]).code, 0);
+    assert.ok(fs.readFileSync(astPath()).equals(rewritten), "then stable");
+  });
+
+  it("skills status, drift and apply --dry-run report files a formerly docs-only concept's globs now match", () => {
+    git("init", "-q");
+    config();
+    write("docs/SKILL.md", SKILL);
+    write("docs/a.md", "x");
+    git("add", "-A");
+    git("commit", "-q", "-m", "one");
+    assert.equal(run(["extract", "guide"]).code, 0);
+    run(["bootstrap"]);
+    assert.equal(run(["apply", "guide"]).code, 0);
+
+    const status = () => {
+      const r = run(["skills", "status", "--json", "--root", tmp]);
+      assert.equal(r.code, 0, r.stderr);
+      return JSON.parse(r.stdout).concepts.find((c: any) => c.concept === "guide");
+    };
+    assert.deepEqual(status().unextracted, { changed: 0, new: 0, removed: 0, files: [] }, "docs-only, nothing matches");
+    assert.doesNotMatch(run(["skills", "status", "--root", tmp]).stdout, /unextracted/);
+
+    // The globs now match TypeScript files.
+    write("src/a.ts", "export function alpha(): number {\n  return 1;\n}\n");
+    write("src/b.tsx", "export const b = 2;\n");
+    write(
+      "scribe.config.json",
+      JSON.stringify({
+        project: "p",
+        concepts: { guide: { globs: ["docs/**/*.md", "src/**/*.{ts,tsx}"], skill: "docs/SKILL.md" } },
+      })
+    );
+    const u = status().unextracted;
+    assert.equal(u.new, 2);
+    assert.deepEqual(u.files, [
+      { path: "src/a.ts", kind: "new" },
+      { path: "src/b.tsx", kind: "new" },
+    ]);
+    assert.match(run(["skills", "status", "--root", tmp]).stdout, /unextracted: 0 changed, 2 new, 0 removed file\(s\)/);
+
+    for (const args of [
+      ["drift", "guide", "--json"],
+      ["apply", "guide", "--dry-run", "--json"],
+    ]) {
+      const r = run(args);
+      assert.equal(r.code, 0, r.stderr);
+      assert.equal(JSON.parse(r.stdout.trim()).unextracted.new, 2, args.join(" "));
+    }
+  });
+});
+
 describe("drift --json / apply --dry-run --json", () => {
   const SHAPE = ["changed", "concept", "doc", "missing", "new", "renameCandidates", "stale", "unextracted"];
 

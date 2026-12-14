@@ -169,6 +169,8 @@ write to stdout, which would crash a host process) and `extract.ts` / `catalog.t
   changed, N new, N removed file(s)`) and `drift`/`apply --dry-run` (`unextracted` in `--json`) rescan
   and diff; counts are **files**, separate from vertex `changed`. Null/absent for an ast.json from
   before 0.3.17: the first `extract` rewrites each committed ast.json once to add `meta.files`.
+  A docs-only `extract` (`extractDocsOnly`) records `meta.files` too (`{}` when no code file matches;
+  0.3.71), so `store-fresh` rebuilds a docs-only concept whose globs start matching code and names the new files.
   `meta.files` moves with the source while `extracted_at`/`extractor_version` keep the byte-stability
   rule. The module imports only fs/crypto/minimatch; `skills/unextracted-imports.test.ts` guards that
   the `skills status` import graph never reaches typescript, ts-morph or node:sqlite.
