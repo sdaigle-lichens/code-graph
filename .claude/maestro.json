@@ -1180,6 +1180,42 @@
             "x": -110,
             "y": 0
           }
+        },
+        {
+          "from": "frontend",
+          "to": "reviewer",
+          "kind": "condition",
+          "label": "a fix asked for after the review (by reviewer, refactor or scribe) is done: re-review",
+          "sourceHandle": "left",
+          "targetHandle": "top",
+          "label_offset": {
+            "x": -110,
+            "y": 0
+          }
+        },
+        {
+          "from": "frontend",
+          "to": "test",
+          "kind": "condition",
+          "label": "PARTIAL: a test file or test run the frontend could not write or make",
+          "sourceHandle": "right",
+          "targetHandle": "top",
+          "label_offset": {
+            "x": 110,
+            "y": -160
+          }
+        },
+        {
+          "from": "scribe",
+          "to": "frontend",
+          "kind": "condition",
+          "label": "PARTIAL: a code change or published plugin doc the scribe may not make",
+          "sourceHandle": "right",
+          "targetHandle": "top",
+          "label_offset": {
+            "x": 110,
+            "y": 80
+          }
         }
       ]
     },
@@ -1375,6 +1411,42 @@
             "x": -110,
             "y": 0
           }
+        },
+        {
+          "from": "backend",
+          "to": "reviewer",
+          "kind": "condition",
+          "label": "a fix asked for after the review (by reviewer, refactor or scribe) is done: re-review",
+          "sourceHandle": "left",
+          "targetHandle": "top",
+          "label_offset": {
+            "x": -110,
+            "y": 0
+          }
+        },
+        {
+          "from": "backend",
+          "to": "test",
+          "kind": "condition",
+          "label": "PARTIAL: a test file or test run the backend could not write or make",
+          "sourceHandle": "right",
+          "targetHandle": "top",
+          "label_offset": {
+            "x": 110,
+            "y": -40
+          }
+        },
+        {
+          "from": "scribe",
+          "to": "backend",
+          "kind": "condition",
+          "label": "PARTIAL: a code change or published plugin doc the scribe may not make",
+          "sourceHandle": "right",
+          "targetHandle": "top",
+          "label_offset": {
+            "x": 110,
+            "y": 80
+          }
         }
       ]
     }
@@ -1384,7 +1456,7 @@
     "backend",
     "frontend"
   ],
-  "runtimeVersion": "0.16.71",
+  "runtimeVersion": "0.16.74",
   "reports": {
     "backend": {
       "id": "backend",

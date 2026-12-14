@@ -2199,12 +2199,34 @@ function dependencyStatus(dir) {
   const command = detection.kind === "detected" ? installCommand(detection.manager, dir) : null;
   return { state: "missing", detection, command };
 }
-function missingDependenciesNotice(dir) {
+function sandboxedPnpmInstallCommand(dir) {
+  return `XDG_RUNTIME_DIR=$TMPDIR ELECTRON_SKIP_BINARY_DOWNLOAD=1 pnpm --dir ${JSON.stringify(dir)} install --frozen-lockfile --store-dir "$GUARDRAILS_PNPM_STORE" --config.side-effects-cache-readonly=true`;
+}
+function isLinkedWorktree2(dir) {
+  try {
+    return import_node_fs12.default.statSync(import_node_path10.default.join(dir, ".git")).isFile();
+  } catch {
+    return false;
+  }
+}
+function sandboxedInstallApplies(dir, detection) {
+  return !!process.env.GUARDRAILS_PNPM_STORE && process.env.MAESTRO_WORKER_RUNTIME !== "docker" && detection.kind === "detected" && detection.manager === "pnpm" && isLinkedWorktree2(dir);
+}
+function missingDependenciesNotice(dir, reader = "session") {
   const status = dependencyStatus(dir);
   if (status.state !== "missing") return null;
   const head = `STOP: the worktree ${dir} has no installed dependencies (no node_modules), so tests, lint and builds cannot run there. Do NOT dispatch @test or @reviewer, and do NOT report the task as tested, until it is installed. `;
   const tail = " Installing is the user's step (package installs cannot run in the agent sandbox). Then re-run this same command to confirm.\n";
   const { detection, command } = status;
+  if (command && detection.kind === "detected" && sandboxedInstallApplies(dir, detection)) {
+    const who = reader === "worker-worktree" ? `You are preparing a host worker: run it yourself only if your own sandbox can write ${dir} (the sibling task worktree <repo>-task-NNN); if it cannot, do not run it, and ask the user to run the \`!\` command below instead. ` : "";
+    return `${head}This project opts in with GUARDRAILS_PNPM_STORE (pnpm, from ${detection.lockfile}). ${who}Run this command yourself, once, alone in the call (nothing chained before or after it), with a 10-minute timeout (600000 ms), and install in no other way:
+  ${sandboxedPnpmInstallCommand(dir)}
+ On exit 0, re-run this same Maestro command to confirm no STOP: remains. A non-zero exit means NOT installed, even if the STOP: is gone: do not retry, and ask the user to run this:
+  ! ${command}
+ Then re-run this same Maestro command to confirm.
+`;
+  }
   if (command && detection.kind === "detected") {
     return `${head}Ask the user to run this (${detection.manager}, from ${detection.lockfile}):
   ! ${command}

@@ -34,9 +34,12 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 var maestro_skill_availability_exports = {};
 __export(maestro_skill_availability_exports, {
   findStaleSkillRefs: () => findStaleSkillRefs,
+  isSandboxed: () => isSandboxed,
   planPrLanding: () => planPrLanding,
   readSkillSources: () => readSkillSources,
   seedSkillsFor: () => seedSkillsFor,
+  userConfigDirs: () => userConfigDirs,
+  userSettingsFiles: () => userSettingsFiles,
   whyUnavailable: () => whyUnavailable
 });
 module.exports = __toCommonJS(maestro_skill_availability_exports);
@@ -483,11 +486,29 @@ function planPrLanding(input) {
   }
   return { ok: true, prSkill: input.prSkill, base, args: `base: ${base}` };
 }
+
+// src/core/user-settings-files.ts
+var import_node_os2 = __toESM(require("node:os"), 1);
+var import_node_path6 = __toESM(require("node:path"), 1);
+function userConfigDirs(env = process.env) {
+  const home = env.HOME || import_node_os2.default.homedir();
+  const raw = env.CLAUDE_CONFIG_DIR;
+  const configDir = raw ? import_node_path6.default.resolve(raw.replace(/^~(?=$|\/)/, home)) : import_node_path6.default.join(home, ".claude");
+  return { home, configDir, userDirs: [.../* @__PURE__ */ new Set([import_node_path6.default.join(home, ".claude"), configDir])] };
+}
+function userSettingsFiles(env = process.env) {
+  return userConfigDirs(env).userDirs.flatMap(
+    (d) => ["settings.json", "settings.local.json"].map((f) => import_node_path6.default.join(d, f))
+  );
+}
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   findStaleSkillRefs,
+  isSandboxed,
   planPrLanding,
   readSkillSources,
   seedSkillsFor,
+  userConfigDirs,
+  userSettingsFiles,
   whyUnavailable
 });

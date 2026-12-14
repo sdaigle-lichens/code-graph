@@ -40,6 +40,9 @@
 //       `run` records the worker's runtime and approval settings in its epic's worker record before starting.
 //       `176`: the image carries every plugin the host session has enabled, user scope included, and
 //       `run` checks that (a shell probe in the image) and refuses an image missing one, naming it.
+//       `309`: inside the Bash sandbox, while ~/.claude/settings.json is hidden (see
+//       `maestro-task-status.cjs user-settings`), `image`, `--print-tag` and `run` refuse with the exact
+//       `!` command to run on the host, and `prune` treats the current tag as unknown and removes no image.
 
 const fs = require("fs");
 const os = require("os");
@@ -186,7 +189,50 @@ function workerImageOf(root) {
   }
 }
 
+// `309`: whether the sandbox hides the user settings file whose `enabledPlugins` feed the image tag
+// (`~/.claude/settings.json`, read by `gatherImageSpec`). Outside the sandbox it never is. Inside, the
+// per-file rule is `maestro-task-status.cjs user-settings`'s (a missing file is absent only when the main
+// checkout's local settings let the sandbox read it); when that cannot be asked, the file counts as hidden.
+function userSettingsHidden() {
+  let sandboxed = false;
+  try {
+    sandboxed = require("./lib/maestro-skill-availability.cjs").isSandboxed();
+  } catch {
+    sandboxed = false;
+  }
+  if (!sandboxed) return false;
+  const file = path.join(os.homedir(), ".claude", "settings.json");
+  const r = spawnSync(process.execPath, [path.join(__dirname, "maestro-task-status.cjs"), "user-settings"], {
+    cwd: root,
+    env: { ...process.env, CLAUDE_PROJECT_DIR: root },
+    encoding: "utf8",
+    timeout: 15000,
+  });
+  try {
+    const out = JSON.parse(String(r.stdout || "").trim());
+    if (out && Array.isArray(out.hidden)) return out.hidden.includes(file);
+  } catch {
+    // unknown: counts as hidden below
+  }
+  return true;
+}
+
+const shellWord = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${String(s).replace(/'/g, `'\\''`)}'`);
+
+// `309`: `image`, `--print-tag` and `run` refuse while that file is hidden, since the tag computed without
+// it could name an image missing a user-enabled plugin. The fix is this exact command, run on the host.
+function refuseIfUserSettingsHidden() {
+  if (!userSettingsHidden()) return;
+  const self = ["node", ...process.argv.slice(1)].map(shellWord).join(" ");
+  fail(
+    `the sandbox hides ${path.join(os.homedir(), ".claude", "settings.json")}, whose enabled plugins go into the worker image, ` +
+      `so the image tag cannot be computed here. Run it on the host: ! ${self}` +
+      ` (or let the sandbox read your user settings: maestro-sandbox-allow.cjs --apply --user-settings, which makes any env block in them readable to every sandboxed command, host workers included)`
+  );
+}
+
 function specFor(root, extraPackages) {
+  refuseIfUserSettingsHidden();
   let gathered;
   try {
     gathered = rt.gatherImageSpec(root, {
@@ -247,6 +293,13 @@ function dockerQuery(args) {
 // The current image tag, or null when it cannot be computed (no claude, a plugin with no install):
 // then prune removes no image, since it cannot tell which one is current.
 function currentTagOrNull() {
+  // `309`: a hidden user settings file leaves the current tag unknown, so prune keeps every image.
+  if (userSettingsHidden()) {
+    process.stderr.write(
+      `maestro-worker-runtime: the sandbox hides ${path.join(os.homedir(), ".claude", "settings.json")}, so the current image tag is unknown; no image is removed\n`
+    );
+    return null;
+  }
   try {
     const out = capture("claude", ["--version"]);
     const m = out && /(\d+\.\d+\.\d+[^\s]*)/.exec(out);

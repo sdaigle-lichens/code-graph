@@ -73,9 +73,13 @@
 //
 //       `135`: both `worktree` and `freeform-check` then check the worktree for installed dependencies
 //       (a package.json with no node_modules). When missing they print a STOP notice with the exact
-//       install command for the user (package manager from the lockfile; unknown/ambiguous gets
-//       guidance, never a guessed command). Re-run the same command to confirm. `done` refuses while
-//       the session's worktree still lacks them. Nothing is installed or linked.
+//       install command (package manager from the lockfile; unknown/ambiguous gets guidance, never a
+//       guessed command). It is the user's `!` command, except (`311`) with GUARDRAILS_PNPM_STORE set,
+//       a pnpm-only lockfile and no Docker worker: then the agent runs the one sandboxed pnpm command
+//       the notice prints, once, and on a non-zero exit relays the `!` command instead. Re-run the same
+//       command to confirm. `done` refuses while the session's worktree still lacks them, and
+//       `worker-worktree` prints the same notice for the manager, naming its write-scope precondition.
+//       This script never installs or links anything itself.
 //   node maestro-task-status.cjs worker-worktree <filename>   (`204`)
 //       The epic manager's step BEFORE starting a host worker: create (or confirm) the task's worktree and
 //       branch task-NNN exactly as `worktree` would, binding no session, and write the worktree's commit
@@ -92,6 +96,9 @@
 //       so the worker keeps the channel Edit rule); main's file is only read.
 //       `291`: the grant is not a boundary. Claude Code also opens the whole shared .git to the session and
 //       merges main's local settings into it, so a host worker is not isolated from the main checkout.
+//       `309`: the user settings files are read with the `user-settings` rule below; when the sandbox
+//       hides any of them no helper is written, and the output names both remedies (the
+//       `--user-settings` opt-in of maestro-sandbox-allow.cjs, or this command run on the host with `!`).
 //       `265`: before that grant, the git-ignored paths the main checkout's .worktreeinclude lists (a per-user guardrail hook, its rules
 //       file) are copied in too (subset: gitignore syntax read by git; a tracked or missing path is skipped;
 //       nothing is overwritten; settings.local.json is merged) and the output names each copied and skipped
@@ -120,6 +127,14 @@
 //       result is pr-opened is refused until the PR's head is reachable from the LOCAL default branch;
 //       `--merged-as <sha>` names the commit it landed as instead (a squash or rebase merge), and that
 //       commit must be reachable from the local default branch.
+//
+//   node maestro-task-status.cjs user-settings   (`309`)
+//       Prints `{ sandboxed, files: [{ file, state }], hidden }` for the user settings files (settings.json
+//       and settings.local.json under ~/.claude and CLAUDE_CONFIG_DIR). `state` is `read`, `absent` or
+//       `hidden`: inside the sandbox a missing file is `absent` only when the main checkout's local settings
+//       list it in sandbox.filesystem.allowRead (maestro-sandbox-allow.cjs's `--user-settings` opt-in),
+//       otherwise `hidden`. `worker-worktree` applies the same rule and grants no advance-branch helper
+//       while any file is hidden. Reads only.
 //
 //   node maestro-task-status.cjs pr-plan   (`193`)
 //       Prints `PR-READY skill=<pr skill> base=<default branch> args=base: <branch>` for
@@ -981,7 +996,8 @@ function provisionWorktree({ sessionId, why, branch, wtPath, subject, pointerTas
   );
   if (excludedNotice) process.stdout.write(excludedNotice);
   if (includeNotice) process.stdout.write(includeNotice);
-  // `135`: a fresh checkout has no installed dependencies; stop with the user's install command.
+  // `135`: a fresh checkout has no installed dependencies; stop with the install command (`311`: the
+  // user's `!` command, or the sandboxed pnpm command under the guardrails opt-in).
   const notice = missingDependenciesNotice(wtPath);
   if (notice) process.stdout.write(notice);
 }
@@ -1117,18 +1133,82 @@ function managedSettingsIn(dir) {
 
 const shellWord = (s) => (/^[A-Za-z0-9_./-]+$/.test(s) ? s : shellQuote(s));
 
+// `309`: Claude Code's config folder (CLAUDE_CONFIG_DIR when set, else ~/.claude) and the user settings
+// files read from it AND from ~/.claude (a worker launched without the variable reads those), in that
+// folder order, settings.json before settings.local.json. These are also exactly the files
+// maestro-sandbox-allow.cjs's `--user-settings` opt-in lists in sandbox.filesystem.allowRead. `312`: both
+// come from the one definition in the skill-availability lib (src/core/user-settings-files.ts).
+function userConfigDirs() {
+  return require("./lib/maestro-skill-availability.cjs").userConfigDirs();
+}
+
+function userSettingsFiles() {
+  return require("./lib/maestro-skill-availability.cjs").userSettingsFiles();
+}
+
+// Whether the MAIN checkout's .claude/settings.local.json lists `file` (or a folder holding it) in
+// sandbox.filesystem.allowRead. Main's file, never a worktree copy: Claude Code merges main's local
+// settings into a worker session, so main's entry is the one that decides what the sandbox shows.
+function mainAllowsRead(file) {
+  const home = process.env.HOME || require("os").homedir();
+  const main = readJsonOr(path.join(projectDir, ".claude", "settings.local.json"));
+  const list = main && main.sandbox && main.sandbox.filesystem && main.sandbox.filesystem.allowRead;
+  if (!Array.isArray(list)) return false;
+  return list.some((raw) => {
+    if (typeof raw !== "string" || !raw) return false;
+    let e = raw === "~" ? home : raw.startsWith("~/") ? path.join(home, raw.slice(2)) : raw;
+    if (e.startsWith("//")) e = e.slice(1);
+    if (!path.isAbsolute(e)) return false;
+    e = path.resolve(e);
+    return file === e || file.startsWith(e.endsWith(path.sep) ? e : `${e}${path.sep}`);
+  });
+}
+
+// `309`: the per-file rule for a user settings file. Outside the sandbox nothing changes: a file that
+// cannot be read or parsed is `absent` (json null), as before. Inside the sandbox (`isSandboxed`, the
+// skill-availability lib's signal) the home folder is hidden, so ENOENT proves nothing by itself:
+//   - ENOENT and the main checkout's local settings allow reading the file: really `absent`;
+//   - ENOENT without that entry, or any other read error: `hidden` (it may exist and grant anything).
+// An unparseable file is `absent` either way (Claude Code does not apply it either). Returns
+// `{ file, state: "read" | "absent" | "hidden", json }`.
+function readUserSettingsFile(file, sandboxed) {
+  let text;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch (err) {
+    if (!sandboxed) return { file, state: "absent", json: null };
+    const missing = err && (err.code === "ENOENT" || err.code === "ENOTDIR");
+    return { file, state: missing && mainAllowsRead(file) ? "absent" : "hidden", json: null };
+  }
+  try {
+    return { file, state: "read", json: JSON.parse(text) };
+  } catch {
+    return { file, state: "absent", json: null };
+  }
+}
+
+function sandboxedNow() {
+  try {
+    return require("./lib/maestro-skill-availability.cjs").isSandboxed();
+  } catch {
+    return false; // the lib is missing: the pre-`309` behaviour
+  }
+}
+
+function readUserSettings() {
+  const sandboxed = sandboxedNow();
+  return { sandboxed, files: userSettingsFiles().map((f) => readUserSettingsFile(f, sandboxed)) };
+}
+
 // `218`: the exclusion for this worktree's `advance-branch`, or why there is none (fail closed). The
 // helper file is the installed maestro plugin's (installed_plugins.json, the install scoped to this
 // project first); its whole identity is in the command text the worker cannot edit: the task number and
 // the worktree's real path. The path names the plugin VERSION: after a plugin update removes it the
 // command fails to start (nothing runs), and running this prepare command again writes the new path.
-function advanceHelperFor(wtPath, branch, localSettings) {
-  const home = process.env.HOME || require("os").homedir();
+function advanceHelperFor(wtPath, branch, localSettings, taskFile) {
   // Claude Code's config folder: CLAUDE_CONFIG_DIR when set, else ~/.claude. Its plugins are read from
   // there; the user settings of BOTH are read below, so a worker launched without the variable is covered.
-  const configDir = process.env.CLAUDE_CONFIG_DIR
-    ? path.resolve(process.env.CLAUDE_CONFIG_DIR.replace(/^~(?=$|\/)/, home))
-    : path.join(home, ".claude");
+  const { configDir } = userConfigDirs();
   const installed = readJsonOr(path.join(configDir, "plugins", "installed_plugins.json"));
   let install = null;
   for (const [key, list] of Object.entries((installed && installed.plugins) || {})) {
@@ -1153,9 +1233,24 @@ function advanceHelperFor(wtPath, branch, localSettings) {
       why: `the installed maestro plugin (${install.version || install.installPath}) has no ${ADVANCE_HELPER}; update the plugin`,
     };
   const wt = realPathOr(wtPath);
-  const userDirs = [...new Set([path.join(home, ".claude"), configDir])];
+  // `309`: a user settings file the sandbox hides could grant writes to the plugin cache, so it is never
+  // read as empty: with any file hidden there is no helper (fail closed), and the reason names both remedies.
+  const user = readUserSettings();
+  const hidden = user.files.filter((f) => f.state === "hidden").map((f) => f.file);
+  if (hidden.length > 0) {
+    const optIn = `node ${shellWord(path.join(realPathOr(install.installPath), "scripts", "maestro-sandbox-allow.cjs"))} ${shellWord(projectDir)} --apply --user-settings`;
+    const prepare = taskFile ? selfCommand(`worker-worktree ${shellQuote(taskFile)}`) : null;
+    return {
+      hidden,
+      why:
+        `the sandbox hides the user settings file${hidden.length > 1 ? "s" : ""} ${hidden.join(", ")}, so a write grant there ` +
+        `that covers ${script} cannot be ruled out. Either let sandboxed commands read them (any env block in them then ` +
+        `becomes readable to every sandboxed command in this project, host workers included): \`! ${optIn}\`, then run this ` +
+        `prepare command again; or run this prepare command on the host${prepare ? `: \`! ${prepare}\`` : " with `!`"}`,
+    };
+  }
   const settingsList = [
-    ...userDirs.flatMap((d) => ["settings.json", "settings.local.json"].map((f) => readJsonOr(path.join(d, f)))),
+    ...user.files.map((f) => f.json),
     readJsonOr(path.join(wt, ".claude", "settings.json")),
     localSettings,
     ...["/etc/claude-code", "/Library/Application Support/ClaudeCode"].flatMap(managedSettingsIn),
@@ -1170,7 +1265,7 @@ function advanceHelperFor(wtPath, branch, localSettings) {
 // Write the grant into the WORKTREE's gitignored .claude/settings.local.json, adding to any lists
 // already there and keeping every other key. Never the main checkout's settings. Returns the grant, or
 // null with `why` when it could not be written.
-function writeWorktreeGrant(wtPath, branch) {
+function writeWorktreeGrant(wtPath, branch, taskFile) {
   const grant = worktreeGrantFor(wtPath, branch);
   if (!grant) return { grant: null, why: "git could not name the worktree's git directory" };
   const file = path.join(wtPath, ".claude", "settings.local.json");
@@ -1219,7 +1314,7 @@ function writeWorktreeGrant(wtPath, branch) {
     settings.sandbox = sandbox;
     // `218`: an earlier prepare's helper entry (an older plugin version, or the retired in-worktree
     // form) is replaced, never kept beside the new one; with no safe helper there is none at all.
-    const helper = advanceHelperFor(wtPath, branch, settings);
+    const helper = advanceHelperFor(wtPath, branch, settings, taskFile);
     if (helper.command) grant.excludedCommands = [helper.command];
     else grant.advanceWhy = helper.why;
     const excluded = (Array.isArray(sandbox.excludedCommands) ? sandbox.excludedCommands : []).filter(
@@ -1269,7 +1364,7 @@ function finishPrepare({ branch, wtPath, subject, created, claudeDir, startedFro
   } catch {
     // best effort: the worker still starts; the notice is simply absent
   }
-  const written = writeWorktreeGrant(wtPath, branch);
+  const written = writeWorktreeGrant(wtPath, branch, taskFile);
   let out =
     `Maestro tasks: worker worktree for ${subject} is ready${created ? "" : " (it already existed on its branch; nothing was recreated)"}.\n` +
     `  worktree: ${wtPath}\n  branch:   ${branch}${startedFrom ? ` (${startedFrom})` : ""}\n` +
@@ -1315,7 +1410,8 @@ function finishPrepare({ branch, wtPath, subject, created, claudeDir, startedFro
     );
     return;
   }
-  const notice = missingDependenciesNotice(wtPath);
+  // `311`: read by the manager, so a sandboxed-install notice names its write-scope precondition.
+  const notice = missingDependenciesNotice(wtPath, "worker-worktree");
   if (notice) process.stdout.write(notice);
 }
 
@@ -1449,7 +1545,7 @@ function bindSessionToWorktree({ sessionId, branch, wtPath, pointerTask, freefor
 }
 
 // `135`: the reminder printed when a worktree is (re)confirmed, so re-running `worktree` after the
-// user's install is how the orchestrator verifies it. Empty when the dependencies are in place.
+// install (the user's, or `311`'s sandboxed one) is how the orchestrator verifies it. Empty when the dependencies are in place.
 function existingWorktreeNotice(wtPath) {
   return missingDependenciesNotice(wtPath) || "";
 }
@@ -3976,7 +4072,7 @@ function configLockProblem() {
   );
 }
 
-if (command !== "worker-worktree") bindStartedInWorktree(command); // `204`
+if (command !== "worker-worktree" && command !== "user-settings") bindStartedInWorktree(command); // `204`
 
 try {
   if (["merge", "mark-merged", "worktree", "sync"].includes(command)) {
@@ -4212,6 +4308,19 @@ try {
     process.exit(landResult(process.argv.slice(3)));
   }
 
+  if (command === "user-settings") {
+    // `309`: read-only; maestro-sandbox-allow.cjs reads this rather than keeping a second copy of the rule.
+    const { sandboxed, files } = readUserSettings();
+    process.stdout.write(
+      `${JSON.stringify({
+        sandboxed,
+        files: files.map(({ file, state }) => ({ file, state })),
+        hidden: files.filter((f) => f.state === "hidden").map((f) => f.file),
+      })}\n`
+    );
+    process.exit(0);
+  }
+
   if (command === "pr-plan") {
     process.exit(prPlan());
   }
@@ -4315,7 +4424,7 @@ try {
   }
 
   process.stderr.write(
-    "maestro-task-status: unknown command. Usage:\n  maestro-task-status.cjs sync\n  maestro-task-status.cjs done <filename>\n  maestro-task-status.cjs claim <filename>\n  maestro-task-status.cjs release <filename>\n  maestro-task-status.cjs worktree <filename>\n  maestro-task-status.cjs rebase <filename|NNN>\n  maestro-task-status.cjs merge-plan <filename|NNN>\n  maestro-task-status.cjs merge <filename|NNN>\n  maestro-task-status.cjs tested <filename|NNN> --base <sha>\n  maestro-task-status.cjs land-result <filename|NNN> pr-opened <url> --head <sha> [--commit-record]\n  maestro-task-status.cjs pr-plan\n  maestro-task-status.cjs mark-merged <filename|NNN> [--merged-as <sha>]\n  maestro-task-status.cjs switch-back\n  maestro-task-status.cjs plan <step>...\n  maestro-task-status.cjs plan-step <step> <done|pending>\n  maestro-task-status.cjs plan-show\n  maestro-task-status.cjs handoff-issues\n"
+    "maestro-task-status: unknown command. Usage:\n  maestro-task-status.cjs sync\n  maestro-task-status.cjs done <filename>\n  maestro-task-status.cjs claim <filename>\n  maestro-task-status.cjs release <filename>\n  maestro-task-status.cjs worktree <filename>\n  maestro-task-status.cjs rebase <filename|NNN>\n  maestro-task-status.cjs merge-plan <filename|NNN>\n  maestro-task-status.cjs merge <filename|NNN>\n  maestro-task-status.cjs tested <filename|NNN> --base <sha>\n  maestro-task-status.cjs land-result <filename|NNN> pr-opened <url> --head <sha> [--commit-record]\n  maestro-task-status.cjs pr-plan\n  maestro-task-status.cjs user-settings\n  maestro-task-status.cjs mark-merged <filename|NNN> [--merged-as <sha>]\n  maestro-task-status.cjs switch-back\n  maestro-task-status.cjs plan <step>...\n  maestro-task-status.cjs plan-step <step> <done|pending>\n  maestro-task-status.cjs plan-show\n  maestro-task-status.cjs handoff-issues\n"
   );
   process.exit(1);
 } catch (err) {
