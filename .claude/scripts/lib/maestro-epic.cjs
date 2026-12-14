@@ -97,6 +97,7 @@ __export(maestro_epic_exports, {
   epicDirFor: () => epicDirFor,
   epicOfManagerSession: () => epicOfManagerSession,
   epicOfTask: () => epicOfTask,
+  epicOfTaskStrict: () => epicOfTaskStrict,
   epicSlugForTask: () => epicSlugForTask,
   epicStateLoose: () => epicStateLoose,
   escalateStop: () => escalateStop,
@@ -1660,7 +1661,28 @@ function setTaskEpic(projectRoot, filenames, epic) {
   return { changed, missing };
 }
 function readTaskTracker(projectRoot) {
-  const map = readStatusMap(tasksDirFor(projectRoot));
+  return trackerEntries(readStatusMap(tasksDirFor(projectRoot)));
+}
+function readTaskTrackerStrict(projectRoot) {
+  const file = import_node_path12.default.join(tasksDirFor(projectRoot), STATUS_FILE);
+  let text2;
+  try {
+    text2 = import_node_fs14.default.readFileSync(file, "utf8");
+  } catch (err) {
+    const code = err.code;
+    return { ok: false, file, reason: code === "ENOENT" ? "does not exist" : `could not be read (${code ?? "error"})` };
+  }
+  let data;
+  try {
+    data = JSON.parse(text2);
+  } catch {
+    return { ok: false, file, reason: "could not be parsed as JSON" };
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data))
+    return { ok: false, file, reason: "could not be parsed: it is not a JSON object" };
+  return { ok: true, file, tracker: trackerEntries(data) };
+}
+function trackerEntries(map) {
   const out = {};
   for (const [name, entry] of Object.entries(map))
     out[name] = {
@@ -2473,6 +2495,16 @@ function freshTracker(projectRoot) {
 }
 function epicOfTask(projectRoot, filename) {
   return readTaskTracker(projectRoot)[import_node_path18.default.basename(filename)]?.epic ?? null;
+}
+function epicOfTaskStrict(projectRoot, filename) {
+  const name = import_node_path18.default.basename(filename);
+  const read2 = readTaskTrackerStrict(projectRoot);
+  if (!read2.ok)
+    return { ok: false, message: `cannot tell the epic of "${name}": the task tracker ${read2.file} ${read2.reason}` };
+  const entry = read2.tracker[name];
+  if (!entry)
+    return { ok: false, message: `cannot tell the epic of "${name}": the task tracker ${read2.file} does not list it` };
+  return { ok: true, epic: entry.epic ?? null };
 }
 function taskStatusOf(projectRoot, filename) {
   return freshTracker(projectRoot)[import_node_path18.default.basename(filename)]?.status ?? null;
@@ -5413,6 +5445,7 @@ function judgeHandedMerge(input) {
   epicDirFor,
   epicOfManagerSession,
   epicOfTask,
+  epicOfTaskStrict,
   epicSlugForTask,
   epicStateLoose,
   escalateStop,

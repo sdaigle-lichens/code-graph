@@ -59,6 +59,8 @@
 //       the main checkout's HEAD go; anything else stays, named with the command to remove it yourself.
 //   node maestro-epic.cjs of <NNN-task.md>
 //       Prints the slug of the epic the task belongs to, or nothing (exit 0) when it belongs to none.
+//       `303`: exits 1 with one stderr line naming the tracker when status.json is missing or cannot be
+//       parsed, or does not list the task: that is "could not tell", never "no epic".
 //       The orchestrator runs it once, when it builds the task list, to word the last node.
 //   node maestro-epic.cjs report --task <NNN-task.md> [--file <path>|-] [--from "<session name>"]
 //       The orchestrator's report step. `--from` defaults to the session name recorded on the task's
@@ -526,8 +528,11 @@ try {
       break;
     }
     case "of": {
-      const slug = epics.epicOfTask(projectDir, need(positional[0], "of <NNN-task.md>"));
-      process.stdout.write(slug ? `${slug}\n` : "");
+      // `303`: a tracker that is missing, unparseable or does not list the task is an error, never
+      // the empty answer that means "no epic".
+      const r = epics.epicOfTaskStrict(projectDir, need(positional[0], "of <NNN-task.md>"));
+      if (!r.ok) fail(r.message);
+      process.stdout.write(r.epic ? `${r.epic}\n` : "");
       break;
     }
     case "report": {
