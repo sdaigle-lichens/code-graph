@@ -743,7 +743,11 @@
     "status": "done",
     "blockedBy": [],
     "epic": "haiku-subagents-with-graph",
-    "unmerged": true
+    "landing": {
+      "result": "merged",
+      "sha": "edf12084d35ac6e8e9494aef61de413fa9e9719c",
+      "at": "2026-12-14T22:20:42.118Z"
+    }
   },
   "107-rerun-the-thin-concept-skill-bench-on-sonnet.md": {
     "status": "ready",
