@@ -96,8 +96,9 @@ equals a query token (`queryTokens`, `rows.ts`) and it is not a `type-def` and n
 score is multiplied by `NAME_EQUALS_TOKEN_FACTOR` (3) more. It is kept out of the `maxBm25` normaliser (otherwise the boosted vertex
 squashes every other bm25 term and eval task 3 loses `loadConfigOrExit`), so other hits keep their order; the blended score of the
 boosted vertex can exceed 1, and no consumer assumes at most 1. Reported `bm25` and the low-confidence threshold stay unboosted; query-time, no `FTS_FORMAT` bump.
-Real store: `just eval-as-is` 6/7 -> 7/7 (`apply` 1st); `just eval` stays 7/7;
-`query/search-partly-enriched.test.ts` pins both cases.
+Real store: `just eval-as-is` 6/7 -> 7/7 at the time (`apply` 1st); both are 8/8 since ticket 103;
+`query/search-partly-enriched.test.ts` pins both cases. Eval task 8 (`preflight config and schema version checks`,
+`loadConfigOrExit` in the top 15) catches the ticket 100 expansion score: stripped store 12th with it, 23rd without.
 
 `LIMIT 10` — the seeds are the top 10 (`SEED_LIMIT`) plus the reserved doc seeds above. The query returns every match, flagged
 `seed` or not: only seeds expand, but a non-seed match that expansion reaches keeps its own boosted score in the blended score (ticket 100). No surviving tokens, or no matches → `SearchNoResultsError`

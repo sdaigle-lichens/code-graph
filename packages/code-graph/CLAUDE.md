@@ -129,7 +129,7 @@ write to stdout, which would crash a host process) and `extract.ts` / `catalog.t
   (`NAME_EQUALS_TOKEN_FACTOR`; blended score only, left out of the `maxBm25` normaliser so other hits keep their order; scores can exceed 1, and no consumer assumes at most 1);
   a non-seed match reached by expansion keeps its boosted score in the blend (ticket 100; reported `bm25` stays 0 and seed-only);
   a doc seed whose concept has no hit gets up to `DOC_CONCEPT_MATCH_CAP` (5) of that concept's own matches when vertex seeds exist (unexpanded, `bm25` 0, boosted score in the blend);
-  `just eval` and `just eval-as-is` are both 7/7 (task 4 `apply` on the real store), pinned by
+  `just eval` and `just eval-as-is` are both 8/8 (task 4 `apply` on the real store; task 8 catches the ticket 100 expansion score), pinned by
   `query/search-partly-enriched.test.ts`, `query/search-expansion-score.test.ts` and `query/search-doc-concept-matches.test.ts`.
 - `search` exits 7 (results still printed) when the top cluster is a weak match or its concept is
   un-enriched: `assessConfidence` in `query/search.ts`, thresholds `LOW_CONFIDENCE_MIN_SCORE` /

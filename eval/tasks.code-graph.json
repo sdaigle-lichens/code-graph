@@ -5,7 +5,9 @@
     "prompt": "token budget truncation",
     "mode": "search",
     "expected": {
-      "concepts_in_top_clusters": ["code-graph-search"],
+      "concepts_in_top_clusters": [
+        "code-graph-search"
+      ],
       "vertices_in_top_k": [
         {
           "name": "truncate",
@@ -30,7 +32,9 @@
     "prompt": "expand graph traversal impact",
     "mode": "search",
     "expected": {
-      "concepts_in_top_clusters": ["code-graph-search"],
+      "concepts_in_top_clusters": [
+        "code-graph-search"
+      ],
       "vertices_in_top_k": [
         {
           "name": "expandVertex",
@@ -55,7 +59,9 @@
     "prompt": "preflight loads the config or exits, and checks the schema version",
     "mode": "search",
     "expected": {
-      "concepts_in_top_clusters": ["code-graph-search"],
+      "concepts_in_top_clusters": [
+        "code-graph-search"
+      ],
       "vertices_in_top_k": [
         {
           "name": "preflight",
@@ -80,7 +86,9 @@
     "prompt": "scribe apply drift detection",
     "mode": "search",
     "expected": {
-      "concepts_in_top_clusters": ["scribe-pipeline"],
+      "concepts_in_top_clusters": [
+        "scribe-pipeline"
+      ],
       "vertices_in_top_k": [
         {
           "name": "apply",
@@ -97,7 +105,9 @@
     "prompt": "formatConcept",
     "mode": "search",
     "expected": {
-      "concepts_in_top_clusters": ["code-graph-search"],
+      "concepts_in_top_clusters": [
+        "code-graph-search"
+      ],
       "vertices_in_top_k": [
         {
           "name": "formatConcept",
@@ -114,11 +124,13 @@
   },
   {
     "id": "task-6-docs-only-concept",
-    "provenance": "Written for a docs-only concept (zero vertices, skill doc only). concept-skills-layer had only that shape until 0.3.69 gave it code globs, so this task now runs on a concept that also has vertices. Expectations are NOT validated against pre-migration output.",
-    "prompt": "docs-only concept skill resolution skillsDir",
+    "provenance": "Runs on plugin-skills, a genuine docs-only concept (globs over plugin/skills Markdown only: 0 vertices, one doc row), since task 103; before, it targeted concept-skills-layer, which has had code vertices since 0.3.69. The prompt echoes the SKILL.md's own heading ('The flows and how they chain'). The suggested 'plugin skill flows work without a tsconfig' was measured and fails: 'skill' name-matches enough code vertices of three concepts that the docs-only cluster, appended last, falls to 4th. Fails without the plugin-skills doc row (checked on a store copy with that concept removed). Expectations are NOT validated against pre-migration output.",
+    "prompt": "plugin flows and how they chain",
     "mode": "search",
     "expected": {
-      "concepts_in_top_clusters": ["concept-skills-layer"],
+      "concepts_in_top_clusters": [
+        "plugin-skills"
+      ],
       "skill_present": true,
       "min_cross_concept_edges": 0
     }
@@ -129,8 +141,25 @@
     "prompt": "half-failed apply leaves stale FTS index",
     "mode": "search",
     "expected": {
-      "concepts_in_top_clusters": ["scribe-pipeline"],
+      "concepts_in_top_clusters": [
+        "scribe-pipeline"
+      ],
       "skill_present": true,
+      "min_cross_concept_edges": 0
+    }
+  },
+  {
+    "id": "task-8-preflight-expansion-score",
+    "provenance": "Task 3's original prompt (before its 0.3.69 rewording), kept because it catches the ticket 100 expansion-score fix: loadConfigOrExit is a query match ranked just below the seed limit that preflight's expansion reaches. Measured in task 103 on the stripped store just eval uses: rank 12 with the current search, rank 23 with the expansion-score change reverted (expansion-reached matches scored 0, as before ticket 100). k = 15 separates them. Expectations are NOT validated against pre-migration output.",
+    "prompt": "preflight config and schema version checks",
+    "mode": "search",
+    "expected": {
+      "vertices_in_top_k": [
+        {
+          "name": "loadConfigOrExit",
+          "k": 15
+        }
+      ],
       "min_cross_concept_edges": 0
     }
   }

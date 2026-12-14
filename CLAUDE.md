@@ -25,15 +25,20 @@ The store is `<configRoot>/scribe-output/graph.db` (gitignored; override with `d
 ## Working rules
 
 - After changing `packages/code-graph/src/`, run `just build` (it also runs `bundle`).
-- `just eval` must stay green (**7/7**) before shipping retrieval changes. It measures a **stripped,
+- `just eval` must stay green (**8/8**) before shipping retrieval changes. It measures a **stripped,
   un-enriched temp copy** of the store (purposes/tags removed, index rebuilt), so the verdict does not
   depend on the gitignored `scribe-output/*.enriched.json` of whoever runs it; its `store:` line says so
   (and how many vertices carry a purpose in the real store). `just eval-as-is` (`--store as-is`) measures
-  the store untouched and is informational, but it is 7/7 on a partly enriched store too (enriched for
-  code-graph-search and scribe-pipeline; concept-skills-layer has code vertices since 0.3.69 but is still un-enriched): `searchStore` reserves 2 doc seeds beyond the
+  the store untouched and is informational, but it is 8/8 on a partly enriched store too (enriched for
+  code-graph-search and scribe-pipeline; concept-skills-layer has code vertices since 0.3.69 but is still un-enriched;
+  plugin-skills is docs-only): `searchStore` reserves 2 doc seeds beyond the
   top 10 and multiplies the bm25 of a name-matching vertex by 3 (`NAME_HIT_FACTOR`), and by 3 more when a non-type-def's whole
-  name equals a query word (`NAME_EQUALS_TOKEN_FACTOR`, blended score only; task 4 `apply`). A 6/7 means task 3 or task 4 regressed; a 5/7
-  (tasks 2 and 6) means the doc-seed reserve, the name-hit factor or the doc-concept match cap (`DOC_CONCEPT_MATCH_CAP`, ticket 100) regressed. `search-partly-enriched.test.ts` pins these cases. Task 3 no longer catches the expansion-score fix (the unfixed search also scores 7/7 with the reworded prompt): the `ticket 100` test and `search-expansion-score.test.ts` pin it.
+  name equals a query word (`NAME_EQUALS_TOKEN_FACTOR`, blended score only; task 4 `apply`). Regression map: task 3 or task 4
+  failing means the name boosts regressed; tasks 2 and 6 the doc-seed reserve, the name-hit factor or the doc-concept match cap
+  (`DOC_CONCEPT_MATCH_CAP`, ticket 100); task 6 alone also the docs-only path (it runs on the docs-only concept `plugin-skills`
+  and fails when that concept's doc row is missing); **task 8**, not task 3, the expansion-score fix of ticket 100 (task 3's
+  original prompt: `loadConfigOrExit` is 12th with the fix, 23rd without, k = 15; task 3's reworded prompt passes either way).
+  `search-partly-enriched.test.ts`, the `ticket 100` test and `search-expansion-score.test.ts` pin these cases too.
 - `just eval` / `just regraph` first run `just dist-fresh` (`packages/code-graph/scripts/ensure-dist.mjs`:
   package tsc, no pnpm, sandbox-safe) to rebuild a `dist/` older than `src/`; `--check` only
   reports. Eval's `build:` line names the build it measured.
