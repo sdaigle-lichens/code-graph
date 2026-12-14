@@ -51,6 +51,32 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 
 Uncommitted tree on 1339ee2. `just typecheck` and `just check` pass; `just eval` 8/8. Affected skills test files: 162 passed, 1 failed (the scribe 9 KB test, already failing on the default branch, task 108). Review: no blockers. Full verification left to the landing.
 
+## Commit stop 2: version bump (after rebase onto main)
+
+The first commit is now 8e3eee5, rebased onto main (b75e1df, task 108 merged). The only conflict was the generated bundle, rebuilt with `just build`.
+
+Proposed message:
+
+```
+chore: bump version to 0.3.74 (task 106)
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+```
+
+4 files: the three version files and `plugin/scripts/code-graph.cjs`. On this tree `just build` and `just check` pass, and `cli.test.ts` is 113/113. Full verification left to the landing.
+
+## Merge stop
+
+Merge `task-106` (ca45ca9) into `main` (bfa400e), `--no-ff`. `just verify` is green on ca45ca9. 0 commits behind, no conflicts.
+
+Plan (sandbox-blocked, so you run it as one `!` line):
+
+1. Stash the main checkout's local changes to `.claude/maestro.json` and six `.claude/scripts/**` files as `maestro-merge-task-106`.
+2. `maestro-task-status.cjs merge` for task 106 (also removes the worktree and deletes the branch).
+3. Restore that stash.
+
+Separate question, asked in the worker session: `eval/results-2026-12-14T21-49-27-959Z.json` is git-ignored, exists only in the worktree and is lost when it is removed.
+
 ## Questions
 
 - The scribe skill's "Writing a concept skill" section says nothing about the description. The acceptance criteria do not require it. Recommendation: add one short bullet there after 108 merges, on top of 108's version and within the 9 KB limit.

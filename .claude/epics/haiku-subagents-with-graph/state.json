@@ -116,6 +116,16 @@
       "manager_approval": false,
       "approvals_in_manager": true,
       "code_mode": false
+    },
+    {
+      "name": "haiku-subagents-with-graph-107",
+      "task": "107-rerun-the-thin-concept-skill-bench-on-sonnet.md",
+      "pane": "wC:pD",
+      "added_at": "2026-12-14T22:18:35.270Z",
+      "runtime": "host",
+      "manager_approval": false,
+      "approvals_in_manager": true,
+      "code_mode": false
     }
   ],
   "log": [
@@ -1162,6 +1172,36 @@
       "file": "inbox/r034-106-keep-concept-skill-descriptions-at-300-characters-or-less.md",
       "at": "2026-12-14T22:10:42.504Z",
       "by": "maestro-mgr-0c7e54b0"
+    },
+    {
+      "kind": "report",
+      "id": "r035",
+      "task": "106-keep-concept-skill-descriptions-at-300-characters-or-less.md",
+      "file": "inbox/r035-106-keep-concept-skill-descriptions-at-300-characters-or-less.md",
+      "at": "2026-12-14T22:16:50.311Z",
+      "from": "haiku-subagents-with-graph-106"
+    },
+    {
+      "kind": "ack",
+      "id": "r035",
+      "file": "inbox/r035-106-keep-concept-skill-descriptions-at-300-characters-or-less.md",
+      "at": "2026-12-14T22:17:01.177Z",
+      "by": "maestro-mgr-0c7e54b0"
+    },
+    {
+      "kind": "report",
+      "id": "r036",
+      "task": "106-keep-concept-skill-descriptions-at-300-characters-or-less.md",
+      "file": "inbox/r036-106-keep-concept-skill-descriptions-at-300-characters-or-less.md",
+      "at": "2026-12-14T22:17:07.870Z",
+      "from": "haiku-subagents-with-graph-106"
+    },
+    {
+      "kind": "ack",
+      "id": "r036",
+      "file": "inbox/r036-106-keep-concept-skill-descriptions-at-300-characters-or-less.md",
+      "at": "2026-12-14T22:18:54.199Z",
+      "by": "maestro-mgr-0c7e54b0"
     }
   ],
   "boundaries": {
@@ -1179,6 +1219,12 @@
       "base": "1339ee2b0d1399fb56694cd566b635750547da71",
       "result": "green",
       "at": "2026-12-14T21:45:51.773Z"
+    },
+    "106-keep-concept-skill-descriptions-at-300-characters-or-less.md": {
+      "commit": "ca45ca90f2b9e87a2d176b5768eb764d78d32420",
+      "base": "bfa400eac0bba3d0cef55a871eb797bf9d919307",
+      "result": "green",
+      "at": "2026-12-14T22:16:43.252Z"
     }
   }
 }
