@@ -1554,7 +1554,7 @@ Step 5 is not reached. For the record, the decided arm's new findings are 68 of 
 
 ## Ticket 104: do thin concept skills keep Haiku's pass rate at a lower cost than full ones (bench/, pre-registration written before any paid run)
 
-**Status: rule, cases and cap approved by the user on 2026-12-14. No paid run has been made and there are no results.** Any change to them is written here, and approved, before the run it applies to.
+**Status: run on 2026-12-14. Verdict: not worth building (failed: saving). The pass rate was kept (no large loss); the cost saving was not.** Main run 72 runs, $0.868, all valid; pilot 9 runs, $0.115, not counted. Spent $0.983 of the $4 cap. The rule, cases and cap were approved by the user before the run. Any change to them is written here, and approved, before the run it applies to.
 
 Question: 042 found that the cost of loading a skill sits in its text. If each concept `SKILL.md` is cut to a short map (what the concept is, its invariants and traps, one line per sub-concept saying when to read it) with the detail moved into `sub-concepts/*.md`, does a Haiku 5.5 run score as many pass points, and cost less?
 
@@ -1642,15 +1642,43 @@ Copied from the report's "Skill shape per case" and "Ticket 104 verdict" section
 
 | case | arm | valid runs | median cost $ per run | median cache create per run | mean cache read per run | pass | pass points (of 8 runs) | runs opening a thinned skill |
 |---|---|---|---|---|---|---|---|---|
-| s2, d2, t3 | skills-full, skills-thin, skills-hidden | | | | | | | |
+| s2-concept-uninstall-purge | skills-full | 8 | 0.0094 | 33922 | 119435 | 71/72 | 71.00 / 72 | 7/8 |
+| s2-concept-uninstall-purge | skills-thin | 8 | 0.0102 | 38473 | 110510 | 72/72 | 72.00 / 72 | 7/8 |
+| s2-concept-uninstall-purge | skills-hidden | 8 | 0.0082 | 32278 | 87693 | 65/72 | 65.00 / 72 | 8/8 |
+| d2-scribe-spawn-cap | skills-full | 8 | 0.0102 | 29306 | 132297 | 32/64 | 32.00 / 64 | 5/8 |
+| d2-scribe-spawn-cap | skills-thin | 8 | 0.0095 | 28260 | 144882 | 34/64 | 34.00 / 64 | 6/8 |
+| d2-scribe-spawn-cap | skills-hidden | 8 | 0.0089 | 25534 | 125148 | 36/64 | 36.00 / 64 | 3/8 |
+| t3-test-session-sweep | skills-full | 8 | 0.0195 | 54828 | 206542 | 38/48 | 38.00 / 48 | 8/8 |
+| t3-test-session-sweep | skills-thin | 8 | 0.0169 | 44097 | 195175 | 44/48 | 44.00 / 48 | 8/8 |
+| t3-test-session-sweep | skills-hidden | 8 | 0.0154 | 39417 | 186843 | 45/48 | 45.00 / 48 | 0/8 |
+
+Pilot (not counted): 9 runs, all valid, $0.115. All 3 `skills-full` pilot runs opened a thinned skill, so the gate passed. The report's "runs opening a thinned skill" counts a Read of a thinned file as opening it; under `skills-hidden` that is 8 of 8 on `s2`.
 
 | case | counted | skills-full points | skills-thin points | skills-hidden points | max (8 runs) | thin under full | case margin |
 |---|---|---|---|---|---|---|---|
-| s2, d2, t3, all counted | | | | | | | |
+| s2-concept-uninstall-purge | yes | 71 | 72 | 65 | 72 | -1 | 9 |
+| d2-scribe-spawn-cap | yes | 32 | 34 | 36 | 64 | -2 | 8 |
+| t3-test-session-sweep | yes | 38 | 44 | 45 | 48 | -6 | 6 |
+| all counted | 3 cases | 141 | 150 | 146 | 184 | -9 | 9 |
 
 | keeps the pass rate | cost thin / full | cache create thin / full | skills-hidden | verdict |
 |---|---|---|---|---|
-| | | | | |
+| yes (150 vs 141 of 184; no counted case under its margin) | 0.937 (limit 0.85: failed) | 0.939 (limit 0.80: failed) | within both pass margins | not worth building (failed: saving) |
+
+In the margin table a negative "thin under full" means thin scored higher. Cost and cache-create totals are the cell medians summed over the three counted cases: thin $0.0367 against full $0.0391, cache create 110830 against 118055.
+
+**Verdict (n=8, 2026-12-14): not worth building (failed: saving).** Thin kept the pass rate under the pre-registered rule, but the saving failed on both cost and cache create.
+
+What the data supports, and how weakly:
+
+- **No large loss on three tasks; no gain shown.** Thin leads by +1 (`s2`), +2 (`d2`) and +6 (`t3`), each out of 8 runs per arm. Most of the lead is `t3`, one task. At n=8 a few-point difference can be missed or produced by noise, so the honest reading is "no large loss here", not "thin is better".
+- **The saving is not consistent by case.** `s2` thin cost more (median $0.0102 against $0.0094; cache create 38473 against 33922). `d2` cost less ($0.0095 against $0.0102). `t3` cost less ($0.0169 against $0.0195). The total is 6% under full, and the rule asks for 15%.
+- **`skills-hidden` keeps the files on disk, so it is not a no-content arm.** Runs in that arm still read thinned files: `s2` read `installing-maestro/sub-concepts/uninstall-and-purge.md` in 8 of 8 runs, and `d2` read `updating-maestro/SKILL.md` in 3 of 8. It tests whether a loaded skill helps, not whether the content is needed when it is absent. Hidden was within both pass margins (146 against 141 overall; `s2` 65 against 71, inside its margin of 9), so the skills added no points on these cases.
+- **`d2` barely discriminated.** It scored 4/8 in 22 of 24 runs across the three arms. In those runs the same two grader items failed (`maestro-manager/SKILL.md`, `maestro-install/references/herdr.md`). Thin's +2 is one run at 6/8, and hidden's +4 is one run at 8/8.
+- **The control did open the thinned skills.** `skills-full` opened a thinned skill in 20 of 24 runs (`s2` 7 of 8, `d2` 5 of 8, `t3` 8 of 8).
+- **Selection bias.** The report's top note applies: the questions were chosen where a concept skill should help, so these results favour the skills arms and overstate what concept skills save on questions in general.
+
+What this means for ticket 105, which proposes building the 3,000-token map: this run gives no cost case for building it. The pass side shows no large loss on these three tasks, but the cost side, the reason to build, failed. Ticket 105 needs its own pre-registered evidence. This section does not decide it.
 
 ## Decision (2026-10-30, ticket 054): retrieval is user-run, the plugin no longer steers to the graph
 
