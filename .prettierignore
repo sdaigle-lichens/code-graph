@@ -50,3 +50,7 @@ editor/
 .claude/maestro-tasks/
 .claude/maestro-metrics/
 .claude/skills/maestro/
+
+# Claude Code hooks copied verbatim from the claude-tools plugin; reformatting them makes
+# /claude-tools-manager report them as outdated
+.claude/hooks/*.mjs
