@@ -98,7 +98,9 @@ describe.skipIf(!hasStore)("canvas model over the real store", () => {
     const l = layoutGraph(p, defaultEnabledTypes(p.edges));
     expect(l.nodes).toHaveLength(tp.live + (tp.hasDoc ? 1 : 0));
     expect(l.nodes.some((n) => n.isDoc)).toBe(tp.hasDoc);
-  });
+    // Only slow, not wrong: the heaviest test here (two concept graphs and a dagre layout of scribe-pipeline,
+    // ~1.2 s alone) ran past the 5 s default under the parallel load of `just verify`.
+  }, 20_000);
 
   it("the store's own edge types and vertex types are all in the palette", async () => {
     const g = await conceptGraph(projectCopy(), { concept: "code-graph-search" });

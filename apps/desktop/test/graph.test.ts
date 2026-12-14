@@ -86,7 +86,7 @@ afterAll(() => {
 });
 
 describe("status against a copy of this repo's own graph", () => {
-  it("reports config, store, matching schema and the source store's counts (incl. the docs-only concept)", () => {
+  it("reports config, store, matching schema and the source store's counts (incl. every skill doc)", () => {
     const d = projectCopy();
     const s = graphStatus(d);
     expect(s.config?.path).toBe(path.join(fs.realpathSync(d), "scribe.config.json").replace(fs.realpathSync(d), d));
@@ -97,12 +97,39 @@ describe("status against a copy of this repo's own graph", () => {
   });
 
   it("lists all concepts with real counts, including the one with no concepts row and the docs-only one", () => {
-    const list = listConcepts(projectCopy());
+    // This repo has no docs-only concept since concept-skills-layer got code globs (0.3.69), so the copy
+    // gets one of its own: a config entry and a skill doc in the store, no vertices (what apply writes).
+    const d = projectCopy();
+    const cfgPath = path.join(d, "scribe.config.json");
+    const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+    cfg.concepts["docs-only-fixture"] = { globs: ["docs-only-fixture/**/*.md"], skill: "docs-only-fixture/SKILL.md" };
+    fs.writeFileSync(cfgPath, JSON.stringify(cfg));
+    const db = new DatabaseSync(path.join(d, "scribe-output/graph.db"));
+    db.prepare("INSERT INTO docs(key, doc) VALUES (?, ?)").run(
+      "docs-only-fixture::skill",
+      JSON.stringify({
+        _key: "docs-only-fixture::skill",
+        concept: "docs-only-fixture",
+        path: "docs-only-fixture/SKILL.md",
+        body_md: "x",
+      })
+    );
+    db.close();
+
+    const list = listConcepts(d);
     expect(list.storeAvailable).toBe(true);
     const by = Object.fromEntries(list.concepts.map((c) => [c.name, c]));
-    expect(Object.keys(by).sort()).toEqual(["code-graph-search", "concept-skills-layer", "scribe-pipeline"]);
-    expect(by["concept-skills-layer"]!.liveVertices).toBe(0);
-    expect(by["concept-skills-layer"]!.hasSkillDoc).toBe(true);
+    expect(Object.keys(by).sort()).toEqual([
+      "code-graph-search",
+      "concept-skills-layer",
+      "docs-only-fixture",
+      "scribe-pipeline",
+    ]);
+    expect(by["docs-only-fixture"]!.liveVertices).toBe(0);
+    expect(by["docs-only-fixture"]!.hasSkillDoc).toBe(true);
+    expect(by["docs-only-fixture"]!.badges.neverExtracted).toBe(true);
+    expect(by["concept-skills-layer"]!.liveVertices).toBe(truth.live("concept-skills-layer"));
+    expect(by["concept-skills-layer"]!.hasSkillDoc).toBe(truth.docBy["concept-skills-layer"]);
     expect(by["code-graph-search"]!.liveVertices).toBe(truth.live("code-graph-search"));
     expect(by["scribe-pipeline"]!.liveVertices).toBe(truth.live("scribe-pipeline"));
     expect(by["scribe-pipeline"]!.inConfig).toBe(true);
