@@ -724,7 +724,11 @@
     "status": "done",
     "blockedBy": [],
     "epic": "haiku-subagents-with-graph",
-    "unmerged": true
+    "landing": {
+      "result": "merged",
+      "sha": "94d16c19cd161faaf12775c74056a849bb11a80f",
+      "at": "2026-12-14T22:04:47.699Z"
+    }
   },
   "105-keep-concept-skill-skill-md-files-to-a-3-000-token-map-that-stays-searchable-with-its-sub-concepts.md": {
     "status": "blocked",
@@ -742,7 +746,7 @@
     "unmerged": true
   },
   "107-rerun-the-thin-concept-skill-bench-on-sonnet.md": {
-    "status": "blocked",
+    "status": "ready",
     "blockedBy": [
       "104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md"
     ],
