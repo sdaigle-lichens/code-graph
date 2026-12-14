@@ -134,9 +134,7 @@ relies on this exact path and shape; do not rename either.
 hits an agent relied on that had no purpose (`enrich only: <name> (<filepath>), … — found by search
 "<query>"`, written when the user-run `code-graph-retrieval` skill answered a search). The SKILL.md did not fail anyone, so do not
 revise it, research the concept or run `skills stamp`. Run `update-single-concept-skill`, which takes
-its **Only a reported gap to close** branch directly: enrich the named vertices through the
-incremental path in `enrichment.md` (`cg enrich targets <concept> --json --vertex <name>...`; from a subagent
-inline, within the 20-target rule), then `cg enrich merge`, a spot-check and `cg apply`.
+its **Only a reported gap to close** branch directly and enriches the named vertices.
 
 ## Enrichment
 
