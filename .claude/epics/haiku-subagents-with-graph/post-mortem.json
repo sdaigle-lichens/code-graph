@@ -1,0 +1,127 @@
+{
+  "items": [
+    {
+      "id": "p001",
+      "source": {
+        "kind": "manager",
+        "session": "maestro-mgr-0c7e54b0"
+      },
+      "at": "2026-12-14T16:40:03.572Z",
+      "description": "Host worker prepare for 104 was sandbox-blocked creating .git/worktrees; worktree add handed to the user with !",
+      "evidence": "maestro-task-status.cjs worker-worktree 104 printed SANDBOX-BLOCKED",
+      "topic": "worktree-add sandbox block",
+      "priority": "low",
+      "status": "unreviewed"
+    },
+    {
+      "id": "p002",
+      "source": {
+        "kind": "worker",
+        "task": "104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md",
+        "session": "haiku-subagents-with-graph-104"
+      },
+      "at": "2026-12-14T19:47:45.313Z",
+      "description": "The first paid-run design always ran the control arm first, so it paid the shared cache write and the cost/cache-create saving was biased towards the treatment; the docs Limits sentence claimed the runner alternated arms. Only the reviewer caught it, after backend and test had passed.",
+      "evidence": "Reviewer round 1 FAIL: planRuns in bench/lib.mjs looped run, case, arm in fixed order; a --dry run confirmed it",
+      "topic": "bench-arm-order-confound",
+      "priority": "high",
+      "status": "unreviewed"
+    },
+    {
+      "id": "p003",
+      "source": {
+        "kind": "worker",
+        "task": "104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md",
+        "session": "haiku-subagents-with-graph-104"
+      },
+      "at": "2026-12-14T19:47:45.396Z",
+      "description": "The first implementation pre-registered a decision rule that the report code did not compute (no scaling, exclusions or verdict), costing a test loop-back.",
+      "evidence": "Test round 1 FAIL: shapeSection printed unscaled sums only",
+      "topic": "rule-not-computed",
+      "priority": "normal",
+      "status": "unreviewed"
+    },
+    {
+      "id": "p004",
+      "source": {
+        "kind": "worker",
+        "task": "104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md",
+        "session": "haiku-subagents-with-graph-104"
+      },
+      "at": "2026-12-14T19:47:45.464Z",
+      "description": "The auto-format hook rewrote whole existing bench files that were never prettier-clean, adding about 2900 lines of format-only diff that hid the real change and touched the text of tests the ticket said to leave unchanged.",
+      "evidence": "git show --stat aa10d34: bench/lib.test.mjs, lib.mjs, run.mjs, cases.json",
+      "topic": "format-hook-noise",
+      "priority": "normal",
+      "status": "unreviewed"
+    },
+    {
+      "id": "p005",
+      "source": {
+        "kind": "worker",
+        "task": "104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md",
+        "session": "haiku-subagents-with-graph-104"
+      },
+      "at": "2026-12-14T19:47:45.546Z",
+      "description": "The reviewer subagent wrote scratch files outside its channel files and read the main checkout's bench/results although told to stay in the worktree (nothing changed).",
+      "evidence": "Reviewer's own disclosure in both rounds",
+      "topic": "reviewer-out-of-scope",
+      "priority": "low",
+      "status": "unreviewed"
+    },
+    {
+      "id": "p006",
+      "source": {
+        "kind": "manager",
+        "session": "maestro-mgr-0c7e54b0"
+      },
+      "at": "2026-12-14T21:02:23.030Z",
+      "description": "Host worker prepare for 106 and 108 sandbox-blocked creating .git/worktrees again; worktree add handed to the user with !",
+      "evidence": "worker-worktree 106/108 printed SANDBOX-BLOCKED",
+      "topic": "worktree-add sandbox block",
+      "priority": "low",
+      "status": "unreviewed"
+    },
+    {
+      "id": "p007",
+      "source": {
+        "kind": "worker",
+        "task": "106-keep-concept-skill-descriptions-at-300-characters-or-less.md",
+        "session": "haiku-subagents-with-graph-106"
+      },
+      "at": "2026-12-14T21:56:30.873Z",
+      "description": "Backend agent trimmed scribe SKILL.md and claimed 0.3.73, both owned by sibling task 108, costing one manager redirect; the orchestrator's dispatch prompt did not name the sibling or its files",
+      "evidence": "review m030 redirect; backend's first report: 'plugin/skills/scribe/SKILL.md was 9227 bytes ... I cut 12 bytes'",
+      "topic": "sibling-ownership-not-in-dispatch",
+      "priority": "normal",
+      "status": "unreviewed"
+    },
+    {
+      "id": "p008",
+      "source": {
+        "kind": "worker",
+        "task": "106-keep-concept-skill-descriptions-at-300-characters-or-less.md",
+        "session": "haiku-subagents-with-graph-106"
+      },
+      "at": "2026-12-14T21:56:31.794Z",
+      "description": "An empty read-only .git/config.lock in the main checkout, probably a sandbox placeholder, stopped the worktree command before any git step",
+      "evidence": "maestro-task-status: worktree stopped before any git step: .git/config.lock is a leftover empty, read-only file",
+      "topic": "sandbox-config-lock",
+      "priority": "low",
+      "status": "unreviewed"
+    },
+    {
+      "id": "p009",
+      "source": {
+        "kind": "manager",
+        "session": "maestro-mgr-0c7e54b0"
+      },
+      "at": "2026-12-14T21:57:43.422Z",
+      "description": "Reviewer's write of its scribe channel note was denied by the auto mode check in worker 108; the scribe worked from the diff instead",
+      "evidence": "r029, 108 review file note",
+      "topic": "reviewer scribe note denied in auto mode",
+      "priority": "normal",
+      "status": "unreviewed"
+    }
+  ]
+}

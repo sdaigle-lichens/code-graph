@@ -2,8 +2,9 @@
   "slug": "haiku-subagents-with-graph",
   "created_at": "2026-10-28T16:07:30.278Z",
   "manager": {
-    "name": "haiku-with-code-graph-manager",
-    "set_at": "2026-11-06T13:54:27.932Z"
+    "name": "maestro-mgr-0c7e54b0",
+    "set_at": "2026-12-14T16:28:39.912Z",
+    "session_id": "0c7e54b0-495b-4458-aff4-5bf784b24afc"
   },
   "workers": [
     {
@@ -85,6 +86,36 @@
       "name": "haiku-subagents-with-graph-076",
       "task": "076-make-the-store-s-schema-version-check-fire-and-make-skill-only-edits-re-run-the-tests.md",
       "added_at": "2026-11-07T18:36:08.683Z"
+    },
+    {
+      "name": "haiku-subagents-with-graph-104",
+      "task": "104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md",
+      "pane": "wC:pA",
+      "added_at": "2026-12-14T16:41:36.519Z",
+      "runtime": "host",
+      "manager_approval": false,
+      "approvals_in_manager": true,
+      "code_mode": false
+    },
+    {
+      "name": "haiku-subagents-with-graph-108",
+      "task": "108-bring-the-scribe-skill-md-back-under-its-9-kb-limit.md",
+      "pane": "wC:pB",
+      "added_at": "2026-12-14T21:10:02.248Z",
+      "runtime": "host",
+      "manager_approval": false,
+      "approvals_in_manager": true,
+      "code_mode": false
+    },
+    {
+      "name": "haiku-subagents-with-graph-106",
+      "task": "106-keep-concept-skill-descriptions-at-300-characters-or-less.md",
+      "pane": "wC:pC",
+      "added_at": "2026-12-14T21:10:02.322Z",
+      "runtime": "host",
+      "manager_approval": false,
+      "approvals_in_manager": true,
+      "code_mode": false
     }
   ],
   "log": [
@@ -909,6 +940,193 @@
       "id": "r024",
       "at": "2026-11-07T19:22:00.755Z",
       "by": "haiku-with-code-graph-manager"
+    },
+    {
+      "kind": "review",
+      "id": "m028",
+      "task": "104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md",
+      "round": 1,
+      "file": ".claude/maestro-tasks/104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.review.md",
+      "at": "2026-12-14T16:56:22.640Z",
+      "from": "haiku-subagents-with-graph-104"
+    },
+    {
+      "kind": "verdict",
+      "id": "m028",
+      "task": "104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md",
+      "verdict": "on-track",
+      "effective": "on-track",
+      "at": "2026-12-14T16:59:55.461Z",
+      "by": "maestro-mgr-0c7e54b0"
+    },
+    {
+      "kind": "report",
+      "id": "r025",
+      "task": "104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md",
+      "file": "inbox/r025-104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md",
+      "at": "2026-12-14T18:36:37.348Z",
+      "from": "haiku-subagents-with-graph-104"
+    },
+    {
+      "kind": "ack",
+      "id": "r025",
+      "file": "inbox/r025-104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md",
+      "at": "2026-12-14T18:38:19.514Z",
+      "by": "maestro-mgr-0c7e54b0"
+    },
+    {
+      "kind": "report",
+      "id": "r026",
+      "task": "104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md",
+      "file": "inbox/r026-104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md",
+      "at": "2026-12-14T19:47:59.173Z",
+      "from": "haiku-subagents-with-graph-104"
+    },
+    {
+      "kind": "report",
+      "id": "r027",
+      "task": "104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md",
+      "file": "inbox/r027-104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md",
+      "at": "2026-12-14T20:15:59.209Z",
+      "from": "haiku-subagents-with-graph-104"
+    },
+    {
+      "kind": "ack",
+      "id": "r026",
+      "file": "inbox/r026-104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md",
+      "at": "2026-12-14T20:18:50.630Z",
+      "by": "maestro-mgr-0c7e54b0"
+    },
+    {
+      "kind": "ack",
+      "id": "r027",
+      "file": "inbox/r027-104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md",
+      "at": "2026-12-14T20:18:50.858Z",
+      "by": "maestro-mgr-0c7e54b0"
+    },
+    {
+      "kind": "review",
+      "id": "m029",
+      "task": "108-bring-the-scribe-skill-md-back-under-its-9-kb-limit.md",
+      "round": 1,
+      "file": ".claude/maestro-tasks/108-bring-the-scribe-skill-md-back-under-its-9-kb-limit.review.md",
+      "at": "2026-12-14T21:07:42.436Z",
+      "from": "haiku-subagents-with-graph-108"
+    },
+    {
+      "kind": "verdict",
+      "id": "m029",
+      "task": "108-bring-the-scribe-skill-md-back-under-its-9-kb-limit.md",
+      "verdict": "on-track",
+      "effective": "on-track",
+      "at": "2026-12-14T21:10:33.633Z",
+      "by": "maestro-mgr-0c7e54b0"
+    },
+    {
+      "kind": "report",
+      "id": "r028",
+      "task": "108-bring-the-scribe-skill-md-back-under-its-9-kb-limit.md",
+      "file": "inbox/r028-108-bring-the-scribe-skill-md-back-under-its-9-kb-limit.md",
+      "at": "2026-12-14T21:16:23.302Z",
+      "from": "haiku-subagents-with-graph-108"
+    },
+    {
+      "kind": "review",
+      "id": "m030",
+      "task": "106-keep-concept-skill-descriptions-at-300-characters-or-less.md",
+      "round": 1,
+      "file": ".claude/maestro-tasks/106-keep-concept-skill-descriptions-at-300-characters-or-less.review.md",
+      "at": "2026-12-14T21:22:12.450Z",
+      "from": "haiku-subagents-with-graph-106"
+    },
+    {
+      "kind": "verdict",
+      "id": "m030",
+      "task": "106-keep-concept-skill-descriptions-at-300-characters-or-less.md",
+      "verdict": "redirect",
+      "effective": "redirect",
+      "at": "2026-12-14T21:26:51.229Z",
+      "by": "maestro-mgr-0c7e54b0"
+    },
+    {
+      "kind": "review",
+      "id": "m031",
+      "task": "106-keep-concept-skill-descriptions-at-300-characters-or-less.md",
+      "round": 2,
+      "file": ".claude/maestro-tasks/106-keep-concept-skill-descriptions-at-300-characters-or-less.review-2.md",
+      "at": "2026-12-14T21:28:37.725Z",
+      "from": "haiku-subagents-with-graph-106"
+    },
+    {
+      "kind": "verdict",
+      "id": "m031",
+      "task": "106-keep-concept-skill-descriptions-at-300-characters-or-less.md",
+      "verdict": "on-track",
+      "effective": "on-track",
+      "at": "2026-12-14T21:31:33.914Z",
+      "by": "maestro-mgr-0c7e54b0"
+    },
+    {
+      "kind": "ack",
+      "id": "r028",
+      "file": "inbox/r028-108-bring-the-scribe-skill-md-back-under-its-9-kb-limit.md",
+      "at": "2026-12-14T21:38:45.603Z",
+      "by": "maestro-mgr-0c7e54b0"
+    },
+    {
+      "kind": "report",
+      "id": "r029",
+      "task": "108-bring-the-scribe-skill-md-back-under-its-9-kb-limit.md",
+      "file": "inbox/r029-108-bring-the-scribe-skill-md-back-under-its-9-kb-limit.md",
+      "at": "2026-12-14T21:45:57.873Z",
+      "from": "haiku-subagents-with-graph-108"
+    },
+    {
+      "kind": "report",
+      "id": "r030",
+      "task": "108-bring-the-scribe-skill-md-back-under-its-9-kb-limit.md",
+      "file": "inbox/r030-108-bring-the-scribe-skill-md-back-under-its-9-kb-limit.md",
+      "at": "2026-12-14T21:46:10.774Z",
+      "from": "haiku-subagents-with-graph-108"
+    },
+    {
+      "kind": "ack",
+      "id": "r029",
+      "file": "inbox/r029-108-bring-the-scribe-skill-md-back-under-its-9-kb-limit.md",
+      "at": "2026-12-14T21:48:05.017Z",
+      "by": "maestro-mgr-0c7e54b0"
+    },
+    {
+      "kind": "report",
+      "id": "r031",
+      "task": "106-keep-concept-skill-descriptions-at-300-characters-or-less.md",
+      "file": "inbox/r031-106-keep-concept-skill-descriptions-at-300-characters-or-less.md",
+      "at": "2026-12-14T21:56:50.334Z",
+      "from": "haiku-subagents-with-graph-106"
+    },
+    {
+      "kind": "ack",
+      "id": "r030",
+      "file": "inbox/r030-108-bring-the-scribe-skill-md-back-under-its-9-kb-limit.md",
+      "at": "2026-12-14T21:57:43.356Z",
+      "by": "maestro-mgr-0c7e54b0"
     }
-  ]
+  ],
+  "boundaries": {
+    "base": "1cebe3fcc1e1a183e429dae6baa75befcf133fec"
+  },
+  "tested": {
+    "104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md": {
+      "commit": "3d2cbd1154bdbca107fb7c18a0ae10fbff30a665",
+      "base": "1cebe3fcc1e1a183e429dae6baa75befcf133fec",
+      "result": "red",
+      "at": "2026-12-14T20:23:55.450Z"
+    },
+    "108-bring-the-scribe-skill-md-back-under-its-9-kb-limit.md": {
+      "commit": "57e81e01a88d55529275d04a2e5a93f6e87aa1ce",
+      "base": "1339ee2b0d1399fb56694cd566b635750547da71",
+      "result": "green",
+      "at": "2026-12-14T21:45:51.773Z"
+    }
+  }
 }
