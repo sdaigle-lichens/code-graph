@@ -4,7 +4,9 @@
   "skillsDir": ".claude/skills",
   "concepts": {
     "code-graph-search": {
-      "globs": ["packages/code-graph/src/query/**/*.ts"],
+      "globs": [
+        "packages/code-graph/src/query/**/*.ts"
+      ],
       "skill": ".claude/skills/code-graph-search/SKILL.md"
     },
     "concept-skills-layer": {
@@ -16,13 +18,22 @@
       "skill": ".claude/skills/concept-skills-layer/SKILL.md"
     },
     "scribe-pipeline": {
-      "globs": ["packages/code-graph/src/scribe/**/*.ts"],
+      "globs": [
+        "packages/code-graph/src/scribe/**/*.ts"
+      ],
       "skill": ".claude/skills/scribe-pipeline/SKILL.md"
     }
   },
   "skills": {
-    "version": "1.18",
-    "last_update": "fa0506db6fe9b4087a3716b7d4a7e1edf4f74e5d",
-    "agents": ["backend", "frontend", "refactor", "reviewer", "scribe", "test"]
+    "version": "1.19",
+    "last_update": "ff7cfa5817b2f2f101f14101ee4a183a34e705fc",
+    "agents": [
+      "backend",
+      "frontend",
+      "refactor",
+      "reviewer",
+      "scribe",
+      "test"
+    ]
   }
 }
