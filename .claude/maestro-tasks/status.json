@@ -719,5 +719,17 @@
       "sha": "703edfba645128ce5e29970f869b1172d3c3bfa7",
       "at": "2026-12-14T12:45:25.973Z"
     }
+  },
+  "104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md": {
+    "status": "ready",
+    "blockedBy": [],
+    "epic": "haiku-subagents-with-graph"
+  },
+  "105-keep-concept-skill-skill-md-files-to-a-3-000-token-map-that-stays-searchable-with-its-sub-concepts.md": {
+    "status": "blocked",
+    "blockedBy": [
+      "104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md"
+    ],
+    "epic": "haiku-subagents-with-graph"
   }
 }
