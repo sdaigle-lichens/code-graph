@@ -704,7 +704,12 @@
   },
   "102-notice-when-a-docs-only-concept-s-globs-start-matching-code-record-source-hashes-for-docs-only-extracts-so-skills-status-and-just-store-fresh-see-the-new-files.md": {
     "status": "done",
-    "blockedBy": []
+    "blockedBy": [],
+    "landing": {
+      "result": "merged",
+      "sha": "b04dd1f3e9bda531a51820dae716f237d4d0a4e5",
+      "at": "2026-12-14T02:20:52.465Z"
+    }
   },
   "103-give-the-eval-a-real-docs-only-concept-and-a-case-that-catches-the-expansion-score-bug-again.md": {
     "status": "ready",
