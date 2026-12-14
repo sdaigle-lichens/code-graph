@@ -127,8 +127,10 @@ write to stdout, which would crash a host process) and `extract.ts` / `catalog.t
   concept is not pushed out by enriched vertices, and multiplies the bm25 of a vertex whose name matches a query
   word by `NAME_HIT_FACTOR` (3; query-time, no reindex, order among name hits unchanged), and by 3 more when a non-type-def's whole name equals a query word
   (`NAME_EQUALS_TOKEN_FACTOR`; blended score only, left out of the `maxBm25` normaliser so other hits keep their order; scores can exceed 1, and no consumer assumes at most 1);
+  a non-seed match reached by expansion keeps its boosted score in the blend (ticket 100; reported `bm25` stays 0 and seed-only);
+  a doc seed whose concept has no hit gets up to `DOC_CONCEPT_MATCH_CAP` (5) of that concept's own matches when vertex seeds exist (unexpanded, `bm25` 0, boosted score in the blend);
   `just eval` and `just eval-as-is` are both 7/7 (task 4 `apply` on the real store), pinned by
-  `query/search-partly-enriched.test.ts`.
+  `query/search-partly-enriched.test.ts`, `query/search-expansion-score.test.ts` and `query/search-doc-concept-matches.test.ts`.
 - `search` exits 7 (results still printed) when the top cluster is a weak match or its concept is
   un-enriched: `assessConfidence` in `query/search.ts`, thresholds `LOW_CONFIDENCE_MIN_SCORE` /
   `LOW_CONFIDENCE_MIN_ENRICHED`. Exact name hits and docs-only concepts are exempt. `--json` adds

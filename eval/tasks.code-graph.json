@@ -5,9 +5,7 @@
     "prompt": "token budget truncation",
     "mode": "search",
     "expected": {
-      "concepts_in_top_clusters": [
-        "code-graph-search"
-      ],
+      "concepts_in_top_clusters": ["code-graph-search"],
       "vertices_in_top_k": [
         {
           "name": "truncate",
@@ -32,9 +30,7 @@
     "prompt": "expand graph traversal impact",
     "mode": "search",
     "expected": {
-      "concepts_in_top_clusters": [
-        "code-graph-search"
-      ],
+      "concepts_in_top_clusters": ["code-graph-search"],
       "vertices_in_top_k": [
         {
           "name": "expandVertex",
@@ -55,13 +51,11 @@
   },
   {
     "id": "task-3-preflight-exit-codes",
-    "provenance": "Written after the SQLite migration. The original expectation named checkServerReachable, which the migration deleted along with exit code 2, so this task's expectations are NOT validated against pre-migration output. checkSchemaVersion became storedSchemaVersion in 0.3.44 (2d70eeb); a stale store row kept the old name passing until a rebuild.",
-    "prompt": "preflight config and schema version checks",
+    "provenance": "Written after the SQLite migration. The original expectation named checkServerReachable, which the migration deleted along with exit code 2, so this task's expectations are NOT validated against pre-migration output. checkSchemaVersion became storedSchemaVersion in 0.3.44 (2d70eeb); a stale store row kept the old name passing until a rebuild. Prompt reworded in 0.3.69 (was 'preflight config and schema version checks', user-approved, expectations unchanged): once concept-skills-layer got code globs, its config/check-named vertices were fair answers to the old wording.",
+    "prompt": "preflight loads the config or exits, and checks the schema version",
     "mode": "search",
     "expected": {
-      "concepts_in_top_clusters": [
-        "code-graph-search"
-      ],
+      "concepts_in_top_clusters": ["code-graph-search"],
       "vertices_in_top_k": [
         {
           "name": "preflight",
@@ -86,9 +80,7 @@
     "prompt": "scribe apply drift detection",
     "mode": "search",
     "expected": {
-      "concepts_in_top_clusters": [
-        "scribe-pipeline"
-      ],
+      "concepts_in_top_clusters": ["scribe-pipeline"],
       "vertices_in_top_k": [
         {
           "name": "apply",
@@ -105,9 +97,7 @@
     "prompt": "formatConcept",
     "mode": "search",
     "expected": {
-      "concepts_in_top_clusters": [
-        "code-graph-search"
-      ],
+      "concepts_in_top_clusters": ["code-graph-search"],
       "vertices_in_top_k": [
         {
           "name": "formatConcept",
@@ -124,13 +114,11 @@
   },
   {
     "id": "task-6-docs-only-concept",
-    "provenance": "Written for docs-only concepts (zero vertices, skill doc only). Expectations are NOT validated against pre-migration output.",
+    "provenance": "Written for a docs-only concept (zero vertices, skill doc only). concept-skills-layer had only that shape until 0.3.69 gave it code globs, so this task now runs on a concept that also has vertices. Expectations are NOT validated against pre-migration output.",
     "prompt": "docs-only concept skill resolution skillsDir",
     "mode": "search",
     "expected": {
-      "concepts_in_top_clusters": [
-        "concept-skills-layer"
-      ],
+      "concepts_in_top_clusters": ["concept-skills-layer"],
       "skill_present": true,
       "min_cross_concept_edges": 0
     }
@@ -141,9 +129,7 @@
     "prompt": "half-failed apply leaves stale FTS index",
     "mode": "search",
     "expected": {
-      "concepts_in_top_clusters": [
-        "scribe-pipeline"
-      ],
+      "concepts_in_top_clusters": ["scribe-pipeline"],
       "skill_present": true,
       "min_cross_concept_edges": 0
     }

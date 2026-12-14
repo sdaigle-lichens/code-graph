@@ -42,3 +42,18 @@ Build, in this order:
 ## Blocked by
 
 None — can start immediately
+
+## Post-Mortem
+
+## Post-Mortem
+
+- **Problem:** The ticket's planned fix (expansion-score) did not make the concept-skills-layer globs pass eval task 3 (rank 10, or 9 at seed limit 15); the user had to approve rewording task 3's prompt. With the reworded prompt the unfixed code also scores 7/7, so eval no longer shows the fix.
+  **Fix:** none
+- **Problem:** `just eval-as-is` (partly enriched store) was run only after review and docs, and failed task 6 because of the new globs; this forced a second ranking rule (DOC_CONCEPT_MATCH_CAP) and a full second round of test, review and docs. Builder steps should run eval-as-is as well as eval when they change globs or ranking.
+  **Fix:** none
+- **Problem:** `plugin/scripts/code-graph.cjs` is read-only in the sandbox, so `just build` fails its bundle step for agents; the user had to run it twice.
+  **Fix:** none
+- **Problem:** `just store-fresh` does not notice a docs-only concept gaining code globs (its .ast.json has no file list), so extract + apply had to be run by hand through dist/cli.js.
+  **Fix:** none
+- **Problem:** The reviewer wrote its scribe payload as reviewer.2.md while the handoff check expected reviewer.1.md, giving a false missing-payload flag.
+  **Fix:** none

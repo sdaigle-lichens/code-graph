@@ -184,6 +184,35 @@ describe("searchStore on a partly enriched store", () => {
     );
   });
 
+  it("ticket 100: a match ranked just below the seed limit and reached through expansion keeps its own match score", async () => {
+    const store = newStore();
+    // Ten seeds whose names carry both query words: they fill the seed limit ahead of the target.
+    // (A letter suffix: a digit would join the last word, `config0`, and no longer match `config`.)
+    for (let i = 0; i < 10; i++) {
+      putRecord(store, "vertices", `s${i}`, vertex(`s${i}`, `checkConfig${"ABCDEFGHIJ"[i]}`, "cli"));
+    }
+    // The target matches one query word by name (a longer name, so bm25 does not lift it), so it ranks
+    // 11th, just below the seed limit.
+    putRecord(store, "vertices", "t0", vertex("t0", "loadProjectConfigFromDisk", "cli"));
+    // A neighbour of the same seed that matches nothing, with the same degree as the target.
+    putRecord(store, "vertices", "h0", vertex("h0", "parseArgs", "cli"));
+    putRecord(store, "edges", "e0", edge("e0", "s0", "t0"));
+    putRecord(store, "edges", "e1", edge("e1", "s0", "h0"));
+    for (let i = 0; i < 40; i++) putRecord(store, "vertices", `f${i}`, vertex(`f${i}`, `filler${i}`, "other"));
+    rebuildSearchIndex(store);
+
+    const r = await searchStore(store, "config check", { maxTokens: 6000, json: false });
+    const target = r.hits.find((h) => h.vertex?._key === "t0");
+    const helper = r.hits.find((h) => h.vertex?._key === "h0");
+    assert.ok(target && helper, "expansion from the seed reaches both neighbours");
+    assert.equal(target.bm25, 0, "the target is not a seed (reported bm25 is the seed score only)");
+    assert.equal(target.degree, helper.degree, "equal degree: only the match score can separate them");
+    assert.ok(
+      target.score > helper.score,
+      `matching neighbour (score ${target.score}) must outrank non-matching neighbour (score ${helper.score})`
+    );
+  });
+
   it("ticket 065: a stopword-only query throws SearchNoResultsError rather than boosting anything", async () => {
     const store = newStore();
     putRecord(store, "vertices", "t0", vertex("t0", "apply", "pipeline"));

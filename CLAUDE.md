@@ -30,10 +30,10 @@ The store is `<configRoot>/scribe-output/graph.db` (gitignored; override with `d
   depend on the gitignored `scribe-output/*.enriched.json` of whoever runs it; its `store:` line says so
   (and how many vertices carry a purpose in the real store). `just eval-as-is` (`--store as-is`) measures
   the store untouched and is informational, but it is 7/7 on a partly enriched store too (enriched for
-  code-graph-search and scribe-pipeline, not concept-skills-layer): `searchStore` reserves 2 doc seeds beyond the
+  code-graph-search and scribe-pipeline; concept-skills-layer has code vertices since 0.3.69 but is still un-enriched): `searchStore` reserves 2 doc seeds beyond the
   top 10 and multiplies the bm25 of a name-matching vertex by 3 (`NAME_HIT_FACTOR`), and by 3 more when a non-type-def's whole
   name equals a query word (`NAME_EQUALS_TOKEN_FACTOR`, blended score only; task 4 `apply`). A 6/7 means task 3 or task 4 regressed; a 5/7
-  (tasks 2 and 6) means the doc-seed reserve or the name-hit factor regressed. `search-partly-enriched.test.ts` pins these cases.
+  (tasks 2 and 6) means the doc-seed reserve, the name-hit factor or the doc-concept match cap (`DOC_CONCEPT_MATCH_CAP`, ticket 100) regressed. `search-partly-enriched.test.ts` pins these cases. Task 3 no longer catches the expansion-score fix (the unfixed search also scores 7/7 with the reworded prompt): the `ticket 100` test and `search-expansion-score.test.ts` pin it.
 - `just eval` / `just regraph` first run `just dist-fresh` (`packages/code-graph/scripts/ensure-dist.mjs`:
   package tsc, no pnpm, sandbox-safe) to rebuild a `dist/` older than `src/`; `--check` only
   reports. Eval's `build:` line names the build it measured.

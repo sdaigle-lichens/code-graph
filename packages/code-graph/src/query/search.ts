@@ -233,10 +233,16 @@ const SEED_LIMIT = 10;
 /**
  * Best skill docs kept as seeds even when they rank below SEED_LIMIT. A docs-only concept has no
  * purpose to match, so on a partly enriched store enriched vertices push its doc out of the top 10
- * and the concept never surfaces. A doc seed next to vertex seeds only captures its skill (or an
- * empty docs-only cluster, appended last); it adds no vertex hits.
+ * and the concept never surfaces. A doc seed next to vertex seeds captures its skill; when its concept
+ * has no hit it adds an empty docs-only cluster (appended last), or, for a code concept, that concept's
+ * own best query matches (DOC_CONCEPT_MATCH_CAP).
  */
 const DOC_SEED_RESERVE = 2;
+/**
+ * Most of its own query matches a doc seed brings in when its concept has no hit in the result
+ * (they ranked below SEED_LIMIT). Unexpanded; they keep their own match score (ticket 100).
+ */
+const DOC_CONCEPT_MATCH_CAP = 5;
 /**
  * A vertex whose name contains a query word (a whole-token match on the indexed, camelCase-split
  * name words, never a substring: the match terms are quoted, with no prefix `*`) has its bm25
@@ -323,7 +329,7 @@ export async function searchStore(
   // the exact-name boost becomes a sort tier: a direct symbol hit outranks every
   // token match outright, rather than relying on a multiplier being big enough.
   const w = `${FTS_WEIGHTS.name}, ${FTS_WEIGHTS.purpose}, ${FTS_WEIGHTS.tags}, ${FTS_WEIGHTS.body_md}`;
-  const seeds = (
+  const matches = (
     store
       .prepare(
         `WITH seed AS (
@@ -348,13 +354,21 @@ export async function searchStore(
                   ROW_NUMBER() OVER (PARTITION BY kind ORDER BY exact DESC, base DESC) AS kind_rn
              FROM scored
          )
-         SELECT kind, doc, exact, base, raw
+         SELECT kind, doc, exact, base, raw,
+                rn <= ${SEED_LIMIT} OR (kind = 'doc' AND kind_rn <= ${DOC_SEED_RESERVE}) AS seed
            FROM ranked
-          WHERE rn <= ${SEED_LIMIT} OR (kind = 'doc' AND kind_rn <= ${DOC_SEED_RESERVE})
           ORDER BY exact DESC, base DESC`
       )
-      .all(match, query) as Array<{ kind: string; doc: string; exact: number; base: number; raw: number }>
+      .all(match, query) as Array<{
+      kind: string;
+      doc: string;
+      exact: number;
+      base: number;
+      raw: number;
+      seed: number;
+    }>
   ).map((r) => ({
+    seed: r.seed === 1,
     kind: r.kind,
     doc: JSON.parse(r.doc) as Record<string, unknown>,
     // Score before the name-hit factor: the low-confidence threshold was calibrated on it.
@@ -367,6 +381,9 @@ export async function searchStore(
     // An exact whole-query name hit already leads (sort tier + 5/3), so it is not boosted twice.
     tokenBoost: !r.exact && nameEqualsToken(r.kind, r.doc, tokens) ? NAME_EQUALS_TOKEN_FACTOR : 1,
   }));
+  // One BM25 query returns every match; only the top SEED_LIMIT (plus the doc reserve) seed the
+  // expansion. The rest keep their score for the blended ranking, should expansion reach them.
+  const seeds = matches.filter((m) => m.seed);
 
   if (seeds.length === 0) {
     throw new SearchNoResultsError(query);
@@ -381,11 +398,16 @@ export async function searchStore(
 
   const vertexSeeds = seeds.filter((s) => s.kind === "vertex");
   // Reported `bm25` (and the low-confidence threshold, calibrated on it) is the score without the
-  // name-hit factor; only the blended ranking score below uses the boosted one.
+  // name-hit factor; only the blended ranking score below uses the boosted one. It covers every vertex
+  // that matched the query, not only the seeds: a match ranked just below SEED_LIMIT that expansion
+  // reaches keeps its own score instead of 0 (ticket 100: a near-tie must not become a cliff).
   const boostedScores = new Map<string, number>();
-  for (const s of vertexSeeds) {
-    const k = (s.doc as unknown as Vertex)._key;
-    boostedScores.set(k, Math.max(boostedScores.get(k) ?? 0, s.score * s.tokenBoost));
+  const matchScores = new Map<string, number>();
+  for (const m of matches) {
+    if (m.kind !== "vertex") continue;
+    const k = (m.doc as unknown as Vertex)._key;
+    boostedScores.set(k, Math.max(boostedScores.get(k) ?? 0, m.score * m.tokenBoost));
+    matchScores.set(k, Math.max(matchScores.get(k) ?? 0, m.score));
   }
   const docSeeds = seeds.filter((s) => s.kind !== "vertex");
   const docLoadsVertices = vertexSeeds.length === 0;
@@ -426,6 +448,29 @@ export async function searchStore(
     );
   }
 
+  // A doc seed whose concept has no hit yet (its vertices only match below SEED_LIMIT, behind enriched
+  // peers of other concepts) brings in that concept's own best query matches: unexpanded, with their own
+  // match score, at most DOC_CONCEPT_MATCH_CAP. Without this a code concept whose skill doc is the best
+  // match would vanish from the result, where a docs-only concept still shows as a cluster below.
+  if (!docLoadsVertices) {
+    const present = new Set(Array.from(vertexMap.values()).map((v) => v.vertex.concept));
+    const maps = { vertexMap, edgesInMap, edgesOutMap, crossEdgesMap, incidentEdges };
+    for (const seed of docSeeds) {
+      const concept = (seed.doc as unknown as DocVertex).concept;
+      if (present.has(concept)) continue;
+      present.add(concept);
+      const own = matches
+        .filter((m) => m.kind === "vertex" && (m.doc as unknown as Vertex).concept === concept)
+        .slice(0, DOC_CONCEPT_MATCH_CAP);
+      for (const m of own) {
+        const v = m.doc as unknown as Vertex;
+        if (vertexMap.has(v._key)) continue;
+        collectEdges(store, v._key, maps, false);
+        vertexMap.set(v._key, { vertex: v, bm25: 0 });
+      }
+    }
+  }
+
   // Fetch skill docs for concepts discovered only via expansion
   const conceptsToFetch = Array.from(new Set(Array.from(vertexMap.values()).map((v) => v.vertex.concept))).filter(
     (c) => !skillDocs.has(c)
@@ -435,7 +480,11 @@ export async function searchStore(
     skillDocs.set(concept, skillDoc(store, concept));
   }
 
-  const maxBm25 = Math.max(...vertexSeeds.map((s) => s.score), 1);
+  // Normaliser over the matches in the result (without NAME_EQUALS_TOKEN_FACTOR). A non-seed match ranks
+  // at or below the last vertex seed, so this only differs when no vertex is a seed (doc-only search).
+  let maxBm25 = 1;
+  for (const s of vertexSeeds) maxBm25 = Math.max(maxBm25, s.score);
+  for (const k of vertexMap.keys()) maxBm25 = Math.max(maxBm25, matchScores.get(k) ?? 0);
   const maxDegree = Math.max(...Array.from(incidentEdges.values()).map((s) => s.size), 1);
 
   const hits: SearchHit[] = Array.from(vertexMap.entries()).map(([key, { vertex, bm25 }]) => {
