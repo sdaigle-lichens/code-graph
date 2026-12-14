@@ -686,7 +686,12 @@
   },
   "100-keep-a-query-matching-vertex-s-own-match-score-when-it-is-reached-through-graph-expansion-instead-of-as-a-seed-then-track-concept-skills-layer-s-code.md": {
     "status": "done",
-    "blockedBy": []
+    "blockedBy": [],
+    "landing": {
+      "result": "merged",
+      "sha": "123df923c7c6655209e02bd5c5aac1afd9cd9b00",
+      "at": "2026-12-14T00:19:07.072Z"
+    }
   },
   "101-refuse-a-skills-stamp-when-head-cannot-be-resolved-and-make-an-empty-or-unresolvable-last-update-show-up-in-skills-check-and-the-stop-hook.md": {
     "status": "ready",
