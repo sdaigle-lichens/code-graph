@@ -90,12 +90,12 @@
     {
       "name": "haiku-subagents-with-graph-104",
       "task": "104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md",
-      "pane": "wC:pA",
       "added_at": "2026-12-14T16:41:36.519Z",
       "runtime": "host",
       "manager_approval": false,
       "approvals_in_manager": true,
-      "code_mode": false
+      "code_mode": false,
+      "finished_at": "2026-12-14T22:11:06.516Z"
     },
     {
       "name": "haiku-subagents-with-graph-108",
