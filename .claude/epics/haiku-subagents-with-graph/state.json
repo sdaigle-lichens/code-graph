@@ -100,12 +100,12 @@
     {
       "name": "haiku-subagents-with-graph-108",
       "task": "108-bring-the-scribe-skill-md-back-under-its-9-kb-limit.md",
-      "pane": "wC:pB",
       "added_at": "2026-12-14T21:10:02.248Z",
       "runtime": "host",
       "manager_approval": false,
       "approvals_in_manager": true,
-      "code_mode": false
+      "code_mode": false,
+      "finished_at": "2026-12-14T22:11:06.383Z"
     },
     {
       "name": "haiku-subagents-with-graph-106",
@@ -1146,6 +1146,21 @@
       "id": "r033",
       "file": "inbox/r033-104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md",
       "at": "2026-12-14T22:04:08.197Z",
+      "by": "maestro-mgr-0c7e54b0"
+    },
+    {
+      "kind": "report",
+      "id": "r034",
+      "task": "106-keep-concept-skill-descriptions-at-300-characters-or-less.md",
+      "file": "inbox/r034-106-keep-concept-skill-descriptions-at-300-characters-or-less.md",
+      "at": "2026-12-14T22:06:09.817Z",
+      "from": "haiku-subagents-with-graph-106"
+    },
+    {
+      "kind": "ack",
+      "id": "r034",
+      "file": "inbox/r034-106-keep-concept-skill-descriptions-at-300-characters-or-less.md",
+      "at": "2026-12-14T22:10:42.504Z",
       "by": "maestro-mgr-0c7e54b0"
     }
   ],
