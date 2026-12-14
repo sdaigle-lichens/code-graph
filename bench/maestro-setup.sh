@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Workspace for the maestro cases, run with the empty workspace as cwd.
-# Usage: maestro-setup.sh <repo-root> <maestro-git-dir> <sha> <graph|nograph|noskills>
+# Usage: maestro-setup.sh <repo-root> <maestro-git-dir> <sha> <graph|nograph|noskills|hidden|thin>
+# Hidden and thin (ticket 104) are the no-graph workspace too: hidden turns every concept skill off in
+# .claude/settings.local.json (files kept, hide-concept-skills.mjs); thin lays the copies in
+# bench/thin-skills/ over the root concept skills (thin-concept-skills.mjs).
 # The tree comes from `git archive` (nothing is written in the maestro checkout). Every arm:
 # .claude/settings.json is deleted (it enables code-graph@code-graph and maestro's hooks). Graph arm:
 # scribe-output/graph.db is built by `apply` only, from the committed .ast.json (no extract, no
@@ -34,5 +37,9 @@ else
   rm -rf scribe-output # no graph.db and no .ast.json/.enriched.json either
   if [ "$arm" = noskills ]; then
     node "$repo/bench/strip-concept-skills.mjs" . >/dev/null # exits 1 if it found no concept skill
+  elif [ "$arm" = hidden ]; then
+    node "$repo/bench/hide-concept-skills.mjs" . >/dev/null # skillOverrides only; skill files stay
+  elif [ "$arm" = thin ]; then
+    node "$repo/bench/thin-concept-skills.mjs" . >/dev/null # exits 1 if a stored copy does not fit
   fi
 fi

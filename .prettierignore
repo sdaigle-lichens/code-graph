@@ -40,6 +40,10 @@ docs/
 notes.md
 README.md
 
+# Ticket 104: maestro skill text split into a map plus sub-concepts for the bench. Its sections are
+# moved verbatim, so nothing may rewrite them.
+bench/thin-skills/
+
 # Rust/wasm editor extension — cargo fmt owns it
 editor/
 .claude/reports/
