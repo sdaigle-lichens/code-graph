@@ -25,6 +25,12 @@ does not stop the rest: all blocked skills' lines come back together (text: one 
 `{ stamped, blocked, failed }`). Exit 9 when any was blocked, 1 on another write error, 0 with `--print`.
 One target keeps the single-skill output shape.
 
+**Refusal (exit 16, `EXIT_STAMP_NO_COMMIT`).** `stampCommit` (`skills/commands.ts`) resolves the commit before anything
+is planned, in every stamp form (one, several, repo-level, `--print`). No `--sha` and HEAD unreadable (no commit yet, or
+outside git) exits 16; so does a `--sha` that `isCommitSha` rejects (`SHA_RE` hex only, `git cat-file -e <sha>^{commit}`).
+Abbreviated hex is accepted; `HEAD~1` and other refs are refused. Nothing is written. The check runs first, so exit 16 wins
+over other stamp errors (e.g. a missing `--bump`). Non-git projects cannot stamp.
+
 ## Freshness
 
 `skills status` counts commits and changed files since a skill's `last-update` over the concept's
@@ -41,6 +47,15 @@ changed, N new, N removed file(s)`): `scribe/unextracted.ts` rescans the globs a
 `.ast.json` `meta.files`. Null for an ast.json without `meta.files` (written before 0.3.17). It must
 stay layer-1 safe (fs/crypto/minimatch only; `skills/unextracted-imports.test.ts` guards it). A malformed or
 unknown sha sets `unknownFreshness` (reasons `malformed-sha`, `unknown-commit`).
+
+**Bad stamps (`skills check`).** `checkConceptSkills` lists `badStamps: [{ concept, path, reason }]` for each marked skill
+(a docs-only skill by id) and for the repo-level record (`concept: null`, `path` the file holding it). `reason` is
+`empty` (blank `last-update`) or `unresolvable` (malformed, or unknown to git), from `stampProblem` (`skills/report.ts`).
+Any entry makes `ok` false (`--strict` exits 1). Text: `bad-stamp <concept|(repo-level)>: <path>: ...`. Nothing is listed
+outside git, and in a repo with no commits every stamp is bad.
+
+`conceptsBehindHead` (`scribe/update-run.ts`) counts a marked skill whose `last-update` is empty or `unknownFreshness` as
+behind, but only where HEAD resolves: outside git, with an unborn HEAD, or with no marked skill it starts nothing.
 
 **The count (task 095, 0.3.63).** `conceptWindow(projectRoot, sha, globs, skillPath)` (`skills/report.ts`) splits the commits
 in `<sha>..HEAD` that touched the globs into counted and covered. A commit is covered when its own SKILL.md change is a real

@@ -80,6 +80,7 @@ describe("checkConceptSkills", () => {
       mismatches: [],
       unmarked: [],
       docsOnly: [],
+      badStamps: [],
     });
   });
 
@@ -129,6 +130,74 @@ describe("checkConceptSkills", () => {
     const r = await checkConceptSkills(tmp);
     assert.equal(r.ok, true);
     assert.equal(r.docsOnly.length, 1);
+  });
+});
+
+describe("checkConceptSkills: a last-update that names no commit (task 101)", () => {
+  it("lists empty and unresolvable stamps (concept, docs-only, repo-level) and makes ok false", async () => {
+    git("init", "-q");
+    write("src/a.ts", "1");
+    const head = commitAll("base");
+    config(
+      {
+        blank: { globs: ["src/**"] },
+        unknown: { globs: ["src/**"] },
+        malformed: { globs: ["src/**"] },
+        good: { globs: ["src/**"] },
+      },
+      { skills: { version: "1.0", last_update: "" } }
+    );
+    write(".claude/skills/blank/SKILL.md", marked("blank", ""));
+    write(".claude/skills/unknown/SKILL.md", marked("unknown", "0123456789abcdef0123456789abcdef01234567"));
+    write(".claude/skills/malformed/SKILL.md", marked("malformed", "HEAD~1"));
+    write(".claude/skills/good/SKILL.md", marked("good", head));
+    write("infra/.claude/skills/tf/SKILL.md", marked("tf", ""));
+    const r = await checkConceptSkills(tmp);
+    assert.equal(r.ok, false);
+    assert.deepEqual(r.missing, []);
+    assert.deepEqual(r.mismatches, []);
+    assert.deepEqual(r.badStamps, [
+      { concept: "blank", path: ".claude/skills/blank/SKILL.md", reason: "empty" },
+      { concept: "unknown", path: ".claude/skills/unknown/SKILL.md", reason: "unresolvable" },
+      { concept: "malformed", path: ".claude/skills/malformed/SKILL.md", reason: "unresolvable" },
+      { concept: "tf", path: "infra/.claude/skills/tf/SKILL.md", reason: "empty" },
+      { concept: null, path: "scribe.config.json", reason: "empty" },
+    ]);
+  });
+
+  it("is ok when every stamp names a commit, abbreviated or not", async () => {
+    git("init", "-q");
+    write("src/a.ts", "1");
+    const head = commitAll("base");
+    config({ a: { globs: ["src/**"] }, b: { globs: ["src/**"] } }, { skills: { version: "1.0", last_update: head } });
+    write(".claude/skills/a/SKILL.md", marked("a", head));
+    write(".claude/skills/b/SKILL.md", marked("b", head.slice(0, 8)));
+    const r = await checkConceptSkills(tmp);
+    assert.deepEqual(r.badStamps, []);
+    assert.equal(r.ok, true);
+  });
+
+  it("lists nothing outside a git repository: no commit can be named there", async () => {
+    config({ a: { globs: ["src/**"] } }, { skills: { version: "1.0", last_update: "" } });
+    write(".claude/skills/a/SKILL.md", marked("a", ""));
+    const r = await checkConceptSkills(tmp);
+    assert.deepEqual(r.badStamps, []);
+    assert.equal(r.ok, true);
+  });
+
+  it("names the legacy .claude/concept-skills.json record when its last_update is empty or unknown", async () => {
+    git("init", "-q");
+    write("src/a.ts", "1");
+    commitAll("base");
+    config({ a: { globs: ["src/**"] } });
+    write(".claude/concept-skills.json", JSON.stringify({ version: "1.0", last_update: "" }));
+    const blank = await checkConceptSkills(tmp);
+    assert.equal(blank.ok, false);
+    assert.deepEqual(blank.badStamps, [{ concept: null, path: ".claude/concept-skills.json", reason: "empty" }]);
+
+    write(".claude/concept-skills.json", JSON.stringify({ version: "1.0", last_update: "HEAD~1" }));
+    const bad = await checkConceptSkills(tmp);
+    assert.deepEqual(bad.badStamps, [{ concept: null, path: ".claude/concept-skills.json", reason: "unresolvable" }]);
   });
 });
 
