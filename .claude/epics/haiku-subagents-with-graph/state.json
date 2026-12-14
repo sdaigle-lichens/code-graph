@@ -1110,6 +1110,43 @@
       "file": "inbox/r030-108-bring-the-scribe-skill-md-back-under-its-9-kb-limit.md",
       "at": "2026-12-14T21:57:43.356Z",
       "by": "maestro-mgr-0c7e54b0"
+    },
+    {
+      "kind": "ack",
+      "id": "r031",
+      "file": "inbox/r031-106-keep-concept-skill-descriptions-at-300-characters-or-less.md",
+      "at": "2026-12-14T21:58:24.612Z",
+      "by": "maestro-mgr-0c7e54b0"
+    },
+    {
+      "kind": "report",
+      "id": "r032",
+      "task": "104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md",
+      "file": "inbox/r032-104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md",
+      "at": "2026-12-14T21:59:20.179Z",
+      "from": "haiku-subagents-with-graph-104"
+    },
+    {
+      "kind": "report",
+      "id": "r033",
+      "task": "104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md",
+      "file": "inbox/r033-104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md",
+      "at": "2026-12-14T21:59:34.208Z",
+      "from": "haiku-subagents-with-graph-104"
+    },
+    {
+      "kind": "ack",
+      "id": "r032",
+      "file": "inbox/r032-104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md",
+      "at": "2026-12-14T22:03:16.196Z",
+      "by": "maestro-mgr-0c7e54b0"
+    },
+    {
+      "kind": "ack",
+      "id": "r033",
+      "file": "inbox/r033-104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md",
+      "at": "2026-12-14T22:04:08.197Z",
+      "by": "maestro-mgr-0c7e54b0"
     }
   ],
   "boundaries": {
@@ -1117,10 +1154,10 @@
   },
   "tested": {
     "104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md": {
-      "commit": "3d2cbd1154bdbca107fb7c18a0ae10fbff30a665",
-      "base": "1cebe3fcc1e1a183e429dae6baa75befcf133fec",
-      "result": "red",
-      "at": "2026-12-14T20:23:55.450Z"
+      "commit": "106ad13593c64491df212cb730a5e95c05136d63",
+      "base": "b75e1df1112c3509114ba82ec8b75114fc85707c",
+      "result": "green",
+      "at": "2026-12-14T21:59:13.555Z"
     },
     "108-bring-the-scribe-skill-md-back-under-its-9-kb-limit.md": {
       "commit": "57e81e01a88d55529275d04a2e5a93f6e87aa1ce",

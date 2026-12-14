@@ -30,6 +30,16 @@ Branch `task-104`, on top of aa10d34, `docs/evals.md` only:
 
 The code is unchanged since aa10d34 (bench tests 272 pass, `just check` passed there). Full verification left to the landing.
 
+## Proposed merge
+
+`task-104` at 106ad13 into `main` at b75e1df (merges clean, full verification green on 106ad13, from turbo cache).
+
+1. Stash the main checkout's uncommitted `.claude/maestro.json` and six `.claude/scripts/**` files as `maestro-merge-task-104`.
+2. Merge task-104 (`maestro-task-status.cjs merge`): removes the worktree and deletes the branch.
+3. Restore that stash.
+
+Steps 1 and 3 are blocked by the worker's sandbox, so the user runs all three as one `!` line. The worktree's gitignored `bench/results/2026-12-14T18-*` are lost with it unless copied first.
+
 ## Goal
 
 Measure, before building option A, whether thin concept skills (a map plus on-demand sub-concepts) keep Haiku 5.5's pass rate at a lower cost than full ones.
