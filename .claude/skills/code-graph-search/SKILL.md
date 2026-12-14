@@ -27,7 +27,7 @@ query string
 [3] Expand vertex seeds  ← graph traversal, depth-bounded
    │
    ▼
-[4] Expand doc seeds     ← capture skill doc; load top-20 (by degree) concept vertices ONLY if no vertex seeds
+[4] Expand doc seeds     ← capture skill doc; load top-20 (by degree) concept vertices ONLY if no vertex seeds; with vertex seeds, up to 5 own matches of a hitless doc-seed concept (not expanded)
    │
    ▼
 [5] Score         ← 0.7 × (bm25/max) + 0.3 × (degree/max)
@@ -66,7 +66,7 @@ because a bare `AND` / `OR` / `NEAR` / `*` / `-` / `:` in user input is an FTS5 
 `unicode61` does **not** split camelCase, so the `name` column is indexed as the identifier
 **plus its words** (`nameIndexText`, `rows.ts`: `parseGapsHandled parse gaps handled`, written by
 `rebuildSearchIndex`). A bare `gaps handled` therefore reaches an un-enriched vertex by name; an
-exact identifier query still matches the whole token. `toMatchExpr` also offers the words of a
+exact identifier query still matches the whole token. A digit stays on its word (`checkConfig0` indexes `config0`), so a test fixture that needs a name hit uses letter suffixes. `toMatchExpr` also offers the words of a
 `SCREAMING_SNAKE` token alongside the phrase. Why: in a consumer where most concepts are
 un-enriched, only enriched purposes matched plain-language queries, so the two enriched concepts
 crowded out everything else (maestro eval 2/8 -> 7/8). The row format is `FTS_FORMAT`
@@ -86,9 +86,8 @@ among name hits is unchanged and the expected vertices and clusters of the strip
 only feeds the blended `score`; the reported `bm25` (and the low-confidence threshold) stays unboosted. Query-time:
 no `FTS_FORMAT` bump, no reindex. A docs-only concept has no purpose,
 so enriched vertices pushed its doc past the top 10 and it never surfaced (task 6): the seed query
-keeps the top 10 **plus the best `DOC_SEED_RESERVE` (2) docs** outside it. Such a doc seed next to vertex
-seeds only captures its skill, or an empty docs-only cluster appended last; it adds no vertex hits and
-leaves `docOnly` and confidence unchanged.
+keeps the top 10 **plus the best `DOC_SEED_RESERVE` (2) docs** outside it. A doc seed next to vertex seeds captures its skill and, when its concept has no hit yet, brings up to
+`DOC_CONCEPT_MATCH_CAP` (5) of that concept's own matches (Phase 4). A concept with no live vertices gets an empty docs-only cluster appended last. `docOnly` is unchanged.
 
 **Whole-name equals a query word (ticket 065).** On the real partly enriched store `scribe apply drift detection` ranked `apply`
 (bm25 3.12, degree 51) 4th behind `NeverAppliedDrift`, `DriftJson` and `isConceptApplied`: their names and purposes hit several
@@ -100,7 +99,8 @@ boosted vertex can exceed 1, and no consumer assumes at most 1. Reported `bm25` 
 Real store: `just eval-as-is` 6/7 -> 7/7 (`apply` 1st); `just eval` stays 7/7;
 `query/search-partly-enriched.test.ts` pins both cases.
 
-`LIMIT 10` — top 10 seeds only (`SEED_LIMIT`; plus the reserved doc seeds above). No surviving tokens, or no matches → `SearchNoResultsError`
+`LIMIT 10` — the seeds are the top 10 (`SEED_LIMIT`) plus the reserved doc seeds above. The query returns every match, flagged
+`seed` or not: only seeds expand, but a non-seed match that expansion reaches keeps its own boosted score in the blended score (ticket 100). No surviving tokens, or no matches → `SearchNoResultsError`
 (CLI exit 6).
 
 One FTS table covers both `vertices` and `docs`, because `bm25()` scores are only comparable
@@ -136,7 +136,7 @@ The inbound traversal attributes **depth-2 rows to the seed as well**, inflating
 That is a quirk of the original pipeline that the scores and the rendered inbound-edge list
 both depend on — reproduced deliberately, not a bug to fix in passing.
 
-Neighbors discovered here are added to `vertexMap` with `bm25 = 0` (they didn't BM25-match; they got pulled in by structure). They are **not themselves expanded** — depth caps at the values above.
+Neighbors discovered here are added to `vertexMap` with a reported `bm25 = 0` (they got pulled in by structure). A neighbour that matched the query keeps its own boosted match score in the blended score (Phase 5, ticket 100). They are **not themselves expanded** — depth caps at the values above.
 
 Skill doc for the seed's concept is loaded into `skillDocs` map.
 
@@ -152,6 +152,8 @@ Conditionally (`loadVertices === true`, i.e. zero vertex seeds): load the doc's 
 - Candidates are sorted by degree desc (stable; ties keep `type, key` order) and only the top 20 enter `vertexMap`. A concept can hold hundreds of vertices.
 - `SearchResult.docOnly` is `vertexSeeds.length === 0`. `formatSearch` then adds a one-line hint under the totals: matched only through skill docs, enrich the concept with the `scribe` skill so its vertices match by purpose/tags.
 
+**Vertex seeds exist and the doc seed's concept has no hit** (`DOC_CONCEPT_MATCH_CAP = 5`, ticket 100 follow-up): after the doc loop, each doc seed whose concept has no vertex in `vertexMap` adds up to 5 of that concept's own matches, in match order (the same BM25 query, so no second query). They are collected with `collectEdges(..., addNeighbors=false)` (degree only, no neighbours), reported `bm25 = 0`, and keep their own boosted match score in the blend (Phase 5). A match already in the result is not added twice. A concept with no live vertices is unaffected: it gets the empty docs-only cluster as before.
+
 **Why the conditional**: when vertex seeds exist, loading all concept vertices floods the result with unrelated symbols (the original "35-vertex bloat" bug). Vertex seeds + their structural/impact expansions already cover the relevant subgraph.
 
 ## Phase 5 — Score
@@ -162,10 +164,12 @@ After expansion:
 score = 0.7 × (bm25 / maxBm25) + 0.3 × (degree / maxDegree)
 ```
 
-- `bm25` is the seed score (0 for expansion-only neighbors). In this formula it includes the
-  `NAME_HIT_FACTOR` boost for name-matching vertices and the `NAME_EQUALS_TOKEN_FACTOR` boost for a vertex whose whole
-  name equals a query word (see Partly enriched stores; `maxBm25` excludes the latter); the `bm25`
-  reported on a hit and the low-confidence threshold use the unboosted score.
+- `bm25` in this formula is the vertex's match score: a seed's, or for an expansion neighbour that matched the query its own
+  (0 for a non-matching neighbour). It includes the `NAME_HIT_FACTOR` boost for name-matching vertices and the
+  `NAME_EQUALS_TOKEN_FACTOR` boost for a vertex whose whole name equals a query word (see Partly enriched stores).
+- `maxBm25` = max over the vertex seeds and every matching vertex in the result, without the `NAME_EQUALS_TOKEN_FACTOR` boost.
+  It differs from the seeds-only max mainly on doc-only searches.
+- The `bm25` reported on a hit and the low-confidence threshold are seed-only and unboosted: 0 for every expansion neighbour.
 - `degree` is the count of edges incident to the vertex within the result set.
 - Weights bias toward textual relevance but reward graph centrality.
 
@@ -203,7 +207,7 @@ iterates (max 3) until `~N tokens` equals the size of the text containing it, al
 `searchStore` sets `result.confidence` via `assessConfidence` for the top cluster: low when its best
 raw seed score is under `LOW_CONFIDENCE_MIN_SCORE` (4), or its concept is un-enriched / under
 `LOW_CONFIDENCE_MIN_ENRICHED` (0.5) of its core (`analyzeConceptGaps` ratio). Never low for an exact
-symbol-name hit or a docs-only concept (no live vertices). `formatSearch` prints a
+symbol-name hit or a docs-only concept (no live vertices). A top cluster made only of doc-seed matches (`bm25` 0) reads as weak. `formatSearch` prints a
 `> Low confidence: ...` line naming grep or the SKILL.md path; `cli.ts` sets exit code 7 (results
 still printed) and `--json` adds `low_confidence` + `low_confidence_reason` (as `extra`, so
 `budgetSearchJson` always keeps them). The `confidence` object itself is also in the JSON.
@@ -213,7 +217,7 @@ still printed) and `--json` adds `low_confidence` + `low_confidence_reason` (as 
 Three-step degradation if markdown exceeds `maxTokens`:
 
 1. Strip ` — why: "..."` reason strings from edges.
-2. Drop low-degree leaves (`degree ≤ 1` AND `bm25 === 0`). A cluster that would be emptied (doc-seeded concepts) keeps its top 5 hits instead, so trimming never removes the concept.
+2. Drop low-degree leaves (`degree ≤ 1` AND `bm25 === 0`; a doc-seed match, `bm25` 0, survives only at `degree > 1`). A cluster that would be emptied (doc-seeded concepts) keeps its top 5 hits instead, so trimming never removes the concept.
 3. Truncate skill body between `<!--SKILL_START-->` / `<!--SKILL_END-->` sentinels to first ~2000 chars.
 4. Hard-truncate.
 
@@ -252,7 +256,7 @@ A non-compact `gaps` value passed to `budgetSearchJson` is opaque and never trim
 - **`expandDoc` vertex loading is conditional.** Without the `vertexSeeds.length === 0` guard, single-symbol searches return whole-concept dumps.
 - **`has-type` belongs in structural outbound.** Type-defs are useful context (one or two per function); removing it loses signal without saving meaningful tokens. Was reviewed once — stay the course.
 - **Inbound depth-2 only filters `impactTypes`.** Don't include `mounts` / `uses-hook` inbound at depth 2 — that pulls in entire component trees.
-- **Seeds are limited to 10** (plus the 2 reserved doc seeds). Raising this multiplies expansion cost; don't drop the doc reserve, it is what keeps a docs-only concept visible on a partly enriched store.
+- **Seeds are limited to 10** (plus the 2 reserved doc seeds), and seeds alone decide expansion. Raising this multiplies expansion cost; don't drop the doc reserve, it is what keeps a docs-only concept visible on a partly enriched store. A non-seed match is scored, never expanded.
 - **`toMatchExpr` joins tokens with `OR`, never as a phrase or with `AND`.** Phrase or all-terms matching kills multi-word natural-language queries.
 
 ## Common refactor pitfalls
@@ -272,7 +276,9 @@ A non-compact `gaps` value passed to `budgetSearchJson` is opaque and never trim
 - `packages/code-graph/src/query/search.ts` — pipeline implementation; `search` (runs `preflight`) wraps exported `searchStore(db, query, opts)`, which tests call directly
 - `packages/code-graph/src/query/search.test.ts` — doc-only cap, edges, hint, not-enriched marker and budget cluster-keep tests
 - `packages/code-graph/src/query/confidence.test.ts` — `assessConfidence` thresholds and exact-hit / docs-only exemptions
-- `packages/code-graph/src/query/search-partly-enriched.test.ts` — eval tasks 2 and 6 pinned on a partly enriched fixture
+- `packages/code-graph/src/query/search-partly-enriched.test.ts` — eval tasks 2 and 6 and the ticket 100 expansion score pinned on a partly enriched fixture
+- `packages/code-graph/src/query/search-expansion-score.test.ts` — seed-limit expansion, the unboosted reported bm25 and the doc-only normaliser (ticket 100)
+- `packages/code-graph/src/query/search-doc-concept-matches.test.ts` — a hitless doc seed's concept gets up to 5 unexpanded matches with bm25 0; the docs-only path is unchanged
 - `packages/code-graph/src/query/search-exit.test.ts` — exit code 7 and `low_confidence` JSON fields
 - `packages/code-graph/src/query/search-gaps-budget.test.ts` — compact `gaps` trimming and `dropped.gaps`
 - `packages/code-graph/src/query/index-format.test.ts` — `fts_format` stamp and one-time reindex

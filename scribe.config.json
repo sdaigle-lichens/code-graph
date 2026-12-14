@@ -8,7 +8,11 @@
       "skill": ".claude/skills/code-graph-search/SKILL.md"
     },
     "concept-skills-layer": {
-      "globs": ["packages/code-graph/src/skills/**/*.md"],
+      "globs": [
+        "packages/code-graph/src/skills/**/*.ts",
+        "packages/code-graph/src/install-mode.ts",
+        "packages/code-graph/src/git-run.ts"
+      ],
       "skill": ".claude/skills/concept-skills-layer/SKILL.md"
     },
     "scribe-pipeline": {
