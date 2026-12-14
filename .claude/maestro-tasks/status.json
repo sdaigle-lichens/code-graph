@@ -712,7 +712,7 @@
     }
   },
   "103-give-the-eval-a-real-docs-only-concept-and-a-case-that-catches-the-expansion-score-bug-again.md": {
-    "status": "ready",
+    "status": "done",
     "blockedBy": []
   }
 }
