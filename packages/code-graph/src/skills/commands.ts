@@ -25,6 +25,7 @@ import {
   blindStampWarning,
   type BlindStampWarning,
   checkConceptSkills,
+  MAX_DESCRIPTION_LENGTH,
   conceptSkillsStatus,
   findConceptStatus,
   headSha,
@@ -388,8 +389,8 @@ export function registerSkillsCommands(program: Command): void {
   skills
     .command("check")
     .description(
-      "concepts without a SKILL.md, path mismatches, unmarked skills, docs-only skills, and stamps whose " +
-        "last-update names no commit"
+      "concepts without a SKILL.md, path mismatches, unmarked skills, docs-only skills, stamps whose " +
+        `last-update names no commit, and descriptions over ${MAX_DESCRIPTION_LENGTH} characters (warning)`
     )
     .option("--json", "machine-readable output")
     .option("--strict", "exit 1 when a concept is missing its skill, has a path mismatch or a bad stamp")
@@ -412,6 +413,12 @@ export function registerSkillsCommands(program: Command): void {
           out(`  bad-stamp ${b.concept ?? "(repo-level)"}: ${b.path}: ${key} ${what} (${b.reason})`);
         }
         for (const d of report.docsOnly) out(`  docs-only ${d.id}: ${d.path}`);
+        for (const l of report.longDescriptions) {
+          out(
+            `  long-description ${l.concept}: ${l.path}: description is ${l.length} characters, ` +
+              `over ${MAX_DESCRIPTION_LENGTH} (warning)`
+          );
+        }
       }
       if (opts.strict && !report.ok) process.exit(1);
     });

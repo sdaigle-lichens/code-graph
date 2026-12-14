@@ -81,7 +81,53 @@ describe("checkConceptSkills", () => {
       unmarked: [],
       docsOnly: [],
       badStamps: [],
+      longDescriptions: [],
     });
+  });
+
+  it("lists a description over 300 characters, not one at exactly 300, and stays ok", async () => {
+    const described = (name: string, description: string) =>
+      marked(name).replace('description: "x"', () => description);
+    config({ at: { globs: ["src/at/**"] }, over: { globs: ["src/over/**"] } });
+    write(".claude/skills/at/SKILL.md", described("at", `description: "${"a".repeat(300)}"`));
+    write(".claude/skills/over/SKILL.md", described("over", `description: ${"a".repeat(301)}`));
+    // A folded block and a wrapped value are measured whole, not by their first line.
+    const half = "a".repeat(150);
+    write(".claude/skills/block/SKILL.md", described("block", `description: >-\n  ${half}\n  ${half}`));
+    write(".claude/skills/wrapped/SKILL.md", described("wrapped", `description: '${half}\n  ${half}'`));
+    const r = await checkConceptSkills(tmp);
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.longDescriptions, [
+      { concept: "block", path: ".claude/skills/block/SKILL.md", length: 301 },
+      { concept: "over", path: ".claude/skills/over/SKILL.md", length: 301 },
+      { concept: "wrapped", path: ".claude/skills/wrapped/SKILL.md", length: 301 },
+    ]);
+  });
+
+  it("counts characters, not UTF-16 units, and keys a docs-only skill by its id without clearing ok", async () => {
+    const described = (name: string, description: string) =>
+      marked(name).replace('description: "x"', () => description);
+    config({ auth: { globs: ["src/auth/**"] } });
+    // 300 emoji are 600 UTF-16 units but 300 characters: not over the limit.
+    write(".claude/skills/auth/SKILL.md", described("auth", `description: "${"😀".repeat(300)}"`));
+    // No concept claims this one, so it is a docs-only skill and reports under its id.
+    write(".claude/skills/ops/SKILL.md", described("ops", `description: ${"😀".repeat(301)}`));
+    const r = await checkConceptSkills(tmp);
+    assert.equal(r.ok, true);
+    assert.equal(r.docsOnly.length, 1);
+    assert.deepEqual(r.longDescriptions, [{ concept: "ops", path: ".claude/skills/ops/SKILL.md", length: 301 }]);
+  });
+
+  it("keys a long description by the concept when its declared skill sits under another directory", async () => {
+    config({ billing: { globs: ["src/billing/**"], skill: "apps/web/.claude/skills/invoices/SKILL.md" } });
+    write(
+      "apps/web/.claude/skills/invoices/SKILL.md",
+      marked("invoices").replace('description: "x"', () => `description: ${"a".repeat(301)}`)
+    );
+    const r = await checkConceptSkills(tmp);
+    assert.deepEqual(r.longDescriptions, [
+      { concept: "billing", path: "apps/web/.claude/skills/invoices/SKILL.md", length: 301 },
+    ]);
   });
 
   it("reports a concept with no skill, and one whose declared path is absent", async () => {

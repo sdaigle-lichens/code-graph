@@ -9,10 +9,11 @@
 // Layer 1: git is the only freshness source here. Nothing may load `node:sqlite`, `typescript` or
 // `ts-morph`.
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { basename, relative, resolve } from "node:path";
 import { gitRead } from "../git-run.js";
 import { discoverConceptSkills, type ConceptSkill } from "./concept-skills.js";
+import { frontmatterDescription } from "./frontmatter.js";
 import { readConcepts, readConceptSkillsState, type SkillsConcept } from "./state.js";
 // Graph-free on purpose (fs + hashing + minimatch): see the header and the layer-1 import guard test.
 import { unextractedChanges, type UnextractedChanges } from "../scribe/unextracted.js";
@@ -64,12 +65,28 @@ export interface CheckReport {
    * id, or null for the repo-level record (`path` is then the file holding it). Never listed outside git.
    */
   badStamps: { concept: string | null; path: string; reason: StampProblem }[];
+  /**
+   * Concept skills whose frontmatter description is over `MAX_DESCRIPTION_LENGTH` characters. A warning:
+   * it does not clear `ok`. `concept` is the concept key, or a docs-only skill's id.
+   */
+  longDescriptions: { concept: string; path: string; length: number }[];
 }
+
+/** A concept skill's description is loaded into every agent's skill listing: longer than this is reported. */
+export const MAX_DESCRIPTION_LENGTH = 300;
 
 export async function checkConceptSkills(projectRoot: string): Promise<CheckReport> {
   const skills = await discoverConceptSkills(projectRoot);
   const matched = matchConcepts(projectRoot, skills);
-  const report: CheckReport = { ok: true, missing: [], mismatches: [], unmarked: [], docsOnly: [], badStamps: [] };
+  const report: CheckReport = {
+    ok: true,
+    missing: [],
+    mismatches: [],
+    unmarked: [],
+    docsOnly: [],
+    badStamps: [],
+    longDescriptions: [],
+  };
   const badStamp = (concept: string | null, path: string, lastUpdate: string) => {
     const reason = stampProblem(projectRoot, lastUpdate);
     if (reason) report.badStamps.push({ concept, path, reason });
@@ -100,6 +117,12 @@ export async function checkConceptSkills(projectRoot: string): Promise<CheckRepo
     if (claimed.has(s.skillPath)) continue;
     report.docsOnly.push({ id: s.id, path: rel(projectRoot, s.skillPath) });
     badStamp(s.id, rel(projectRoot, s.skillPath), s.lastUpdate);
+  }
+  for (const s of skills) {
+    const length = [...frontmatterDescription(readFileSync(s.skillPath, "utf8"))].length;
+    if (length <= MAX_DESCRIPTION_LENGTH) continue;
+    const owner = matched.find((m) => (m.byPath ?? m.byName)?.skillPath === s.skillPath);
+    report.longDescriptions.push({ concept: owner?.concept ?? s.id, path: rel(projectRoot, s.skillPath), length });
   }
   const state = readConceptSkillsState(projectRoot);
   if (state) badStamp(null, state.source, state.last_update);

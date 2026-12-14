@@ -75,6 +75,11 @@ itself. Git history and comments are where those live.
 
 ### 3. Deepen the `SKILL.md`
 
+The frontmatter `description` is **at most 300 characters**: one sentence on what the concept covers,
+then "Use when..." with its trigger words (main modules, user-facing feature). Write it within that,
+and rewrite one that is over (keep the trigger words). Move dropped detail into the body when the body
+does not already say it; do not delete it.
+
 - **What this is, and where it lives.** One paragraph, then a file/directory map.
 - **How it works.** Mechanism and invariants — the reasoning needed *before* changing anything.
 - **Its relationships.** Other concept skills it touches, by name.

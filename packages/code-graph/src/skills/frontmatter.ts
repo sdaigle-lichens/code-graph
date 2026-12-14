@@ -33,6 +33,60 @@ function unquote(s: string): string {
   return s.trim().replace(/^["']|["']$/g, "");
 }
 
+/** `>` and `|`, with the optional chomping and indentation indicators and a trailing comment. */
+const BLOCK_SCALAR_RE = /^([>|])[+-]?\d*[+-]?(\s+#.*)?$/;
+
+/** YAML line folding: a line break reads as one space, a blank line as a newline. */
+function fold(lines: string[]): string {
+  let out = "";
+  let breaks = 0;
+  for (const line of lines) {
+    if (!line) breaks++;
+    else {
+      out += out ? "\n".repeat(breaks) || " " : "";
+      out += line;
+      breaks = 0;
+    }
+  }
+  return out;
+}
+
+/**
+ * The top-level `description` as a YAML reader sees it, which `parseFrontmatter` does not give: that
+ * one reads a single line, so a `>` / `|` block or a wrapped value would measure as a few characters.
+ * Covers plain, quoted and block scalars; `""` when there is no description.
+ */
+export function frontmatterDescription(content: string): string {
+  const match = content.match(/^---\s*\n([\s\S]*?)\n---/);
+  if (!match) return "";
+  const lines = match[1].split(/\r?\n/);
+
+  const start = lines.findIndex((l) => /^description\s*:/.test(l));
+  if (start === -1) return "";
+  const first = lines[start].slice(lines[start].indexOf(":") + 1).trim();
+  const rest: string[] = [];
+  for (const line of lines.slice(start + 1)) {
+    if (line.trim() && !/^\s/.test(line)) break; // dedented: the value ended
+    rest.push(line);
+  }
+
+  const block = BLOCK_SCALAR_RE.exec(first);
+  if (block) {
+    const indent = Math.min(...rest.filter((l) => l.trim()).map((l) => l.length - l.trimStart().length));
+    const body = rest.map((l) => l.slice(indent).trimEnd());
+    return (block[1] === "|" ? body.join("\n") : fold(body)).trim();
+  }
+
+  const value = fold([first, ...rest.map((l) => l.trim())]).trim();
+  if (value.length > 1 && value.startsWith('"') && value.endsWith('"')) {
+    return value.slice(1, -1).replace(/\\(["\\])/g, "$1");
+  }
+  if (value.length > 1 && value.startsWith("'") && value.endsWith("'")) {
+    return value.slice(1, -1).replace(/''/g, "'");
+  }
+  return value.replace(/\s+#.*$/, "");
+}
+
 /**
  * The scalar entries of the frontmatter's `metadata:` map — the Agent Skills spec's home for
  * third-party key-value data, and one of the six fields that survive a claude.ai upload or

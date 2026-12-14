@@ -735,6 +735,7 @@ for (const cli of CLIS) {
         unmarked: [{ concept: "plain", path: ".claude/skills/plain/SKILL.md" }],
         docsOnly: [{ id: "tf", path: "infra/.claude/skills/tf/SKILL.md" }],
         badStamps: [],
+        longDescriptions: [],
       });
       assert.equal(run(cli.path, ["skills", "check", "--strict", "--root", tmp]).code, 1);
 
@@ -744,6 +745,29 @@ for (const cli of CLIS) {
       assert.equal(ok.code, 0);
       assert.match(ok.stdout, /^concept skills: ok\n/);
       assert.match(ok.stdout, /docs-only tf/);
+    });
+
+    it("check lists a description over 300 characters in --json and text, and --strict still passes", () => {
+      write("scribe.config.json", JSON.stringify({ project: "p", concepts: { auth: { globs: ["src/auth/**"] } } }));
+      write(
+        ".claude/skills/auth/SKILL.md",
+        marked("auth").replace(/^description:.*$/m, `description: ${"a".repeat(301)}`)
+      );
+
+      const r = run(cli.path, ["skills", "check", "--json", "--strict", "--root", tmp]);
+      assert.equal(r.code, 0, r.stderr);
+      assert.equal(json(r).ok, true);
+      assert.deepEqual(json(r).longDescriptions, [
+        { concept: "auth", path: ".claude/skills/auth/SKILL.md", length: 301 },
+      ]);
+
+      const text = run(cli.path, ["skills", "check", "--strict", "--root", tmp]);
+      assert.equal(text.code, 0, text.stderr);
+      assert.match(text.stdout, /^concept skills: ok\n/);
+      assert.match(
+        text.stdout,
+        /long-description auth: \.claude\/skills\/auth\/SKILL\.md: description is 301 characters, over 300 \(warning\)/
+      );
     });
 
     it("check names a last-update that is empty or names no commit, in --json and text, and is not ok", () => {
