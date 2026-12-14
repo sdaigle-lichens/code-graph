@@ -402,6 +402,76 @@ describe("ensure-store.mjs against the real dist/cli.js", () => {
     assert.equal(ensureStore(["--check"]).status, 0);
   });
 
+  /** Adds a docs-only concept `d` (its globs match only its SKILL.md) to the fixture's config. */
+  function addDocsOnly(globs: string[] = [".claude/skills/d/*.md"]) {
+    const skill = path.join(root, ".claude", "skills", "d", "SKILL.md");
+    fs.mkdirSync(path.dirname(skill), { recursive: true });
+    fs.writeFileSync(skill, "# d\n\nA docs-only concept.\n");
+    const config = JSON.parse(fs.readFileSync(path.join(root, "scribe.config.json"), "utf8"));
+    config.concepts.d = { globs, skill: ".claude/skills/d/SKILL.md" };
+    fs.writeFileSync(path.join(root, "scribe.config.json"), JSON.stringify(config, null, 2));
+  }
+
+  it(
+    "rebuilds a docs-only concept whose globs start matching code, naming the new files, then holds its vertices",
+    { timeout: TIMEOUT_MS },
+    () => {
+      fixture(["a"]);
+      addDocsOnly();
+      assert.equal(ensureStore().status, 0);
+      assert.equal(liveCount("d"), 0, "docs-only: no code vertices");
+      const dAst = path.join(root, "scribe-output", "d.ast.json");
+      assert.deepEqual(JSON.parse(fs.readFileSync(dAst, "utf8")).meta.files, {});
+      // No code under its globs: current, no rebuild loop.
+      const quiet = ensureStore();
+      assert.equal(quiet.status, 0, quiet.stderr);
+      assert.equal(quiet.stdout, "");
+
+      fs.writeFileSync(
+        path.join(root, "src", "d.ts"),
+        "export function dFn(x: number): number {\n  return x + 1;\n}\n"
+      );
+      addDocsOnly([".claude/skills/d/*.md", "src/d.ts"]);
+      const check = ensureStore(["--check"]);
+      assert.equal(check.status, 1);
+      assert.match(check.stderr, /d: code changed since its last extract \(src\/d\.ts new\); would build d/);
+      assert.ok(!/\ba: /.test(check.stderr), "the current concept is not named");
+
+      const built = ensureStore();
+      assert.equal(built.status, 0, built.stderr);
+      assert.match(
+        built.stdout,
+        /d: code changed since its last extract \(src\/d\.ts new\); rebuilding 1 concept\(s\) \(d\)/
+      );
+      assert.ok(built.stdout.includes(`store: built just now from ${root} (d; extract + apply)`), built.stdout);
+      assert.ok(liveCount("d") > 0, "the store now holds d's vertices");
+      assert.equal(ensureStore(["--check"]).status, 0, "current after the rebuild");
+    }
+  );
+
+  it(
+    "a docs-only .ast.json from before meta.files reads as behind once, then current after the rebuild",
+    { timeout: TIMEOUT_MS },
+    () => {
+      fixture(["a"]);
+      addDocsOnly();
+      assert.equal(ensureStore().status, 0);
+      const dAst = path.join(root, "scribe-output", "d.ast.json");
+      const ast = JSON.parse(fs.readFileSync(dAst, "utf8"));
+      delete ast.meta.files;
+      fs.writeFileSync(dAst, JSON.stringify(ast, null, 2));
+
+      const check = ensureStore(["--check"]);
+      assert.equal(check.status, 1);
+      assert.match(check.stderr, /d: its \.ast\.json records no source hashes \(extract again\); would build d/);
+      const built = ensureStore();
+      assert.equal(built.status, 0, built.stderr);
+      assert.deepEqual(JSON.parse(fs.readFileSync(dAst, "utf8")).meta.files, {});
+      assert.equal(ensureStore(["--check"]).status, 0);
+      assert.equal(ensureStore().stdout, "", "no rebuild loop");
+    }
+  );
+
   it(
     "does not rebuild a concept whose SKILL.md was rewritten with the same body: store untouched",
     { timeout: TIMEOUT_MS },

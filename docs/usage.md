@@ -799,7 +799,7 @@ malformed or unknown to git yields `unknownFreshness: true` (`reason: "malformed
 `"unknown-commit"`, `commitsSince: null`) instead of an error. Docs-only concepts have no `graph` block.
 Each concept also carries `unextracted: { changed, new, removed, files[] }` (text form
 `unextracted: N changed, N new, N removed file(s)`): source files changed since the last `extract`,
-which `graph.changed` cannot see. Null until the next `extract` records `meta.files`.
+which `graph.changed` cannot see. Null until the next `extract` records `meta.files` (docs-only concepts included, 0.3.71).
 
 ### `scout` (refactor scout)
 

@@ -6,7 +6,8 @@
 // Does nothing (a stat and a few counts and hashes) when every concept in scribe.config.json is in the
 // store AND matches the code. It rebuilds, with `extract` + `apply` (the `just regraph` steps), only the
 // concepts that are missing or behind: a present concept is behind when its source files differ from the
-// hashes its `<concept>.ast.json` recorded (`unextractedChanges`, the check `skills status` uses), when it
+// hashes its `<concept>.ast.json` recorded (`unextractedChanges`, the check `skills status` uses; run for
+// docs-only concepts too, so globs that start matching code are noticed), when it
 // has no usable `.ast.json`, when the store's live vertices differ from the `.ast.json` (extracted but
 // not applied), or when its SKILL.md differs from the body last applied (`changedSkillsIn`, the
 // comparison `refresh-skills` uses; any concept, code or docs-only). A current concept is never rebuilt, so its `*.enriched.json` is not touched. A rebuild
@@ -56,19 +57,19 @@ async function behindReason(concept, globs, db) {
     return `no readable scribe-output/${concept}.ast.json`;
   }
   const vertices = Array.isArray(ast.vertices) ? ast.vertices : [];
-  if (vertices.length > 0) {
-    if (!ast.meta || typeof ast.meta.files !== "object" || ast.meta.files === null) {
-      return "its .ast.json records no source hashes (extract again)";
-    }
-    const { unextractedChanges } = await import(
-      pathToFileURL(path.join(pkgDir, "dist", "scribe", "unextracted.js")).href
-    );
-    const u = unextractedChanges(root, concept, globs);
-    if (u && u.files.length > 0) {
-      const names = u.files.slice(0, 3).map((f) => `${f.path} ${f.kind}`);
-      const more = u.files.length > 3 ? `, +${u.files.length - 3} more` : "";
-      return `code changed since its last extract (${names.join(", ")}${more})`;
-    }
+  // Whatever the vertex count: a docs-only extract records meta.files too (`{}` when its globs match no
+  // code), so a docs-only concept whose globs start matching code reads as behind, naming the new files.
+  if (!ast.meta || typeof ast.meta.files !== "object" || ast.meta.files === null || Array.isArray(ast.meta.files)) {
+    return "its .ast.json records no source hashes (extract again)";
+  }
+  const { unextractedChanges } = await import(
+    pathToFileURL(path.join(pkgDir, "dist", "scribe", "unextracted.js")).href
+  );
+  const u = unextractedChanges(root, concept, globs);
+  if (u && u.files.length > 0) {
+    const names = u.files.slice(0, 3).map((f) => `${f.path} ${f.kind}`);
+    const more = u.files.length > 3 ? `, +${u.files.length - 3} more` : "";
+    return `code changed since its last extract (${names.join(", ")}${more})`;
   }
   const held = storeVertices(db, concept);
   const want = new Map(vertices.map((v) => [v._key, v.contentHash]));

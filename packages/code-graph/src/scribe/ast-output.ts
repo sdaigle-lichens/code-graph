@@ -10,7 +10,7 @@ import { ExtractorDowngradeError, reportAndThrow } from "../concept-batch.js";
 import { resolveConceptSkillPath } from "../skills/concept-skills.js";
 import { packageVersion } from "../version.js";
 import type { Edge, Vertex } from "../schema.js";
-import type { FileHashes } from "./unextracted.js";
+import { scanConceptFiles, type FileHashes } from "./unextracted.js";
 import { astReadPath, astWritePath } from "./ast-path.js";
 import { writeFileAtomic } from "./atomic-write.js";
 
@@ -126,7 +126,11 @@ export function writeAstOutput(
   writeFileAtomic(path, JSON.stringify(output, null, 2));
 }
 
-/** Extract a docs-only concept: zero vertices, the skill block only. */
+/**
+ * Extract a docs-only concept: zero vertices, the skill block, and `meta.files`, the same per-file scan of
+ * code files under its globs that a code extract records (`{}` when none matches). Recording it lets
+ * `skills status`, `drift` and `just store-fresh` notice when the globs later start matching code.
+ */
 export async function extractDocsOnly(config: ScribeConfig, conceptName: string): Promise<void> {
   const skill = await readConceptSkill(config, conceptName);
   if (!skill) {
@@ -135,6 +139,7 @@ export async function extractDocsOnly(config: ScribeConfig, conceptName: string)
         `concept skill named "${conceptName}", or add <skillsDir>/${conceptName}/SKILL.md)`
     );
   }
-  writeAstOutput(config, conceptName, [], [], skill);
+  const globs = config.concepts[conceptName]?.globs ?? [];
+  writeAstOutput(config, conceptName, [], [], skill, scanConceptFiles(config.configRoot, globs));
   process.stderr.write(`0 vertices, 0 edges, skill body ${skill.body.length} chars (docs-only)\n`);
 }
