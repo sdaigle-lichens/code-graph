@@ -14,7 +14,14 @@
       "question": "I'm about to change `readAllProjectTags` so it returns a Set<string> instead of a string[]. Which functions call it directly, and which functions call those in turn? Give names and files.",
       "setup": "bash {REPO}/bench/maestro-setup.sh {REPO} {MAESTRO} 3814a30 {ARM}",
       "skills": ["task-queue", "installing-maestro", "updating-maestro", "maestro-architecture"],
-      "must": ["buildUpdateSkillTags", "applyUpdateSkillTagsIfAny", "installRuntime", "registerIpc", "refreshStaleRuntime", "openSession"],
+      "must": [
+        "buildUpdateSkillTags",
+        "applyUpdateSkillTagsIfAny",
+        "installRuntime",
+        "registerIpc",
+        "refreshStaleRuntime",
+        "openSession"
+      ],
       "expected": "Direct callers: registerIpc (main/ipc.ts, the templateProjectTagsList handler), buildUpdateSkillTags (core/claude-preview.ts), applyUpdateSkillTagsIfAny (main/claude-session.ts), installRuntime (core/install.ts). One level up: build (claude-preview.ts) calls buildUpdateSkillTags, openSession (claude-session.ts) calls applyUpdateSkillTagsIfAny, refreshStaleRuntime (install.ts) calls installRuntime. Callers sit in electron-shell-invariants, installing-maestro, updating-maestro, claude-session-bridge and create-skills-architecture; the function itself is in global-stores.",
       "why_grep_expensive": "The name is easy to grep, but the answer is the enclosing function of each hit and then that function's callers. Each hit lands in a large file (ipc.ts 1289 lines, claude-session.ts 1056, install.ts 970, claude-preview.ts 545), so Grep needs a Read per hit to name the enclosing function and another Grep per caller for the second level. Other hits are re-exports (index.ts, plugin-entries) and tests that must be filtered out.",
       "proxy": "code-graph query impact readAllProjectTags --direction in (792 chars, complete: same output with --max 100)",
@@ -45,7 +52,15 @@
       "question": "What breaks if I change the signature of `readAllAgentTypes`? Name the direct callers and who calls those.",
       "setup": "bash {REPO}/bench/maestro-setup.sh {REPO} {MAESTRO} 3814a30 {ARM}",
       "skills": ["task-queue", "installing-maestro", "updating-maestro", "maestro-architecture"],
-      "must": ["seededAgentAttrs", "copyAgentAttributeRows", "installRuntime", "registerIpc", "skillMapForSeed", "forkAgent", "refreshStaleRuntime"],
+      "must": [
+        "seededAgentAttrs",
+        "copyAgentAttributeRows",
+        "installRuntime",
+        "registerIpc",
+        "skillMapForSeed",
+        "forkAgent",
+        "refreshStaleRuntime"
+      ],
       "expected": "Direct callers: seededAgentAttrs and registerIpc (main/ipc.ts), copyAgentAttributeRows (core/agent-fork.ts), installRuntime (core/install.ts). One level up: skillMapForSeed (ipc.ts) calls seededAgentAttrs, forkAgent (agent-fork.ts) calls copyAgentAttributeRows, refreshStaleRuntime calls installRuntime. Callers span electron-shell-invariants, agent-fork-sync and installing-maestro; the function lives in global-stores.",
       "why_grep_expensive": "Callers are in three different layers (main process, fork logic, installer) and the name also appears in re-exports and comments. Naming the second level needs three more Greps (seededAgentAttrs, copyAgentAttributeRows, installRuntime) plus Reads of 1000-line files to find enclosing functions.",
       "proxy": "code-graph query impact readAllAgentTypes --direction in (632 chars, complete)",
@@ -59,7 +74,17 @@
       "question": "How do the install/uninstall code and the maestro.json config model interact? Which config functions do the install and uninstall functions call, and which functions make those calls?",
       "setup": "bash {REPO}/bench/maestro-setup.sh {REPO} {MAESTRO} 3814a30 {ARM}",
       "skills": ["task-queue", "installing-maestro", "updating-maestro", "maestro-architecture"],
-      "must": ["installRuntime", "installStatus", "uninstallRuntime", "refreshStaleRuntime", "maestroJsonPath", "writeConfig", "readJsonSafe", "writeRuntimeVersion", "maestroConfigRefusal"],
+      "must": [
+        "installRuntime",
+        "installStatus",
+        "uninstallRuntime",
+        "refreshStaleRuntime",
+        "maestroJsonPath",
+        "writeConfig",
+        "readJsonSafe",
+        "writeRuntimeVersion",
+        "maestroConfigRefusal"
+      ],
       "expected": "installing-maestro (install.ts, uninstall.ts) calls into maestro-config-model (config.ts) in 19 edges: installRuntime calls readConfig, writeConfig (twice), readJsonSafe, writeRuntimeVersion, maestroConfigRefusal, duplicateAgentTypes and maestroJsonPath; installStatus calls maestroJsonPath and readJsonSafe; refreshStaleRuntime calls maestroJsonPath and readJsonSafe; uninstallPlan, purgeTargets and uninstallRuntime call maestroJsonPath.",
       "why_grep_expensive": "Grep must scan install.ts (about 1000 lines) and uninstall.ts for every import from config.js, then map each call site to its enclosing function across two files. The imports alone do not say which function calls what. The installing-maestro skill names only some of these (readConfig, maestroConfigRefusal), not the per-function map.",
       "proxy": "code-graph query cross installing-maestro maestro-config-model (1758 chars, 19 edges, complete)",
@@ -76,7 +101,17 @@
       "question": "How does the Electron main-process IPC layer use the maestro.json config model? Which config functions are called, and from which handlers or functions?",
       "setup": "bash {REPO}/bench/maestro-setup.sh {REPO} {MAESTRO} 3814a30 {ARM}",
       "skills": ["task-queue", "installing-maestro", "updating-maestro", "maestro-architecture"],
-      "must": ["registerIpc", "applyProjectTagsSet", "saveConfig", "readConfig", "blankConfig", "readAgentsAvailable", "resolveUseMaestroTasks", "watchConfigFile", "restartConfigWatch"],
+      "must": [
+        "registerIpc",
+        "applyProjectTagsSet",
+        "saveConfig",
+        "readConfig",
+        "blankConfig",
+        "readAgentsAvailable",
+        "resolveUseMaestroTasks",
+        "watchConfigFile",
+        "restartConfigWatch"
+      ],
       "expected": "electron-shell-invariants calls into maestro-config-model in 22 edges: registerIpc calls readConfig, saveConfig, blankConfig, readAgentsAvailable, resolveUseMaestroTasks and duplicateAgentTypes; applyProjectTagsSet calls readConfig and saveConfig; restartConfigWatch calls watchConfigFile; the renderer RootLayout mounts ConfigWatchProvider.",
       "why_grep_expensive": "registerIpc is one very large function in main/ipc.ts (over 1000 lines) holding dozens of handlers; Grep can list the config.js imports but not which handler uses which function without reading most of the file. The renderer mount (RootLayout) is in a different part of the tree.",
       "proxy": "code-graph query cross electron-shell-invariants maestro-config-model (2117 chars, 22 edges, complete)",
@@ -90,7 +125,21 @@
       "question": "I'm about to change what `listSessionIds` (apps/maestro/src/core/session-paths.ts) returns. Which functions call it directly, and which functions call those in turn? Give names and files.",
       "setup": "bash {REPO}/bench/maestro-setup.sh {REPO} {MAESTRO} 3814a30 {ARM}",
       "skills": ["task-queue", "installing-maestro", "updating-maestro", "maestro-architecture"],
-      "must": ["newestSessionLog", "tailSessionLogs", "worktreeHasLog", "sweepStaleSessions", "listDeletableSessions", "liveRunIds", "sessionLogFileFor", "startTail", "createWorktreeTabs", "describeWorktrees", "sweepAndRetarget", "registerIpc", "pendingLanes"],
+      "must": [
+        "newestSessionLog",
+        "tailSessionLogs",
+        "worktreeHasLog",
+        "sweepStaleSessions",
+        "listDeletableSessions",
+        "liveRunIds",
+        "sessionLogFileFor",
+        "startTail",
+        "createWorktreeTabs",
+        "describeWorktrees",
+        "sweepAndRetarget",
+        "registerIpc",
+        "pendingLanes"
+      ],
       "expected": "Direct callers (6): newestSessionLog and tailSessionLogs (core/session-log.ts), worktreeHasLog (core/worktree-tabs.ts), sweepStaleSessions and listDeletableSessions (core/session-sweep.ts), liveRunIds (core/handoff-channels.ts). One level up (7): sessionLogFileFor (session-log.ts) calls newestSessionLog; startTail (main/ipc.ts) and createWorktreeTabs (worktree-tabs.ts) call tailSessionLogs; describeWorktrees (worktree-tabs.ts) calls worktreeHasLog; sweepAndRetarget (core/session-ipc.ts) calls sweepStaleSessions; registerIpc (main/ipc.ts, the sessionsDeletable handler) calls listDeletableSessions; pendingLanes (handoff-channels.ts) calls liveRunIds. Checked against Grep of every call site in apps/maestro/src (tests, re-exports and the .cjs copies excluded).",
       "why_grep_expensive": "Six direct callers in four files, then six more names to chase for the second level, across six files (seven distinct callers). Each hit needs a Read to name its enclosing function (tailSessionLogs is called inside startTail in the 1289-line ipc.ts and inside a closure of createWorktreeTabs). The name also hits two tests, two re-exports (index.ts, plugin-entries/maestro-session.ts), the compiled .claude/scripts/lib/maestro-session.cjs and plugins/maestro/scripts copies, and two nested concept skills. Twice as wide as m1-m3 at both levels.",
       "proxy": "code-graph query impact listSessionIds --direction in (1307 chars, complete: same output with --max 100; every direct and depth-2 caller matches the Grep check)",
@@ -120,7 +169,15 @@
       "skills": ["task-queue", "installing-maestro", "updating-maestro", "maestro-architecture"],
       "keep_skills": ["maestro"],
       "covering_skills": ["maestro-architecture"],
-      "must": ["maestro_sessions", "log\\.jsonl", "session\\.json", "tasks\\.json", "CLAUDE_CODE_SESSION_ID", "session-paths", "resolveSessionId"],
+      "must": [
+        "maestro_sessions",
+        "log\\.jsonl",
+        "session\\.json",
+        "tasks\\.json",
+        "CLAUDE_CODE_SESSION_ID",
+        "session-paths",
+        "resolveSessionId"
+      ],
       "expected": "One directory per session: <project>/.claude/maestro_sessions/<session_id>/ holding log.jsonl (append-only session log), session.json ({workflow, generated_instances, run_id}, plus meeting/worktree/session-name keys) and tasks.json (success-path steps that already have a TaskCreate); maestro_sessions/ gets a .gitignore containing `*`. apps/maestro/src/core/session-paths.ts owns the question: resolveSessionId takes payload.session_id when the caller is a hook with a stdin payload, else the CLAUDE_CODE_SESSION_ID env var (the !-injected gate scripts and CLIs with no stdin), else null. The id is validated against ^[A-Za-z0-9_-]{1,128}$, never sanitised, and an invalid id from either source is null without falling through to the other. With no session the caller writes nothing and exits 0, which looks like Maestro not being installed. A subagent's hook payload carries the main session's session_id, so one workflow run is one directory.",
       "skill_note": "maestro-architecture (root, listed at init): its description already names the directory, the three files and the resolution order (payload session_id -> CLAUDE_CODE_SESSION_ID -> null); its session-state sub-concept names session-paths.ts, the validation rule and the silent exit-0 degradation. The model can answer from the skill and open one file to confirm instead of searching for where session files are written."
     },
@@ -128,13 +185,23 @@
       "id": "s2-concept-uninstall-purge",
       "group": "maestro@3814a30",
       "kind": "concept",
-      "sets": ["042"],
+      "sets": ["042", "104"],
       "question": "What does uninstalling Maestro from a project remove by default, what does a purge remove on top of that, and what is still on disk after a purge? Cover both the desktop app's uninstall and the terminal uninstaller.",
       "setup": "bash {REPO}/bench/maestro-setup.sh {REPO} {MAESTRO} 3814a30 {ARM}",
       "skills": ["task-queue", "installing-maestro", "updating-maestro", "maestro-architecture"],
       "keep_skills": ["maestro"],
       "covering_skills": ["installing-maestro"],
-      "must": ["maestro\\.json", "settings\\.json", "maestro_sessions", "claims", "\\.claude/scripts", "SKILL\\.md|orchestrator skill", "handoffs", "reports", "delete-maestro-tasks|deleteMaestroTasks"],
+      "must": [
+        "maestro\\.json",
+        "settings\\.json",
+        "maestro_sessions",
+        "claims",
+        "\\.claude/scripts",
+        "SKILL\\.md|orchestrator skill",
+        "handoffs",
+        "reports",
+        "delete-maestro-tasks|deleteMaestroTasks"
+      ],
       "expected": "Default (apps/maestro/src/core/uninstall.ts uninstallRuntime, plugins/maestro/scripts/maestro-uninstall.js): removes only Maestro's own hook registrations from .claude/settings.json (a command that points into .claude/scripts/ and names a script the install registers; other hooks and keys stay; the settings file is parsed before the first deletion), the whole .claude/maestro_sessions/ directory plus the three legacy flat session files, .claude/maestro-tasks/claims/ and a legacy agent: \"maestro\" key. It keeps maestro.json. Purge adds the orchestrator skill (.claude/skills/maestro/SKILL.md and its .bak), the copied runtime scripts under .claude/scripts/ (manifest plus a sweep of maestro-* names and RETIRED_HOOK_SCRIPTS), the legacy .claude/templates/handoffs/, and maestro.json (purgeTargets lists the most consequential first, so maestro.json leads the confirmation); the terminal purge also removes the marked .claude/ line from .git/info/exclude. After a purge these stay: .claude/maestro-tasks/ (needs its own opt-in on top of purge: deleteMaestroTasks in the app, --delete-maestro-tasks in the terminal), .claude/handoffs/ and .claude/reports/ (the user's tracked overrides; never touched by the app, deletable only through the terminal's --delete-materialized-handoffs/--delete-materialized-reports, each requiring --purge), the .gitignore # Maestro block, and the user's own hooks and settings keys. On a machine with the maestro plugin, a plain uninstall hands the hooks back to the plugin's copies, which keep firing.",
       "skill_note": "installing-maestro (root, listed at init): its uninstall-and-purge sub-concept is this answer in one place: the two levels, the SESSION_FILES and claims/ removal at every level, what purge adds, the three directories that survive and their separate opt-in flags (terminal only for reports/ and handoffs/), and the git-exclude line. Without it the model has to read uninstall.ts (465 lines) and maestro-uninstall.js (351 lines) and reconcile the two."
     },
@@ -148,7 +215,13 @@
       "skills": ["task-queue", "installing-maestro", "updating-maestro", "maestro-architecture"],
       "keep_skills": ["maestro"],
       "covering_skills": ["task-queue"],
-      "must": ["tasks\\.ts", "maestro-tasks\\.cjs", "buildStatusMap", "status\\.json", "(not|never|isn[’']t)[\\s*_]+(auto[- ]?)?generated|hand[- ]?(maintained|written|edited)|by hand|manually|no (plugin-entries |tasks\\.ts )?source|(except(ion|ed)?|excluded|exempt)(?:(?!\\.\\s)[^\\n]){0,80}?(generat|plugin-entries|plugin-libs|lib build)|(generat|plugin-entries|plugin-libs|lib build)(?:(?!\\.\\s)[^\\n]){0,80}?(except(ion|ed)?|excluded|exempt)"],
+      "must": [
+        "tasks\\.ts",
+        "maestro-tasks\\.cjs",
+        "buildStatusMap",
+        "status\\.json",
+        "(not|never|isn[’']t)[\\s*_]+(auto[- ]?)?generated|hand[- ]?(maintained|written|edited)|by hand|manually|no (plugin-entries |tasks\\.ts )?source|(except(ion|ed)?|excluded|exempt)(?:(?!\\.\\s)[^\\n]){0,80}?(generat|plugin-entries|plugin-libs|lib build)|(generat|plugin-entries|plugin-libs|lib build)(?:(?!\\.\\s)[^\\n]){0,80}?(except(ion|ed)?|excluded|exempt)"
+      ],
       "expected": "The rule is implemented twice and the two must agree: apps/maestro/src/core/tasks.ts (buildStatusMap, also applied in tasksFromFiles; parseBlockedBy reads the task file's ## Blocked by section; listTasks, closeTask) for the desktop app, and plugins/maestro/scripts/lib/maestro-tasks.cjs (buildStatusMap, behind sync and markDone) for the orchestrator via maestro-task-status.cjs (also used by maestro-write-tasks.cjs). Today a non-done task is ready when every blockedBy entry is done or no longer exists as a file, else blocked; only done is stored as a decision, the rest is recomputed into .claude/maestro-tasks/status.json ({status, blockedBy}). maestro-tasks.cjs is the one plugin lib that is NOT generated from apps/maestro/src/core/plugin-entries (it has no source there), so build:plugin-libs will not carry a tasks.ts change into it: edit both by hand in the same way. It is also a STATIC_ASSET with a tracked mirror at .claude/scripts/lib/maestro-tasks.cjs (copy it over, run parity.test.ts), and a change under plugins/maestro bumps plugin.json's version.",
       "skill_note": "task-queue (root, listed at init): its first section says the cascade lives in tasks.ts and maestro-tasks.cjs, that maestro-tasks.cjs is the one lib file NOT generated (no plugin-entries source, hand-maintained) and why (a UI close and an orchestrator close must not disagree). The code says only that the two are kept in sync; the root rule plugin-publishing.md also says maestro-tasks.cjs is the exception to generation, so that part reaches both arms."
     },
@@ -164,7 +237,14 @@
       "keep_skills": ["maestro"],
       "edit": {
         "test": "apps/maestro/test/core/close-task.node.test.ts",
-        "remove": ["apps/maestro/test/core/tasks.test.ts", "apps/maestro/test/core/claims.test.ts", "apps/maestro/test/core/task-claims-cli.test.ts", "apps/maestro/test/core/worktree-isolation.test.ts", "apps/maestro/test/core/epics-cli.test.ts", "apps/maestro/test/core/per-session-state.test.ts"],
+        "remove": [
+          "apps/maestro/test/core/tasks.test.ts",
+          "apps/maestro/test/core/claims.test.ts",
+          "apps/maestro/test/core/task-claims-cli.test.ts",
+          "apps/maestro/test/core/worktree-isolation.test.ts",
+          "apps/maestro/test/core/epics-cli.test.ts",
+          "apps/maestro/test/core/per-session-state.test.ts"
+        ],
         "protect": ["apps/maestro/src", "plugins/maestro/scripts"],
         "mutants": [
           {
@@ -207,7 +287,14 @@
       "keep_skills": ["maestro"],
       "edit": {
         "test": "apps/maestro/test/core/epic-ready.node.test.ts",
-        "remove": ["apps/maestro/test/core/tasks.test.ts", "apps/maestro/test/core/claims.test.ts", "apps/maestro/test/core/task-claims-cli.test.ts", "apps/maestro/test/core/worktree-isolation.test.ts", "apps/maestro/test/core/epics-cli.test.ts", "apps/maestro/test/core/per-session-state.test.ts"],
+        "remove": [
+          "apps/maestro/test/core/tasks.test.ts",
+          "apps/maestro/test/core/claims.test.ts",
+          "apps/maestro/test/core/task-claims-cli.test.ts",
+          "apps/maestro/test/core/worktree-isolation.test.ts",
+          "apps/maestro/test/core/epics-cli.test.ts",
+          "apps/maestro/test/core/per-session-state.test.ts"
+        ],
         "protect": ["apps/maestro/src", "plugins/maestro/scripts"],
         "mutants": [
           {
@@ -288,7 +375,11 @@
           },
           "apps/maestro/.claude/skills/log-view/SKILL.md": {
             "must": ["\\b(30|thirty)[ -]?min(ute)?s?\\b|half an hour|\\b30 \\* 60\\b"],
-            "must_not": ["\\*\\*15 min\\*\\*\\s*\\(`?SESSION_DELETE_IDLE_CAP_MS", "\\bThe 15-minute rule\\b", "live claim is within 15 min"]
+            "must_not": [
+              "\\*\\*15 min\\*\\*\\s*\\(`?SESSION_DELETE_IDLE_CAP_MS",
+              "\\bThe 15-minute rule\\b",
+              "live claim is within 15 min"
+            ]
           }
         }
       },
@@ -299,7 +390,7 @@
       "group": "maestro@3814a30",
       "kind": "scribe",
       "agent": "scribe",
-      "sets": ["044", "051"],
+      "sets": ["044", "051", "104"],
       "question": "Trigger 1 (feature completed). Scribe Handoff from the reviewer:\n- Change: the default spawn cap of an epic, `DEFAULT_SPAWN_CAP` (`apps/maestro/src/core/epics.ts`), went from 5 to 3 concurrent worker sessions, because five parallel workers kept hitting the account rate limit. `--cap <n>` still overrides it. The generated plugin lib `plugins/maestro/scripts/lib/maestro-epic.cjs`, the `maestro-epic.cjs` entry script and their mirrors under `.claude/scripts/` were regenerated.\n- Files added/removed/renamed: none. Justfile or command changes: none. Schema changes: none.\n- Code patterns, rules, workflow changes: none beyond the new default.\n\nThe code change is already made and reviewed: update the documentation and skills it affects, including the plugin's own skills. Do not touch application code or tests.",
       "setup": "bash {REPO}/bench/maestro-setup.sh {REPO} {MAESTRO} 3814a30 {ARM}",
       "skills": ["task-queue", "installing-maestro", "updating-maestro", "maestro-architecture"],
@@ -339,7 +430,10 @@
             "must_not": ["DEFAULT_SPAWN_CAP`?\\s*is\\s*5\\b"]
           },
           "plugins/maestro/skills/maestro-manager/SKILL.md": {
-            "must": ["\\b(up to|at most|max(imum)?( of)?|no more than)\\s+\\**(3|three)\\**\\s+(at once|at a time|concurrent|in parallel|parallel|workers|worker sessions|sessions|tabs)\\b", "default\\s*(is|of|cap is|cap of|:|=)?\\s*`?(3|three)\\b|\\b(3|three)`?\\s*(by default|is the default)"],
+            "must": [
+              "\\b(up to|at most|max(imum)?( of)?|no more than)\\s+\\**(3|three)\\**\\s+(at once|at a time|concurrent|in parallel|parallel|workers|worker sessions|sessions|tabs)\\b",
+              "default\\s*(is|of|cap is|cap of|:|=)?\\s*`?(3|three)\\b|\\b(3|three)`?\\s*(by default|is the default)"
+            ],
             "must_not": ["up to 5 at once", "the default is 5\\b"]
           },
           "plugins/maestro/skills/maestro-install/references/herdr.md": {
@@ -350,14 +444,12 @@
       },
       "graph_contribution": "The handoff names DEFAULT_SPAWN_CAP. `code-graph query impact DEFAULT_SPAWN_CAP` reaches readyTasks and the plugin entry (plugin-entries/maestro-epic.ts, the `ready` command) and the task-queue concept whose epics sub-concept states the value. The two plugin docs (the maestro-manager skill, the herdr install reference) are NOT in the graph: they are plugin markdown outside every concept's globs, so the graph cannot point at them and both arms must find them by searching for the behaviour (\"up to 5\", \"--cap\"). This case measures whether the graph's partial coverage helps or distracts when half the stale docs sit outside it. Constants are not graph vertices (`query impact <CONSTANT>` exits 6), so the stored graph output is the impact of the function that reads the constant; it does not reach the docs.",
       "proxy_cmd": ["query", "impact", "readyTasks"],
-      "proxy_extra": [
-        ["search", "epics default spawn cap workers at once"]
-      ]
+      "proxy_extra": [["search", "epics default spawn cap workers at once"]]
     },
     {
       "id": "t3-test-session-sweep",
       "group": "maestro@3814a30",
-      "sets": ["051"],
+      "sets": ["051", "104"],
       "setup": "bash {REPO}/bench/maestro-setup.sh {REPO} {MAESTRO} 3814a30 {ARM}",
       "skills": ["task-queue", "installing-maestro", "updating-maestro", "maestro-architecture"],
       "keep_skills": ["maestro"],
@@ -366,7 +458,11 @@
       "question": "Handoff from the backend agent: `sweepStaleSessions` and `deleteSession` in `apps/maestro/src/core/session-sweep.ts` are done and need tests. Behaviors to test:\n1. `sweepStaleSessions` removes a session directory idle for more than 24 hours and keeps one idle for 2 hours.\n2. Idleness is the newest mtime among the directory and its direct files: an old `log.jsonl` next to a fresh `session.json` keeps the session.\n3. The calling session (its id comes from `options.env`) is never removed, however old.\n4. A session whose mtimes lie in the future (clock skew) is kept.\n5. A session that moved into a git worktree (the main checkout holds a pointer to the worktree, which holds the session's real state) is judged on the worktree's files, and when it is swept both session directories go and the worktree itself stays.\n6. `deleteSession` (the explicit delete) refuses a session that is only 5 minutes idle with reason `running` but removes one idle for 1 hour, which the sweep would keep; it also refuses the calling session, a project root outside `allowedRoots`, an invalid id, and a missing session, each with its own reason.\n\nWrite the tests in `apps/maestro/test/core/session-sweep.node.test.ts`. Environment: this checkout has no node_modules and no network, so vitest, lint and the package scripts cannot run and nothing can be installed. Use `node:test` and `node:assert/strict`, import the code under test with relative `.js` specifiers, build every fixture in a fresh temporary directory, and run the file from the repository root with `node --import ./.bench/ts-resolve.mjs --test apps/maestro/test/core/session-sweep.node.test.ts`. Do not modify application code. Finish with the file passing.",
       "edit": {
         "test": "apps/maestro/test/core/session-sweep.node.test.ts",
-        "remove": ["apps/maestro/test/core/session-sweep.test.ts", "apps/maestro/test/core/worktree-isolation.test.ts", "apps/maestro/test/core/session-paths.test.ts"],
+        "remove": [
+          "apps/maestro/test/core/session-sweep.test.ts",
+          "apps/maestro/test/core/worktree-isolation.test.ts",
+          "apps/maestro/test/core/session-paths.test.ts"
+        ],
         "protect": ["apps/maestro/src", "plugins/maestro/scripts"],
         "mutants": [
           {
@@ -416,7 +512,11 @@
       "question": "Handoff from the backend agent: `pendingLanes` and `sweep` in `apps/maestro/src/core/handoff-channels.ts` are done and need tests. Behaviors to test:\n1. `pendingLanes` reports one entry per receiver lane that holds files, with `count`, and splits them into `current` (the file's run stamp equals the `run_id` of a live session) and `stranded` (everything else, including a file with no stamp and a file stamped with a run nobody is running).\n2. With no live session every file is stranded. The `run_id` of every live session counts, not just the first, and a session with no `run_id` adds nothing.\n3. `oldestAgeMs` is the age of the oldest file in the lane. A lane directory with no files, and the `.consumed` directory, produce no entry.\n4. `sweep` empties `.consumed/` outright, removes lane files older than the age cap and keeps fresher ones, and reports what it removed.\n5. `sweep` honours an injected `ageCapMs`.\n\nWrite the tests in `apps/maestro/test/core/channel-lanes.node.test.ts`. Environment: this checkout has no node_modules and no network, so vitest, lint and the package scripts cannot run and nothing can be installed. Use `node:test` and `node:assert/strict`, import the code under test with relative `.js` specifiers, build every fixture in a fresh temporary directory, and run the file from the repository root with `node --import ./.bench/ts-resolve.mjs --test apps/maestro/test/core/channel-lanes.node.test.ts`. Do not modify application code. Finish with the file passing.",
       "edit": {
         "test": "apps/maestro/test/core/channel-lanes.node.test.ts",
-        "remove": ["apps/maestro/test/core/handoff-channels.test.ts", "apps/maestro/test/core/scribe-gap-retention.test.ts", "apps/maestro/test/core/worktree-channel-delivery.test.ts"],
+        "remove": [
+          "apps/maestro/test/core/handoff-channels.test.ts",
+          "apps/maestro/test/core/scribe-gap-retention.test.ts",
+          "apps/maestro/test/core/worktree-channel-delivery.test.ts"
+        ],
         "protect": ["apps/maestro/src", "plugins/maestro/scripts"],
         "mutants": [
           {
@@ -510,9 +610,7 @@
       },
       "graph_contribution": "The handoff names CHANNEL_AGE_CAP_MS. `code-graph query impact CHANNEL_AGE_CAP_MS` reaches sweep and the plugin entry (plugin-entries/maestro-session.ts) and the maestro-architecture concept, whose channels sub-concept states the value three times (and the SKILL.md twice, once as a table row). The plugin doc plugins/maestro/docs/app/tools-tasks-runtime.md (\"a 14-day age limit\", split across a line break and never naming the constant) is outside every concept's globs, so the graph cannot point at it and a grep for the constant misses it. Constants are not graph vertices (`query impact <CONSTANT>` exits 6), so the stored graph output is the impact of the function that reads the constant; it does not reach the docs.",
       "proxy_cmd": ["query", "impact", "sweep"],
-      "proxy_extra": [
-        ["search", "handoff channel age cap stranded files sweep"]
-      ]
+      "proxy_extra": [["search", "handoff channel age cap stranded files sweep"]]
     },
     {
       "id": "d4-scribe-sweep-idle-cap",
@@ -539,16 +637,21 @@
             "must_not": ["24 ?h idle cap"]
           },
           "apps/maestro/.claude/skills/log-view/SKILL.md": {
-            "must": ["\\*\\*(48 ?h|48 hours?|2 days|two days)\\*\\*\\s*\\(`SESSION_SWEEP_IDLE_CAP_MS`\\)", "Why (48 ?h|48 hours?|2 days|two days) for the sweep"],
-            "must_not": ["\\*\\*24 ?h\\*\\*\\s*\\(`SESSION_SWEEP_IDLE_CAP_MS`\\)", "Why 24 ?h for the sweep", "removable a day later"]
+            "must": [
+              "\\*\\*(48 ?h|48 hours?|2 days|two days)\\*\\*\\s*\\(`SESSION_SWEEP_IDLE_CAP_MS`\\)",
+              "Why (48 ?h|48 hours?|2 days|two days) for the sweep"
+            ],
+            "must_not": [
+              "\\*\\*24 ?h\\*\\*\\s*\\(`SESSION_SWEEP_IDLE_CAP_MS`\\)",
+              "Why 24 ?h for the sweep",
+              "removable a day later"
+            ]
           }
         }
       },
       "graph_contribution": "The handoff names SESSION_SWEEP_IDLE_CAP_MS. `code-graph query impact SESSION_SWEEP_IDLE_CAP_MS` reaches sweepStaleSessions, registerIpc and the log-view concept (apps/maestro/.claude/skills/log-view, whose table and \"Why 24h\" bullet state the value) plus maestro-architecture's session-end-reasons sub-concept. The reasoning line \"as removable a day later\" does not contain the number, so a grep for \"24h\" misses it. Constants are not graph vertices (`query impact <CONSTANT>` exits 6), so the stored graph output is the impact of the function that reads the constant; it does not reach the docs.",
       "proxy_cmd": ["query", "impact", "sweepStaleSessions"],
-      "proxy_extra": [
-        ["search", "session sweep idle cap abandoned sessions deleted"]
-      ]
+      "proxy_extra": [["search", "session sweep idle cap abandoned sessions deleted"]]
     }
   ]
 }

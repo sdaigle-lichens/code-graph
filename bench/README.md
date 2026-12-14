@@ -19,10 +19,10 @@ node bench/run.mjs --dry           # scaffold + print the claude commands, spend
 | `--model` | claude-opus-5-5 | Model of every arm except the model arms, which pin their own (always passed explicitly). |
 | `--init-check` | off | $0 preflight: runs `claude` against a dead API endpoint and checks each arm's init event (project skills in both arms, code-graph only in the graph arm). |
 | `--only` | all | Substring filter on case id. |
-| `--group` | all | Substring filter on the case's `group` field (the maestro cases have `maestro@3814a30`, so `--group maestro` skips the fixture case). Combined with `--only`, a case must match both; no match exits 2. `--init-check` uses the first selected case that has `skills`. |
+| `--group` | all | Substring filter on the case's `group` field (the maestro cases have `maestro@3814a30`, so `--group maestro` skips the fixture case). Combined with `--only`, a case must match both; no match exits 2. `--init-check` uses the first selected case that has `skills`, and also the first selected edit case. |
 | `--set` | all | Keep only the cases whose `sets` list contains this exact name (e.g. `--set 042`). Combines with `--only` and `--group`. |
 | `--keep-ws` | off | Keep the fresh workspaces under `$TMPDIR`. |
-| `--arms` | nograph,graph | Comma list from `nograph`, `oracle`, `graph`, `skills`, `noskills`, and the 044 model arms `haiku-nograph`, `haiku-graph`, `sonnet-nograph`, and the 051 arms `haiku-noskills`, `haiku-oracle`. Unknown names exit 2. `skills`/`noskills` exit 2 on a case with no `skills` list. |
+| `--arms` | nograph,graph | Comma list from `nograph`, `oracle`, `graph`, `skills`, `noskills`, and the 044 model arms `haiku-nograph`, `haiku-graph`, `sonnet-nograph`, and the 051 arms `haiku-noskills`, `haiku-oracle`, and the 104 arms `skills-full`, `skills-thin`, `skills-hidden`. Unknown names exit 2. The skill arms (`skills`, `noskills` and the arms built on them, thin and hidden) exit 2 on a case with no `skills` list. |
 | `--graph-cases` | all | Comma list of case-id substrings: the graph arm runs only on these cases (the other arms still run on every selected case). |
 | `--rerun <dir>` | off | Finish an earlier invocation: rerun its usage-limit runs and run any planned run that has no row yet. Takes the model, run-budget and budget from `<dir>/runs.json` (pass `--budget` to raise the cap). Refuses if that invocation had more than one invalid run. Results go to a new directory. |
 
@@ -178,6 +178,53 @@ Run it after any change to a case, an `edit` entry or the maestro pin.
 The user approved the 044 set (t1, t2, d1, d2) and its $8 cap, so the four cases carry no
 `proposal` field. The preflight, pilot and paid commands are in
 [docs/evals.md](../docs/evals.md), "Ticket 044", step 2 onwards.
+
+## Thin skills arms (ticket 104)
+
+`--set 104` (s2, d2, t3) with `--arms skills-full,skills-thin,skills-hidden` asks whether short concept
+skills keep Haiku's pass rate at a lower cost. All three arms run on Haiku 5.5 in the no-graph
+workspace. The pre-registration, decision rule, caps and commands are in
+[docs/evals.md](../docs/evals.md), "Ticket 104". No paid run before the user approves it.
+
+- `skills-full`: maestro's concept skills as pinned.
+- `skills-thin`: `node bench/thin-concept-skills.mjs .` (called by `maestro-setup.sh`) lays the copies in
+  `bench/thin-skills/<skill>/` over the root skills and adds the marker command
+  `.claude/commands/bench-skills-thin.md`. It writes nothing and exits 1 if a section of the pinned
+  `SKILL.md` is in none of the copy's files, the frontmatter differs or a sub-concept file would be
+  overwritten.
+- `skills-hidden`: `node bench/hide-concept-skills.mjs .` sets `skillOverrides: {"<name>": "off"}` for
+  every concept skill in `.claude/settings.local.json`. No skill file is changed, unlike the `noskills`
+  strip.
+
+The thin copies are hand-made from maestro@3814a30 (`SKILL.md` a short map, moved sections verbatim in
+new `sub-concepts/*.md`). In a moved file only the relative link targets are rewritten, to resolve from
+`sub-concepts/` (`relink` in `thin-concept-skills.mjs`). Changing the maestro pin means remaking the
+copies. `bench/thin-skills/` is in `.prettierignore` so the moved text stays byte for byte.
+
+The three arms rotate their order by run number and case, because whichever runs first pays the shared
+prompt-cache write. For the same reason the verdict and the per-shape table use each cell's median cost
+and cache-create, not the mean.
+
+Validity, on top of the shared checks: a `skills-hidden` init event must list no concept skill and no
+Skill call may load one; a `skills-thin` init event must list the marker and its files must equal the
+stored copies; no other arm may list the marker.
+
+The report has a "skill files read" column (`<skill>/SKILL.md` and `<skill>/sub-concepts/<x>.md` named
+in a successful Read, Grep or Bash call), a "Skill shape per case" section with cost, cache tokens,
+pass points and runs that opened a thinned skill, and a "Ticket 104 verdict" section that applies the
+decision rule (`shapeVerdict` in `bench/lib.mjs`). On a pilot (1 run per cell) the verdict is always
+inconclusive. The column misses a read after `cd` into a skill
+folder and a search over a whole directory. Text loaded through the Skill tool is in "skills loaded".
+
+```sh
+node bench/run.mjs --set 104 --arms skills-full,skills-thin,skills-hidden --init-check   # $0 preflight
+node bench/run.mjs --set 104 --arms skills-full,skills-thin,skills-hidden --runs 1 --budget 0.75 --run-budget 0.25   # pilot
+node bench/run.mjs --set 104 --arms skills-full,skills-thin,skills-hidden --runs 8 --budget 3.25 --run-budget 0.25   # main run
+```
+
+`--init-check` checks every planned arm on the first selected case and on the first edit case. A second
+invalid run stops the invocation and `--rerun` refuses it: what to do then is in docs/evals.md, "Ticket
+104", under Commands.
 
 ## Budget, usage limits and reruns
 

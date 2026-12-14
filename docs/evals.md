@@ -1552,6 +1552,106 @@ Step 5 is not reached. For the record, the decided arm's new findings are 68 of 
 - **No further paid run is recommended on this design.** A new run needs an amended list or recall bar and its own pre-registration, which is not this ticket's call.
 - **Nothing in the maestro repo changes here.** Any change to the proposal is its own ticket there.
 
+## Ticket 104: do thin concept skills keep Haiku's pass rate at a lower cost than full ones (bench/, pre-registration written before any paid run)
+
+**Status: rule, cases and cap approved by the user on 2026-12-14. No paid run has been made and there are no results.** Any change to them is written here, and approved, before the run it applies to.
+
+Question: 042 found that the cost of loading a skill sits in its text. If each concept `SKILL.md` is cut to a short map (what the concept is, its invariants and traps, one line per sub-concept saying when to read it) with the detail moved into `sub-concepts/*.md`, does a Haiku 5.5 run score as many pass points, and cost less?
+
+### What is thinned
+
+maestro pinned at `3814a30`. Only the root concept skills over 3,000 tokens (chars / 4) that the chosen cases list. The copies are stored in `bench/thin-skills/<skill>/`, frontmatter unchanged, every section of the original verbatim in the map or in a new sub-concept file. The one edit: in a moved file, relative link targets are rewritten so they resolve from `sub-concepts/` (`sub-concepts/x.md` becomes `x.md`, `../` gains one level), since a broken link would count against the thin arm (`bench/skill-shape.test.mjs` checks the text and that the links resolve against the pinned tree). Existing sub-concept files are untouched. The maestro repo is not changed.
+
+| skill | SKILL.md tokens before | after |
+|---|---|---|
+| `installing-maestro` | 5405 | 972 |
+| `maestro-architecture` | 5666 | 1488 |
+| `updating-maestro` | 3889 | 831 |
+
+`task-queue` (2336 tokens) is under the limit and stays as it is. Nested skills (`apps/maestro/.claude/skills`) are not thinned: no chosen case lists one.
+
+### Arms
+
+All on Haiku 5.5, no-graph workspace, no code-graph plugin.
+
+- `skills-full`: maestro's concept skills as pinned (the control).
+- `skills-thin`: the copies above laid over the three skills (`bench/thin-concept-skills.mjs`). A marker command `bench-skills-thin` is added so the init event can show which text the session has.
+- `skills-hidden`: every concept skill turned off through `skillOverrides` in `.claude/settings.local.json`, all files kept (`bench/hide-concept-skills.mjs`). Unlike the 042 and 051 strip, a scribe case can still edit a concept `SKILL.md`. Reference only: it says whether skills matter on these cases at all.
+
+A run is invalid, not counted, if: a `skills-hidden` init event lists a concept skill or the run loads one through the Skill tool (reading the file is allowed); a `skills-thin` init event lacks the marker, or its files differ from the stored copies; another arm lists the marker.
+
+### Cases (`--set 104`)
+
+| id | kind | points | why |
+|---|---|---|---|
+| `s2-concept-uninstall-purge` | question | 9 | covering skill `installing-maestro` (thinned); loaded in both 042 runs, on Opus |
+| `d2-scribe-spawn-cap` | scribe edit | 8 | real headroom on Haiku in 051 (18 of 32 points) |
+| `t3-test-session-sweep` | test edit | 6 | real headroom on Haiku in 051 (20 of 24 points) |
+
+Left out: `s3` (its covering skill `task-queue` is not thinned), `d3` and `d4` (saturated on Haiku in 051, and they grade concept `SKILL.md` text that thinning would move).
+
+**Known risk.** No earlier transcript shows whether Haiku opens one of the three thinned skills on `d2` or `t3` (`d2` mostly concerns `task-queue`). The report counts it per cell ("runs opening a thinned skill"), and the rule leaves out a case where the control rarely does.
+
+### Runs and spend
+
+- Pilot: 1 run per cell, 9 runs. It checks that runs are valid and shows the per-cell cost and which cases open a thinned skill. **Pilot runs are not counted.** If fewer than 2 of the 3 `skills-full` pilot runs open a thinned skill, stop and decide with the user before the main run.
+- Main: 8 runs per cell, 3 arms x 3 cases = 72 runs.
+- Order: run number, then case, then arm, with the arm order rotated by run number and case, so each arm runs first in 8 of the 24 case-runs (at most 3 of the 8 in one cell). No warm-up run is used.
+- Expected cost about $1.5. **Cap $4 in all**: pilot `--budget 0.75`, main `--budget 3.25`, per run `--run-budget 0.25`.
+
+### Decision rule (fixed before any result)
+
+Per case and arm (a cell), points are the mean over valid runs scaled to 8 runs, so points per arm are out of 72 (`s2`), 64 (`d2`), 48 (`t3`), 184 in all. Cost and cache-create tokens are the cell's **median** over valid runs (with an even count, the mean of the two middle values). Scaled points are compared unrounded; a difference exactly at a margin, or a ratio exactly at a limit, passes. A case with fewer than 6 valid runs in either of `skills-full` and `skills-thin` is left out. A case where fewer than half of the valid `skills-full` runs opened a thinned skill (Skill tool load, or Read, Grep or Bash on its files) is reported but left out: it did not test the change. With fewer than 2 cases left the verdict is **inconclusive**. A case that is left out takes its points, cost and tokens out of every total. The report computes this rule (`shapeVerdict` in `bench/lib.mjs`) and prints it under "Ticket 104 verdict".
+
+- **Thin keeps the pass rate** if `skills-thin` is no more than the overall margin under `skills-full`, summed over the counted cases (the margin is 5% of their maximum points, rounded down: 9 of 184 with all three), **and** no counted case is more than 12.5% of its points under, rounded down (`s2` 9, `d2` 8, `t3` 6).
+- **Thin is worth building** if it keeps the pass rate **and** either its total cost is at most 0.85 times `skills-full`, or its total cache-create tokens are at most 0.80 times `skills-full` with cost not above `skills-full`. Totals are the cell medians (one run's cost and tokens), summed over the counted cases.
+- **Otherwise** not worth building: report which half failed.
+- `skills-hidden` decides nothing. If it is also within both pass margins of `skills-full` (overall and per case, on the counted cases; scoring above `skills-full` is within), say that the skills did not add points on these cases, so "thin keeps the pass rate" does not show that the map carries what is needed. This is not stated either way if a counted case has fewer than 6 valid `skills-hidden` runs.
+
+Limits, stated in advance: n=8 is a screen. Single Haiku edit runs vary by several points, so a true difference of 5 in 100 can be missed or produced by noise; a pass supports "no large loss", not equality. Runs share the prompt cache for a few minutes, so the run that writes a shared prefix first pays more cost and cache-create than the runs that read it. The arm order rotates and the rule takes medians, so a few such runs in a cell do not move the result. The median also ignores a minority of expensive runs: if the thin arm reads many sub-concept files in fewer than half of a cell's runs, the saving does not show that; the report's per-run table does.
+
+### Commands (user-run, from a plain terminal at the repo root)
+
+Preflight ($0: `claude` against a dead endpoint; it uses your login and checks the three arms' init events and the thin files, on `s2` and on the first edit case, `d2`, for the edit tools and the appended agent prompt: six workspaces):
+
+```sh
+node bench/run.mjs --set 104 --arms skills-full,skills-thin,skills-hidden --init-check
+```
+
+It is the first real check that `skillOverrides` removes the skills from the init event and that the marker command is listed. A `PROBLEM` line means the arm does not do what it says: do not start a paid run.
+
+Pilot, then the main run:
+
+```sh
+node bench/run.mjs --set 104 --arms skills-full,skills-thin,skills-hidden --runs 1 --budget 0.75 --run-budget 0.25
+node bench/run.mjs --set 104 --arms skills-full,skills-thin,skills-hidden --runs 8 --budget 3.25 --run-budget 0.25
+```
+
+A run stopped by a usage limit is finished with `node bench/run.mjs --rerun bench/results/<timestamp>`.
+
+**A second invalid run** (not a usage limit) stops the invocation, and `--rerun` refuses it. Then:
+
+1. Take no verdict from that invocation, even if its report prints one, and do not pool its runs with later ones.
+2. Report the INVALID reasons in its `report.md` and what was spent.
+3. If the cause is in the harness or the setup, fix it, write the fix in this section and run the preflight again.
+4. After the user's approval, start that pilot or main run again from the beginning, with `--budget` no higher than $4 minus everything already spent. If what is left cannot pay for 8 runs per cell, stop and decide with the user; any smaller plan is written here before it runs.
+
+### Results template (filled in only after the paid run)
+
+Copied from the report's "Skill shape per case" and "Ticket 104 verdict" sections.
+
+| case | arm | valid runs | median cost $ per run | median cache create per run | mean cache read per run | pass | pass points (of 8 runs) | runs opening a thinned skill |
+|---|---|---|---|---|---|---|---|---|
+| s2, d2, t3 | skills-full, skills-thin, skills-hidden | | | | | | | |
+
+| case | counted | skills-full points | skills-thin points | skills-hidden points | max (8 runs) | thin under full | case margin |
+|---|---|---|---|---|---|---|---|
+| s2, d2, t3, all counted | | | | | | | |
+
+| keeps the pass rate | cost thin / full | cache create thin / full | skills-hidden | verdict |
+|---|---|---|---|---|
+| | | | | |
+
 ## Decision (2026-10-30, ticket 054): retrieval is user-run, the plugin no longer steers to the graph
 
 User decision, epic `haiku-subagents-with-graph`. The plugin stops pushing sessions to the graph instead of grep and read, and graph retrieval stays available on demand.
