@@ -175,7 +175,7 @@ for one concept's file list) gives per concept `id`, `v` (version), `at` (last-u
 and `files` since (over the concept's globs) and a `graph` count block; `list` carries the
 repo-level window. `commits: null` means the window could not be counted (unstamped, unknown
 commit, not a git repo): treat that skill as stale. `check` lists concepts with no
-SKILL.md, path mismatches, unmarked skills, docs-only skills and `badStamps` (a `last-update` that is empty or names no commit; reported as `ok: false`). **Each skill is diffed from its own
+SKILL.md, path mismatches, unmarked skills, docs-only skills, `badStamps` (a `last-update` that is empty or names no commit; reported as `ok: false`) and `longDescriptions` (a concept skill's description over 300 characters; `ok` stays true, step 4.3 rewrites it). **Each skill is diffed from its own
 `lastUpdate`**, not the repo's — a skill deepened by `update-single-concept-skill` is ahead, and
 re-doing it wastes the pass. A concept with `commits: 0` is untouched; skip it. A commit that made a real
 update of the concept's own SKILL.md (beyond its `metadata.version` and `metadata.last-update` lines) is not
@@ -238,6 +238,8 @@ Work through all five, in order, writing the answer to each even when "nothing":
    `cg catalog --json` covered by no glob; or a code-change report naming one).
 2. **Concepts to delete** — a skill whose subject is gone. A concept that merely shrank is revised.
 3. **Skills to revise** — the `SKILL.md`, a `sub-concepts/*.md`, or both. Most changes land here.
+   Every concept in scope that `check` lists under `longDescriptions` is one of them, also with
+   `commits: 0` (rewrite it as step 6 says).
 4. **`agents/` notes to revise** — only for agents in `cg skills agents`. A removed agent loses its
    notes; an added agent gets none from this skill.
 5. **The `agents` list itself** — compare `cg skills agents` with `cg skills agents-discover`. A
@@ -267,6 +269,13 @@ more says so in the report and is left for `update-single-concept-skill`. Declar
 deleted one with `cg delete-concept <name> --yes --keep-enriched` (when a graph exists; it also removes
 the concept from `scribe.config.json`), which moves its enrichment to `scribe-output/deleted/` instead
 of deleting it.
+
+**Descriptions, in every mode.** A concept skill's frontmatter `description` is **at most 300
+characters**: one sentence on what the concept covers, then "Use when..." with its trigger words (main
+modules, user-facing feature). Write each new one within that, and rewrite each in-scope one over it
+(keep the trigger words). Move dropped detail into the body when the body does not already say it; do not delete
+it. Such a rewrite is a revision like any other (a minor bump; with `staging:`, the full SKILL.md in
+staging and `revised` in the manifest).
 
 Unattended, every `apply` in this step is `cg apply <concept>... --approve-unambiguous-renames` (see
 "Unattended mode"); it applies every concept, and its ambiguous renames go into the report.

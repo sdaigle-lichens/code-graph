@@ -701,7 +701,7 @@ the `skills` block of `scribe.config.json`. They work in any repo — no store, 
 | `code-graph skills list [--json]`          | Every concept skill under every nested `.claude/skills`                     |
 | `code-graph skills state`                  | Repo-level list record (`{"present": false}` when none yet)                 |
 | `code-graph skills stamp [skill...] [--bump minor\|major\|initial] [--sha <sha>] [--reviewed] [--print] [--json]` | Stamp skill markers (several share `--bump`/`--sha`); with no skill, the repo-level `skills` block. Warns on a blind stamp (see below); exits 16 when no commit resolves (see exit codes) |
-| `code-graph skills check [--json] [--strict]` | Concepts missing a SKILL.md, path mismatches, unmarked and docs-only skills, and `badStamps` (a `last-update` that is empty or names no commit; `ok` false, `--strict` exits 1) |
+| `code-graph skills check [--json] [--strict]` | Concepts missing a SKILL.md, path mismatches, unmarked and docs-only skills, `badStamps` (a `last-update` that is empty or names no commit; `ok` false, `--strict` exits 1) and `longDescriptions` (see "Description length" below; a warning only) |
 | `code-graph skills status [skill] [--json\|--summary]` | Per-concept version, last-update and commits since, over its globs, leaving out the commits that updated the concept's own SKILL.md (see "The count" below); with a skill, that concept only, naming each changed file with its commit count and the files only such commits touched (`covered`) |
 | `code-graph skills agents`                 | The agents list agent notes may be written for (JSON array)                 |
 | `code-graph skills agents-discover`        | Agents the project has (`.claude/agents` + maestro.json), read-only         |
@@ -713,6 +713,14 @@ Versions are `major.minor`: `initial` writes 1.0, a list-wide update bumps the m
 deep pass bumps the major. **A repo-level `skills stamp` without `--bump` refuses (exit 1, nothing
 written) when a version already exists** in `scribe.config.json` or the legacy `.claude/concept-skills.json`;
 with none it stamps 1.0. Pass `--bump minor|major` explicitly, or `--bump initial` to reset to 1.0 on purpose.
+
+**Description length.** A concept skill's frontmatter `description` is loaded into every agent's skill
+listing, so it is capped at 300 characters (about 75 tokens): one sentence on what the concept covers, then
+"Use when..." with its trigger words. `skills check` lists each concept skill over it (not one at exactly 300;
+a `>` / `|` block or a wrapped value is measured whole): text `long-description <concept>: <path>: ...
+(warning)`, `--json` `longDescriptions: [{ concept, path, length }]`, where `concept` is the concept key or a
+docs-only skill's id. It never makes `ok` false, so `--strict` still passes. The create, update and cleanup
+flows write descriptions within the limit and move dropped detail into the body.
 
 **The count (0.3.63).** A commit counts toward a concept's `commits` and `files` when it touched the concept's
 globs and did **not** make a real update of that concept's own SKILL.md. A real update is a change to the SKILL.md

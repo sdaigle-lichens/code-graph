@@ -54,6 +54,11 @@ unknown sha sets `unknownFreshness` (reasons `malformed-sha`, `unknown-commit`).
 Any entry makes `ok` false (`--strict` exits 1). Text: `bad-stamp <concept|(repo-level)>: <path>: ...`. Nothing is listed
 outside git, and in a repo with no commits every stamp is bad.
 
+**Long descriptions (`skills check`).** `checkConceptSkills` also lists `longDescriptions: [{ concept, path, length }]` for each
+concept skill whose frontmatter `description` is over `MAX_DESCRIPTION_LENGTH` (300) characters, read with
+`frontmatterDescription` (`skills/frontmatter.ts`, which follows YAML block scalars and wrapped values). Exactly 300 passes. A
+warning only: it never makes `ok` false, so `--strict` still passes. Text: `long-description <concept>: <path>: ...`.
+
 `conceptsBehindHead` (`scribe/update-run.ts`) counts a marked skill whose `last-update` is empty or `unknownFreshness` as
 behind, but only where HEAD resolves: outside git, with an unborn HEAD, or with no marked skill it starts nothing.
 

@@ -5,7 +5,7 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { parseFrontmatter, parseFrontmatterMetadata } from "./frontmatter.js";
+import { frontmatterDescription, parseFrontmatter, parseFrontmatterMetadata } from "./frontmatter.js";
 
 const fm = (...lines: string[]) => ["---", ...lines, "---", "", "# Body"].join("\n");
 
@@ -45,6 +45,52 @@ describe("parseFrontmatterMetadata", () => {
     const src = fm("name: x", "metadata:", "  type: concept-skill");
     assert.deepEqual(parseFrontmatter(src), { name: "x", metadata: "", type: "concept-skill" });
     assert.deepEqual(parseFrontmatterMetadata(src), { type: "concept-skill" });
+  });
+});
+
+describe("frontmatterDescription", () => {
+  const described = (...lines: string[]) => fm(...lines, "metadata:", "  type: concept-skill");
+
+  it("joins a wrapped plain value with one space, as a YAML reader does", () => {
+    assert.equal(
+      frontmatterDescription(described("description: Auth covers login.", "  Use when auth.")),
+      "Auth covers login. Use when auth."
+    );
+  });
+
+  it("reads a blank line inside a plain value as a newline", () => {
+    assert.equal(
+      frontmatterDescription(described("description: Auth.", "", "  Use when auth.")),
+      "Auth.\nUse when auth."
+    );
+  });
+
+  it("folds a > block and keeps line breaks in a | block", () => {
+    assert.equal(frontmatterDescription(described("description: >-", "  one", "  two")), "one two");
+    assert.equal(frontmatterDescription(described("description: |", "  one", "  two")), "one\ntwo");
+  });
+
+  it("drops a trailing comment from a plain value, but not a # inside a word", () => {
+    assert.equal(frontmatterDescription(described("description: Auth covers login. # note")), "Auth covers login.");
+    assert.equal(frontmatterDescription(described("description: C# and auth")), "C# and auth");
+  });
+
+  it("decodes the escapes of a double-quoted value and the doubled quote of a single-quoted one", () => {
+    assert.equal(frontmatterDescription(described('description: "Say \\"hi\\" now."')), 'Say "hi" now.');
+    assert.equal(frontmatterDescription(described("description: 'it''s fine.'")), "it's fine.");
+  });
+
+  it("ignores a nested description and reads the top-level one only", () => {
+    assert.equal(
+      frontmatterDescription(fm("name: x", "metadata:", "  description: nested", "description: top")),
+      "top"
+    );
+    assert.equal(frontmatterDescription(fm("metadata:", "  description: nested")), "");
+  });
+
+  it("is empty when there is no description or no frontmatter", () => {
+    assert.equal(frontmatterDescription(fm("name: x")), "");
+    assert.equal(frontmatterDescription("# no frontmatter"), "");
   });
 });
 

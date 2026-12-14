@@ -31,6 +31,11 @@ Remove:
 - A sentence that only restates the frontmatter `description` or an earlier heading.
 - A frontmatter `description` past one or two sentences: it loads into every session, so keep what
   the skill covers plus "Use when…" with its trigger words, and move the rest into the body.
+- **Concept skills only** (`metadata.type: concept-skill`, or the SKILL.md of a concept in
+  `scribe.config.json`, stamped or not): a `description` over **300 characters**. Rewrite it as one
+  sentence on what the concept covers, then "Use when..." with its trigger words, within the limit.
+  Move dropped detail into the body when the body does not already say it; do not delete it. Other
+  skills have no character limit.
 - Prose that narrates what the code already makes obvious — a file map plus one clause beats a
   paragraph walking through it.
 - A caveat, trap, or step that is speculative rather than something that actually happened or that
