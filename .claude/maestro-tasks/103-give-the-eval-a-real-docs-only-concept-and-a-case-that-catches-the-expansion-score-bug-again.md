@@ -39,3 +39,12 @@ No change to source under packages/code-graph/src, so no version bump and no bun
 ## Blocked by
 
 None — can start immediately
+
+## Post-Mortem
+
+- **Problem:** `skills stamp plugin-skills --bump initial` exited 9 (EROFS on .claude/skills), and the backend's follow-up Edit of the stamp lines was denied by the auto-mode classifier. The new concept skill is still unstamped and left to the lander.
+  **Fix:** none
+- **Problem:** The auto-mode classifier denied the reviewer's Write of its channel payload (.claude/channels/task-103/scribe/reviewer.1.md) as a "destructive or unwanted action", twice, including after the user approved it in the orchestrator session. The orchestrator wrote the file only when the user asked it to directly. The step cost two resumes and two user questions.
+  **Fix:** none
+- **Problem:** The ticket's suggested prompt for task 6 ('plugin skill flows work without a tsconfig') failed, because "skill" matches the names of code vertices, and the acceptance criterion "skills check reports it under docsOnly" cannot be met for a declared concept without a source change. The ticket was drafted without measuring either.
+  **Fix:** none
