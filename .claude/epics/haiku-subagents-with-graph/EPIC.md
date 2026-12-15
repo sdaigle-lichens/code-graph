@@ -39,7 +39,8 @@ In:
    total cost (ticket 070).
 
 Out: changes in `~/gits/maestro` (any model switch there is its own ticket in that repo);
-embedding ranking; an MCP server.
+embedding ranking; an MCP server the plugin ships. A bench-only MCP server serving the concept skills is in
+scope for 107's measurement (user, 2026-12-14).
 
 ## Merge plan
 
@@ -72,6 +73,18 @@ bundle, so 106 merges after 108 and takes the next version (no `Blocked by` edge
 
 ## Decisions
 
+- 107 re-scoped again (user, in the worker session, confirmed to the manager, 2026-12-14). The paid run is
+  sonnet-skills-full, with skills loaded as they are today, as the control, vs short documents over MCP with a names-only
+  tool description (rule approved by the user in the worker session). It does 6 runs per cell, with a $10
+  cap on new spend ($2.20 already spent on the first pilot). Thin-as-skills and full-text MCP vs full skills are
+  dropped, so the thin-skills-on-Sonnet question stays open. 105's gate ("a positive Sonnet verdict") therefore
+  has no direct answer from 107: decide 105 from the 104 Haiku result, or file a later run. The entry below is
+  superseded where it conflicts.
+- 107 widened (user, 2026-12-14). It is one paid Sonnet run of three arms: skills-full, skills-thin and a new
+  skills-mcp. skills-mcp is a bench-only MCP server serving the full concept-skill text. The cap is about $20,
+  down from the worker's proposed $26. skills-hidden is not part of the paid run. The MCP arm was folded into 107
+  so that full is paired, rather than written as a separate ticket. The plan review found 5 findings (F1–F5);
+  they are folded into 107's Manager direction.
 - The reference model is Sonnet 5.5, not Opus (user, 2026-10-28).
 - Paid bench runs are user-run from a plain terminal, each with a cap and a decision rule written
   into `docs/evals.md` before the run.

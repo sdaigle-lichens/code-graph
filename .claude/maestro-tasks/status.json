@@ -750,11 +750,12 @@
     }
   },
   "107-rerun-the-thin-concept-skill-bench-on-sonnet.md": {
-    "status": "ready",
+    "status": "done",
     "blockedBy": [
       "104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md"
     ],
-    "epic": "haiku-subagents-with-graph"
+    "epic": "haiku-subagents-with-graph",
+    "unmerged": true
   },
   "108-bring-the-scribe-skill-md-back-under-its-9-kb-limit.md": {
     "status": "done",

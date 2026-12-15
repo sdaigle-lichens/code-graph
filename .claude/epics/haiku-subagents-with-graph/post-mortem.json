@@ -122,6 +122,34 @@
       "topic": "reviewer scribe note denied in auto mode",
       "priority": "normal",
       "status": "unreviewed"
+    },
+    {
+      "id": "p010",
+      "source": {
+        "kind": "worker",
+        "task": "107-rerun-the-thin-concept-skill-bench-on-sonnet.md",
+        "session": "haiku-subagents-with-graph-107"
+      },
+      "at": "2026-12-15T02:02:42.722Z",
+      "description": "The Sonnet plan was pre-registered, approved and piloted before the user's actual goal (serve concept docs over MCP instead of loading skill descriptions) and budget came out; the plan was then amended with a second pilot and the task's original thin-vs-full question was dropped",
+      "evidence": "bench/results/2026-12-15T01-15-41-129Z ($2.201 pilot on arms later dropped); docs/evals.md Ticket 107 amendment 1",
+      "topic": "goal not asked before pre-registration",
+      "priority": "normal",
+      "status": "unreviewed"
+    },
+    {
+      "id": "p011",
+      "source": {
+        "kind": "worker",
+        "task": "107-rerun-the-thin-concept-skill-bench-on-sonnet.md",
+        "session": "haiku-subagents-with-graph-107"
+      },
+      "at": "2026-12-15T02:02:42.788Z",
+      "description": "Manager direction said full vs short documents were both served over MCP, while the amendment built full skills as loaded today as the control; the reviewer caught it before the user approved",
+      "evidence": "task 107 Manager direction before the manager's correction; reviewer a7871c46c44725409 report",
+      "topic": "manager direction wording",
+      "priority": "low",
+      "status": "unreviewed"
     }
   ]
 }
