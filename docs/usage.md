@@ -715,12 +715,14 @@ written) when a version already exists** in `scribe.config.json` or the legacy `
 with none it stamps 1.0. Pass `--bump minor|major` explicitly, or `--bump initial` to reset to 1.0 on purpose.
 
 **Description length.** A concept skill's frontmatter `description` is loaded into every agent's skill
-listing, so it is capped at 300 characters (about 75 tokens): one sentence on what the concept covers, then
-"Use when..." with its trigger words. `skills check` lists each concept skill over it (not one at exactly 300;
-a `>` / `|` block or a wrapped value is measured whole): text `long-description <concept>: <path>: ...
+listing, so it is as short as possible while it keeps one sentence on what the concept covers and its
+"Use when..." trigger words, and never over 300 characters. `skills check` lists each concept skill over 300
+(not one at exactly 300; a `>` / `|` block or a wrapped value is measured whole, a quoted value without its
+trailing `# comment` and with its double-quoted escapes read): text `long-description <concept>: <path>: ...
 (warning)`, `--json` `longDescriptions: [{ concept, path, length }]`, where `concept` is the concept key or a
-docs-only skill's id. It never makes `ok` false, so `--strict` still passes. The create, update and cleanup
-flows write descriptions within the limit and move dropped detail into the body.
+docs-only skill's id. A concept's declared SKILL.md that has no version marker yet is measured too, under its
+concept key. It never makes `ok` false, so `--strict` still passes. The create, update and cleanup flows write
+descriptions within the limit and move dropped detail into the body.
 
 **The count (0.3.63).** A commit counts toward a concept's `commits` and `files` when it touched the concept's
 globs and did **not** make a real update of that concept's own SKILL.md. A real update is a change to the SKILL.md

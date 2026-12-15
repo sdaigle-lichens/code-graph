@@ -88,6 +88,45 @@ describe("frontmatterDescription", () => {
     assert.equal(frontmatterDescription(fm("metadata:", "  description: nested")), "");
   });
 
+  it("strips a trailing # comment after a closing quote, and keeps a # inside the quotes", () => {
+    assert.equal(frontmatterDescription(described('description: "Auth covers login." # note')), "Auth covers login.");
+    assert.equal(frontmatterDescription(described("description: 'Use # for tags.' # note")), "Use # for tags.");
+    assert.equal(frontmatterDescription(described('description: "C # and auth" # x')), "C # and auth");
+  });
+
+  it("reads a wrapped quoted value whose comment sits on its last line", () => {
+    assert.equal(
+      frontmatterDescription(described('description: "Auth covers', '  login." # note')),
+      "Auth covers login."
+    );
+  });
+
+  it("keeps an escaped quote or backslash right before the closing quote, with or without a comment", () => {
+    assert.equal(frontmatterDescription(described('description: "say \\"hi\\"" # c')), 'say "hi"');
+    assert.equal(frontmatterDescription(described('description: "path ends in \\\\" # c')), "path ends in \\");
+    assert.equal(frontmatterDescription(described('description: "say \\"hi\\""')), 'say "hi"');
+  });
+
+  it("falls back to the plain-value comment strip when the quote never closes", () => {
+    assert.equal(frontmatterDescription(described('description: "Auth # open')), '"Auth');
+  });
+
+  it('unescapes \\n, \\t, \\", \\\\ and \\uXXXX in a double-quoted value', () => {
+    assert.equal(frontmatterDescription(described('description: "a\\nb\\tc"')), "a\nb\tc");
+    assert.equal(frontmatterDescription(described('description: "back\\\\slash"')), "back\\slash");
+    assert.equal(frontmatterDescription(described('description: "caf\\u00e9 \\u0041"')), "café A");
+    assert.equal(frontmatterDescription(described('description: "\\uD83D\\uDE00"')), "😀");
+  });
+
+  it("leaves a malformed \\u escape as written", () => {
+    assert.equal(frontmatterDescription(described('description: "x \\u12 y"')), "x \\u12 y");
+  });
+
+  it("does not unescape a single-quoted or a plain value", () => {
+    assert.equal(frontmatterDescription(described("description: 'a\\nb'")), "a\\nb");
+    assert.equal(frontmatterDescription(described("description: a\\nb")), "a\\nb");
+  });
+
   it("is empty when there is no description or no frontmatter", () => {
     assert.equal(frontmatterDescription(fm("name: x")), "");
     assert.equal(frontmatterDescription("# no frontmatter"), "");

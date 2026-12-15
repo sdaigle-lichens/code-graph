@@ -44,6 +44,8 @@ function marked(name: string, lastUpdate = "", version = "1.0"): string {
 }
 
 const unmarked = (name: string) => `---\nname: ${name}\ndescription: "x"\n---\n\n# Body\n`;
+/** An unmarked skill whose description is `value`, the raw YAML scalar (quotes included when given). */
+const unmarkedWith = (name: string, value: string) => `---\nname: ${name}\ndescription: ${value}\n---\n\n# Body\n`;
 
 function config(concepts: Record<string, { globs: string[]; skill?: string }>, extra: object = {}): void {
   write("scribe.config.json", JSON.stringify({ project: "p", concepts, ...extra }, null, 2));
@@ -161,6 +163,71 @@ describe("checkConceptSkills", () => {
     assert.equal(r.ok, true);
     assert.deepEqual(r.unmarked, [{ concept: "auth", path: ".claude/skills/auth/SKILL.md" }]);
     assert.deepEqual(r.missing, []);
+  });
+
+  it("measures a declared SKILL.md with no marker under its concept key, and stays ok", async () => {
+    config({ auth: { globs: ["src/auth/**"], skill: ".claude/skills/auth/SKILL.md" } });
+    write(".claude/skills/auth/SKILL.md", unmarkedWith("auth", "a".repeat(301)));
+    const r = await checkConceptSkills(tmp);
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.unmarked, [{ concept: "auth", path: ".claude/skills/auth/SKILL.md" }]);
+    assert.deepEqual(r.longDescriptions, [{ concept: "auth", path: ".claude/skills/auth/SKILL.md", length: 301 }]);
+  });
+
+  it("does not list an unmarked declared SKILL.md at exactly 300 characters", async () => {
+    config({ auth: { globs: ["src/auth/**"], skill: ".claude/skills/auth/SKILL.md" } });
+    write(".claude/skills/auth/SKILL.md", unmarkedWith("auth", "a".repeat(300)));
+    const r = await checkConceptSkills(tmp);
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.longDescriptions, []);
+  });
+
+  it("counts an unmarked description's escapes after unescaping, as the marked one does", async () => {
+    config({ auth: { globs: ["src/auth/**"], skill: ".claude/skills/auth/SKILL.md" } });
+    // 299 letters and a \n escape: 300 characters once unescaped, so not over the limit.
+    write(".claude/skills/auth/SKILL.md", unmarkedWith("auth", `"${"a".repeat(299)}\\n"`));
+    assert.deepEqual((await checkConceptSkills(tmp)).longDescriptions, []);
+    write(".claude/skills/auth/SKILL.md", unmarkedWith("auth", `"${"a".repeat(300)}\\n"`));
+    assert.deepEqual((await checkConceptSkills(tmp)).longDescriptions, [
+      { concept: "auth", path: ".claude/skills/auth/SKILL.md", length: 301 },
+    ]);
+  });
+
+  it("does not measure a declared path that is absent, and reports it missing", async () => {
+    config({ gone: { globs: ["src/gone/**"], skill: ".claude/skills/gone/SKILL.md" } });
+    const r = await checkConceptSkills(tmp);
+    assert.equal(r.ok, false);
+    assert.deepEqual(r.longDescriptions, []);
+    assert.deepEqual(r.missing, [{ concept: "gone", declared: ".claude/skills/gone/SKILL.md" }]);
+  });
+
+  it("skips a declared path that is a directory, without crashing", async () => {
+    config({ dir: { globs: ["src/dir/**"], skill: ".claude/skills/dir/SKILL.md" } });
+    fs.mkdirSync(path.join(tmp, ".claude/skills/dir/SKILL.md"), { recursive: true });
+    const r = await checkConceptSkills(tmp);
+    assert.deepEqual(r.longDescriptions, []);
+    assert.deepEqual(r.unmarked, [{ concept: "dir", path: ".claude/skills/dir/SKILL.md" }]);
+  });
+
+  it("gives each concept that declares the same unmarked file its own entry", async () => {
+    config({
+      a: { globs: ["src/a/**"], skill: "shared/SKILL.md" },
+      b: { globs: ["src/b/**"], skill: "shared/SKILL.md" },
+    });
+    write("shared/SKILL.md", unmarkedWith("shared", "a".repeat(301)));
+    const r = await checkConceptSkills(tmp);
+    assert.deepEqual(r.longDescriptions, [
+      { concept: "a", path: "shared/SKILL.md", length: 301 },
+      { concept: "b", path: "shared/SKILL.md", length: 301 },
+    ]);
+  });
+
+  it("does not measure an unmarked skill that no concept declares", async () => {
+    config({ ops: { globs: ["src/ops/**"] } });
+    write(".claude/skills/ops/SKILL.md", unmarkedWith("ops", "a".repeat(301)));
+    const r = await checkConceptSkills(tmp);
+    assert.deepEqual(r.longDescriptions, []);
+    assert.deepEqual(r.missing, [{ concept: "ops", declared: null }]);
   });
 
   it("lists marked skills belonging to no concept as docs-only, which is allowed", async () => {

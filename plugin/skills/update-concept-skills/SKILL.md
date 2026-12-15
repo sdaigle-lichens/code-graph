@@ -175,7 +175,7 @@ for one concept's file list) gives per concept `id`, `v` (version), `at` (last-u
 and `files` since (over the concept's globs) and a `graph` count block; `list` carries the
 repo-level window. `commits: null` means the window could not be counted (unstamped, unknown
 commit, not a git repo): treat that skill as stale. `check` lists concepts with no
-SKILL.md, path mismatches, unmarked skills, docs-only skills, `badStamps` (a `last-update` that is empty or names no commit; reported as `ok: false`) and `longDescriptions` (a concept skill's description over 300 characters; `ok` stays true, step 4.3 rewrites it). **Each skill is diffed from its own
+SKILL.md, path mismatches, unmarked skills, docs-only skills, `badStamps` (a `last-update` that is empty or names no commit; reported as `ok: false`) and `longDescriptions` (a concept skill's description over 300 characters, also that of a declared SKILL.md with no version marker, under its concept key; `ok` stays true, step 4.3 rewrites it). **Each skill is diffed from its own
 `lastUpdate`**, not the repo's — a skill deepened by `update-single-concept-skill` is ahead, and
 re-doing it wastes the pass. A concept with `commits: 0` is untouched; skip it. A commit that made a real
 update of the concept's own SKILL.md (beyond its `metadata.version` and `metadata.last-update` lines) is not
@@ -263,17 +263,20 @@ judgement.
 
 ### 6. Write, stamp, refresh the graph
 
-Apply the changes, keeping each file lean — this pass reconciles, it does not expand. A skill needing
+Apply the changes. This pass reconciles, it does not expand: keep each file as lean and short as
+possible without losing what an agent needs, since every agent and subagent that loads it pays for its
+text again — cut narrative and history, what the code, a file name or a plain grep already shows, and
+examples that add no rule (keep exact commands and trap examples). A skill needing
 more says so in the report and is left for `update-single-concept-skill`. Declare a new concept in
 `scribe.config.json` (`concepts.<key>.globs` and `skill`) preserving every other key; remove a
 deleted one with `cg delete-concept <name> --yes --keep-enriched` (when a graph exists; it also removes
 the concept from `scribe.config.json`), which moves its enrichment to `scribe-output/deleted/` instead
 of deleting it.
 
-**Descriptions, in every mode.** A concept skill's frontmatter `description` is **at most 300
-characters**: one sentence on what the concept covers, then "Use when..." with its trigger words (main
-modules, user-facing feature). Write each new one within that, and rewrite each in-scope one over it
-(keep the trigger words). Move dropped detail into the body when the body does not already say it; do not delete
+**Descriptions, in every mode.** A concept skill's frontmatter `description` is as short as possible
+while it keeps one sentence on what the concept covers and its "Use when..." trigger words (main
+modules, user-facing feature), never over **300 characters**. Write each new one so, and rewrite each
+in-scope one over 300 (keep the trigger words). Move dropped detail into the body when the body does not already say it; do not delete
 it. Such a rewrite is a revision like any other (a minor bump; with `staging:`, the full SKILL.md in
 staging and `revised` in the manifest).
 

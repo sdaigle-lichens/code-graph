@@ -747,6 +747,41 @@ for (const cli of CLIS) {
       assert.match(ok.stdout, /docs-only tf/);
     });
 
+    it("check measures a declared SKILL.md with no marker under its concept key, and ok and --strict are unchanged", () => {
+      write(
+        "scribe.config.json",
+        JSON.stringify({
+          project: "p",
+          concepts: { auth: { globs: ["src/auth/**"], skill: ".claude/skills/auth/SKILL.md" } },
+        })
+      );
+      write(
+        ".claude/skills/auth/SKILL.md",
+        unmarked("auth").replace(/^description:.*$/m, `description: ${"a".repeat(301)}`)
+      );
+
+      const r = run(cli.path, ["skills", "check", "--json", "--strict", "--root", tmp]);
+      assert.equal(r.code, 0, r.stderr);
+      assert.equal(json(r).ok, true);
+      assert.deepEqual(json(r).unmarked, [{ concept: "auth", path: ".claude/skills/auth/SKILL.md" }]);
+      assert.deepEqual(json(r).longDescriptions, [
+        { concept: "auth", path: ".claude/skills/auth/SKILL.md", length: 301 },
+      ]);
+
+      // Still not ok (a missing concept) under --strict: the unmarked long skill is not what fails it.
+      write(
+        "scribe.config.json",
+        JSON.stringify({
+          project: "p",
+          concepts: {
+            ghost: { globs: ["src/ghost/**"] },
+            auth: { globs: ["src/auth/**"], skill: ".claude/skills/auth/SKILL.md" },
+          },
+        })
+      );
+      assert.equal(run(cli.path, ["skills", "check", "--strict", "--root", tmp]).code, 1);
+    });
+
     it("check lists a description over 300 characters in --json and text, and --strict still passes", () => {
       write("scribe.config.json", JSON.stringify({ project: "p", concepts: { auth: { globs: ["src/auth/**"] } } }));
       write(

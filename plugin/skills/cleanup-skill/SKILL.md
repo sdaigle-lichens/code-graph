@@ -5,9 +5,10 @@ description: "Trims a skill to what a session needs: cuts bloat and repetition, 
 
 # Cleanup Skill
 
-A skill's body is not documentation for a human who can flip back a page — it is prompt context
-loaded into every session whose task matches its `description`, so every unnecessary line and every
-repeated idea is a cost every one of those sessions pays.
+A skill's body is prompt context: every agent and subagent that loads it pays for its text again, so
+its cost multiplies with subagent runs. So a concept skill is as lean and short as possible without
+losing the content or understanding an agent needs. Its only reader is a Claude Code agent: judge it
+on token efficiency and agent readability, not human readability. The same goes for any other skill.
 
 ## Input
 
@@ -32,16 +33,19 @@ Remove:
 - A frontmatter `description` past one or two sentences: it loads into every session, so keep what
   the skill covers plus "Use when…" with its trigger words, and move the rest into the body.
 - **Concept skills only** (`metadata.type: concept-skill`, or the SKILL.md of a concept in
-  `scribe.config.json`, stamped or not): a `description` over **300 characters**. Rewrite it as one
-  sentence on what the concept covers, then "Use when..." with its trigger words, within the limit.
-  Move dropped detail into the body when the body does not already say it; do not delete it. Other
-  skills have no character limit.
-- Prose that narrates what the code already makes obvious — a file map plus one clause beats a
+  `scribe.config.json`, stamped or not): cut the `description` as short as possible while it keeps one
+  sentence on what the concept covers and its "Use when..." trigger words. **300 characters** is a hard
+  ceiling. Move dropped detail into the body when the body does not already say it; do not delete it.
+  Other skills have no character limit.
+- Narrative and history.
+- What the code, a file name or a plain grep already shows — a file map plus one clause beats a
   paragraph walking through it.
+- Illustrative examples that add no rule. Keep an exact command, and keep the example that shows a
+  trap.
 - A caveat, trap, or step that is speculative rather than something that actually happened or that
   you can point to in the code.
 
-This is a volume cut, not a style rewrite. Keep every trap, invariant, and hard-won detail — a
+Reword wherever fewer tokens say the same thing. Keep every trap, invariant, and hard-won detail — a
 warning said three ways is waste, but a warning said once is the reason the skill exists.
 
 ## 3. Split what's outgrowing the top-level file
@@ -61,9 +65,9 @@ the case it covers ("for `<case>`, see `references/<name>.md`"), not a bare link
 published skill doesn't open every reference by default, so the trigger to open it has to be in the
 main file.
 
-Don't extract just to shorten the file. Splitting a section that isn't a genuine sub-part or edge
-case — or whose extracted file would be thinner than the link replacing it — costs a future reader
-two loads for content that fit in one. Inline it instead.
+Never split into a sub-concept or reference only to shorten the file. Splitting a section that isn't
+a genuine sub-part or edge case — or whose extracted file would be thinner than the link replacing
+it — costs the agent two loads for content that fit in one. Inline it instead.
 
 ## 4. Re-read what's left
 

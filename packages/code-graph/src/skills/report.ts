@@ -9,7 +9,7 @@
 // Layer 1: git is the only freshness source here. Nothing may load `node:sqlite`, `typescript` or
 // `ts-morph`.
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, relative, resolve } from "node:path";
 import { gitRead } from "../git-run.js";
 import { discoverConceptSkills, type ConceptSkill } from "./concept-skills.js";
@@ -66,8 +66,9 @@ export interface CheckReport {
    */
   badStamps: { concept: string | null; path: string; reason: StampProblem }[];
   /**
-   * Concept skills whose frontmatter description is over `MAX_DESCRIPTION_LENGTH` characters. A warning:
-   * it does not clear `ok`. `concept` is the concept key, or a docs-only skill's id.
+   * Concept skills whose frontmatter description is over `MAX_DESCRIPTION_LENGTH` characters, including a
+   * concept's declared SKILL.md that has no marker yet. A warning: it does not clear `ok`. `concept` is the
+   * concept key, or a docs-only skill's id.
    */
   longDescriptions: { concept: string; path: string; length: number }[];
 }
@@ -118,12 +119,19 @@ export async function checkConceptSkills(projectRoot: string): Promise<CheckRepo
     report.docsOnly.push({ id: s.id, path: rel(projectRoot, s.skillPath) });
     badStamp(s.id, rel(projectRoot, s.skillPath), s.lastUpdate);
   }
+  const measure = (concept: string, path: string, content: string) => {
+    const length = [...frontmatterDescription(content)].length;
+    if (length > MAX_DESCRIPTION_LENGTH) report.longDescriptions.push({ concept, path, length });
+  };
   for (const s of skills) {
-    const length = [...frontmatterDescription(readFileSync(s.skillPath, "utf8"))].length;
-    if (length <= MAX_DESCRIPTION_LENGTH) continue;
     const owner = matched.find((m) => (m.byPath ?? m.byName)?.skillPath === s.skillPath);
-    report.longDescriptions.push({ concept: owner?.concept ?? s.id, path: rel(projectRoot, s.skillPath), length });
+    measure(owner?.concept ?? s.id, rel(projectRoot, s.skillPath), readFileSync(s.skillPath, "utf8"));
   }
+  for (const u of report.unmarked) {
+    const file = resolve(projectRoot, u.path);
+    if (statSync(file).isFile()) measure(u.concept, u.path, readFileSync(file, "utf8"));
+  }
+  report.longDescriptions.sort((a, b) => a.path.localeCompare(b.path));
   const state = readConceptSkillsState(projectRoot);
   if (state) badStamp(null, state.source, state.last_update);
   report.ok = report.missing.length === 0 && report.mismatches.length === 0 && report.badStamps.length === 0;

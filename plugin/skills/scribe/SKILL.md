@@ -8,9 +8,8 @@ allowed-tools: Bash, Read, Glob, Grep, Write
 
 Two audiences, two homes, and one rule for telling them apart.
 
-**Concept skills** (`.claude/skills/<concept>/`) are for Claude and its subagents. They are loaded
-into a context window that costs money and attention, and they are read by something that can already
-read the code. **`docs/`** is for humans, who cannot, and who need the picture before the mechanism.
+**Concept skills** (`.claude/skills/<concept>/`) are for Claude and its subagents. They cost
+context, money and attention, and their reader can already read the code. **`docs/`** is for humans, who cannot, and who need the picture before the mechanism.
 
 Most documentation mistakes are a file in the wrong home rather than a file badly written.
 
@@ -51,7 +50,7 @@ wrong extension.
 - **Put the trap beside the step that causes it**, not in a list at the end.
 - **Every claim is something you read.** A concept skill that describes code that isn't there is
   worse than no skill, because it is believed.
-- **Cut as much as you add.** Length is a cost paid by every agent that loads the file.
+- **Cut as much as you add.** Cost multiplies with subagent runs: agent readability, not human readability.
 
 ## Writing a `docs/` file
 
