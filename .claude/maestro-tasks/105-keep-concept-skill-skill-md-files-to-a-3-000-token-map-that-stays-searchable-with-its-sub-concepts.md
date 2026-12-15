@@ -1,5 +1,9 @@
 # Keep concept-skill SKILL.md files to a 3,000-token map that stays searchable with its sub-concepts
 
+> **Parked (user, 2026-12-14). Do not run.** This task was gated on a positive Sonnet verdict for thin concept skills. Task
+> 104 (Haiku) found thin skills not worth building, and task 107 (Sonnet) ended inconclusive after its pilots. The task is
+> unlinked from the epic `haiku-subagents-with-graph`. Revive it only with a new measurement that supports it.
+
 Implement the following vertical slice. When complete, ensure every acceptance
 criterion below is met.
 

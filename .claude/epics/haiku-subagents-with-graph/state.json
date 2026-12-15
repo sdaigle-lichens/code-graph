@@ -1268,7 +1268,10 @@
     }
   ],
   "boundaries": {
-    "base": "1cebe3fcc1e1a183e429dae6baa75befcf133fec"
+    "base": "1cebe3fcc1e1a183e429dae6baa75befcf133fec",
+    "end": {
+      "at": "2026-12-15T02:13:19.618Z"
+    }
   },
   "tested": {
     "104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md": {

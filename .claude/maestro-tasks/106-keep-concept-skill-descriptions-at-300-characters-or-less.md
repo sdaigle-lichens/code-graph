@@ -33,6 +33,25 @@ The descriptions of other repos (for example maestro, whose six root concept ski
 - docs/usage.md
 - parallel OK with the Sonnet bench task (no shared files)
 
+## Manager direction
+
+(manager, 2026-12-14, review m030) Task 108 owns `plugin/skills/scribe/SKILL.md` and its 9 KB limit, and the epic's
+merge plan lands 108 first, then this task with the next version. So:
+
+- Leave `plugin/skills/scribe/SKILL.md` out of this task: no trim here. The size test's failure at base is 108's to fix;
+  report it as already failing on the default branch, not as yours.
+- Do not claim 0.3.73 (108 takes it). Bump to the next version after 108's when you rebase onto `main` once 108 has
+  merged, and regenerate the bundle then.
+- If this task needs to touch the scribe skill for its own reason (the 300-character rule), make that change after 108
+  has merged, on top of 108's version of the file.
+
 ## Blocked by
 
 None — can start immediately
+
+## Post-Mortem
+
+- **Problem:** The backend round trimmed plugin/skills/scribe/SKILL.md (task 108's file) and claimed version 0.3.73 (108's), costing one manager redirect. The dispatch prompt did not name sibling task 108 or what it owned.
+  **Fix:** none
+- **Problem:** A leftover or live sandbox placeholder at .git/config.lock made `maestro-task-status.cjs worktree` stop, although the worktree already existed.
+  **Fix:** none

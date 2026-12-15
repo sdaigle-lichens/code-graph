@@ -736,8 +736,7 @@
       "104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md",
       "106-keep-concept-skill-descriptions-at-300-characters-or-less.md",
       "107-rerun-the-thin-concept-skill-bench-on-sonnet.md"
-    ],
-    "epic": "haiku-subagents-with-graph"
+    ]
   },
   "106-keep-concept-skill-descriptions-at-300-characters-or-less.md": {
     "status": "done",
@@ -770,5 +769,10 @@
       "sha": "61a62f4cedf8e2619e55b52347c52c4c284400af",
       "at": "2026-12-14T21:57:55.018Z"
     }
+  },
+  "109-make-the-concept-skill-skills-keep-concept-skills-as-lean-and-short-as-possible-and-fix-the-description-length-warnings-task-106-left.md": {
+    "status": "ready",
+    "blockedBy": [],
+    "epic": "haiku-subagents-with-graph"
   }
 }
