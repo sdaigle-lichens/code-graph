@@ -130,12 +130,12 @@
     {
       "name": "haiku-subagents-with-graph-109",
       "task": "109-make-the-concept-skill-skills-keep-concept-skills-as-lean-and-short-as-possible-and-fix-the-description-length-warnings-task-106-left.md",
-      "pane": "wC:pG",
       "added_at": "2026-12-15T02:27:52.263Z",
       "runtime": "host",
       "manager_approval": false,
       "approvals_in_manager": true,
-      "code_mode": false
+      "code_mode": false,
+      "finished_at": "2026-12-15T12:40:31.323Z"
     }
   ],
   "log": [
