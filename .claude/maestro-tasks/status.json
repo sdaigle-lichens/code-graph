@@ -779,5 +779,10 @@
       "sha": "c4dd0787eb6d55fd0aa2c5ae913e304033d72824",
       "at": "2026-12-15T12:28:49.915Z"
     }
+  },
+  "110-slim-this-repo-s-four-concept-skills-with-the-new-lean-rules.md": {
+    "status": "ready",
+    "blockedBy": [],
+    "epic": "haiku-subagents-with-graph"
   }
 }
