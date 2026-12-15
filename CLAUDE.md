@@ -70,4 +70,5 @@ The store is `<configRoot>/scribe-output/graph.db` (gitignored; override with `d
 ## Out of scope unless asked
 
 Embedding ranking (BM25 first; Layer-B gate still pending), LangChain/agentic wrappers, an MCP
-server, git hooks / CI auto-scribe, `code-graph gc` hard-delete.
+server (the bench-only `bench/mcp-skills.mjs` exists to measure MCP delivery of concept skills, ticket
+107; it is not part of the product), git hooks / CI auto-scribe, `code-graph gc` hard-delete.

@@ -17,12 +17,12 @@ node bench/run.mjs --dry           # scaffold + print the claude commands, spend
 | `--budget` | 1 | Total USD cap; the runner stops when it is reached. |
 | `--run-budget` | 0.75 | Per run, passed as `--max-budget-usd`. |
 | `--model` | claude-opus-5-5 | Model of every arm except the model arms, which pin their own (always passed explicitly). |
-| `--init-check` | off | $0 preflight: runs `claude` against a dead API endpoint and checks each arm's init event (project skills in both arms, code-graph only in the graph arm). |
+| `--init-check` | off | $0 preflight: runs `claude` against a dead API endpoint and checks each arm's init event (project skills in both arms, code-graph only in the graph arm), its skill shape (thin copies match the stored ones; hidden and mcp arms list no concept skill) and its validity (model, and the three `mcp__concepts__*` tools on the two MCP arms). |
 | `--only` | all | Substring filter on case id. |
 | `--group` | all | Substring filter on the case's `group` field (the maestro cases have `maestro@3814a30`, so `--group maestro` skips the fixture case). Combined with `--only`, a case must match both; no match exits 2. `--init-check` uses the first selected case that has `skills`, and also the first selected edit case. |
 | `--set` | all | Keep only the cases whose `sets` list contains this exact name (e.g. `--set 042`). Combines with `--only` and `--group`. |
 | `--keep-ws` | off | Keep the fresh workspaces under `$TMPDIR`. |
-| `--arms` | nograph,graph | Comma list from `nograph`, `oracle`, `graph`, `skills`, `noskills`, and the 044 model arms `haiku-nograph`, `haiku-graph`, `sonnet-nograph`, and the 051 arms `haiku-noskills`, `haiku-oracle`, and the 104 arms `skills-full`, `skills-thin`, `skills-hidden`. Unknown names exit 2. The skill arms (`skills`, `noskills` and the arms built on them, thin and hidden) exit 2 on a case with no `skills` list. |
+| `--arms` | nograph,graph | Comma list from `nograph`, `oracle`, `graph`, `skills`, `noskills`, and the 044 model arms `haiku-nograph`, `haiku-graph`, `sonnet-nograph`, and the 051 arms `haiku-noskills`, `haiku-oracle`, and the 104 arms `skills-full`, `skills-thin`, `skills-hidden`, and the 107 arms `sonnet-skills-full`, `sonnet-skills-thin`, `sonnet-skills-hidden`, `sonnet-skills-mcp`, `sonnet-skills-mcp-thin`. Unknown names exit 2. The skill arms (`skills`, `noskills` and the arms built on them, thin, hidden and mcp) exit 2 on a case with no `skills` list. |
 | `--graph-cases` | all | Comma list of case-id substrings: the graph arm runs only on these cases (the other arms still run on every selected case). |
 | `--rerun <dir>` | off | Finish an earlier invocation: rerun its usage-limit runs and run any planned run that has no row yet. Takes the model, run-budget and budget from `<dir>/runs.json` (pass `--budget` to raise the cap). Refuses if that invocation had more than one invalid run. Results go to a new directory. |
 
@@ -225,6 +225,51 @@ node bench/run.mjs --set 104 --arms skills-full,skills-thin,skills-hidden --runs
 `--init-check` checks every planned arm on the first selected case and on the first edit case. A second
 invalid run stops the invocation and `--rerun` refuses it: what to do then is in docs/evals.md, "Ticket
 104", under Commands.
+
+## Thin and MCP skill arms on Sonnet (ticket 107)
+
+The same case set, thin copies and maestro pin, on `claude-sonnet-5-5`. Setup, rotation, medians and the
+report columns are those of ticket 104. The paid run is `--arms
+sonnet-skills-full,sonnet-skills-mcp-thin` (amendment 1; stopped after the second pilot, no main run). The first pilot ran
+`sonnet-skills-full,sonnet-skills-thin,sonnet-skills-mcp`; those two arms and `sonnet-skills-hidden`
+still exist but are not part of the paid run. Each model's arms (`SHAPE_SETS` in `bench/lib.mjs`) rotate and get their verdicts
+on their own, also if both models are named in one invocation.
+
+`sonnet-skills-mcp` asks whether the full concept skills cost less when an MCP server delivers them. Its
+workspace is the hidden one (concept skills off, files kept). `run.mjs` starts
+`bench/mcp-skills.mjs <workspace>` through `--mcp-config` (stdio, no dependency, this bench only): tools
+`list_concepts`, `read_concept` and `read_sub_concept`, which read only the concept skills' `SKILL.md`
+and `sub-concepts/` files. The description of `read_concept` lists the root concepts as the skill listing
+would (each description cut at 1536 characters), so the arm's process gets
+`CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH=16000`; the server is `alwaysLoad`, and its tools are in
+`--allowedTools` for question and edit cases.
+
+`sonnet-skills-mcp-thin` serves the thin copies instead: its workspace (`maestro-setup.sh ... mcp-thin`)
+is thinned and then hidden, and the server runs with `--names-only`, so the description of
+`read_concept` carries the root concepts' names and no description (`list_concepts` still returns
+descriptions when called). Before each run the runner checks that the files on disk are the stored thin
+copies and that the server returns exactly them; the init event must also list the `bench-skills-thin`
+marker.
+
+Validity checks added for the Sonnet arms: the init event must name `claude-sonnet-5-5`, and no other
+model may answer in the run (assistant messages, a subagent's too, and the result's `modelUsage`). A run
+of either MCP arm must also list the three `mcp__concepts__*` tools, list and load no concept skill, and have no
+server call refused; no other arm may list those tools.
+
+The report prints "Skill shape per case (107, ...)", "Ticket 107 MCP thin verdict" (MCP thin vs full; a
+case needs 5 valid runs in both arms, and one where fewer than half of the valid MCP runs called a server
+tool is left out) and "MCP arm: server calls and direct skill-file reads". With the older arms it also
+prints "Ticket 107 verdict" (thin vs full) and "Ticket 107 MCP verdict" (6 valid runs).
+
+The pre-registration, pilot gate, decision rule and cap are in [docs/evals.md](../docs/evals.md), "Ticket
+107", amendment 1. The user stopped the ticket after the second pilot (2026-12-14): no main run, verdict
+INCONCLUSIVE (0 cases counted), $2.927 spent in all. The results are in that section under "Results".
+
+```sh
+node bench/run.mjs --set 104 --arms sonnet-skills-full,sonnet-skills-mcp-thin --init-check   # $0 preflight
+node bench/run.mjs --set 104 --arms sonnet-skills-mcp-thin --runs 1 --budget 1.2 --run-budget 0.5   # pilot (the second pilot; the first ran three arms)
+node bench/run.mjs --set 104 --arms sonnet-skills-full,sonnet-skills-mcp-thin --runs 6 --budget <10 minus the pilot spend> --run-budget 0.5   # main run (not run)
+```
 
 ## Budget, usage limits and reruns
 

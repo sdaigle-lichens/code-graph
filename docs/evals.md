@@ -1680,6 +1680,291 @@ What the data supports, and how weakly:
 
 What this means for ticket 105, which proposes building the 3,000-token map: this run gives no cost case for building it. The pass side shows no large loss on these three tasks, but the cost side, the reason to build, failed. Ticket 105 needs its own pre-registered evidence. This section does not decide it.
 
+## Ticket 107: thin concept skills and MCP-served concept skills against full ones, on Sonnet (bench/, pre-registration written before any paid run)
+
+### Amendment 1: after the first pilot, before any main run
+
+**Status: amendment approved by the user on 2026-12-14, control `sonnet-skills-full`.** Written after the pilot of the approved plan and before any main run. It replaces the parts of the approved text below that are marked superseded; everything not named here (maestro pin, thin copies, case set, model, rotation, medians, invalid-run rules, the usage-limit and second-invalid-run procedures) stays.
+
+**Outcome: stopped by the user after the second pilot (decided 2026-12-14). No main run was made, so 0 cases are counted and the verdict is INCONCLUSIVE. The original question is unanswered. See "Results" below.**
+
+#### What the pilot showed
+
+One run per cell, all nine valid, $2.201 spent (`bench/results/2026-12-15T01-15-41-129Z`, $0.245 per run on average). **n=1 per cell and not counted:** these rows say what a run costs and that the harness works, not which arm is better.
+
+| case | arm | cost $ | cache create | points | thinned skill opened | server calls |
+|---|---|---|---|---|---|---|
+| s2-concept-uninstall-purge | sonnet-skills-full | 0.259 | 54311 | 9/9 | yes | - |
+| s2-concept-uninstall-purge | sonnet-skills-thin | 0.225 | 44365 | 9/9 | no | - |
+| s2-concept-uninstall-purge | sonnet-skills-mcp | 0.276 | 55912 | 9/9 | yes | 2 |
+| d2-scribe-spawn-cap | sonnet-skills-full | 0.167 | 29567 | 6/8 | no | - |
+| d2-scribe-spawn-cap | sonnet-skills-thin | 0.238 | 43264 | 4/8 | yes | - |
+| d2-scribe-spawn-cap | sonnet-skills-mcp | 0.278 | 54142 | 4/8 | yes | 3 |
+| t3-test-session-sweep | sonnet-skills-full | 0.236 | 37714 | 5/6 | yes | - |
+| t3-test-session-sweep | sonnet-skills-thin | 0.257 | 42621 | 5/6 | yes | - |
+| t3-test-session-sweep | sonnet-skills-mcp | 0.263 | 42058 | 5/6 | yes | 2 |
+
+Mean cost per run by arm: full $0.221, thin $0.240, MCP $0.272.
+
+#### What changes, and why
+
+The user's two reasons: cost (the three-arm main run was capped at $20), and the goal of not loading concept descriptions into a session.
+
+- The paid run is two arms in one rotated invocation: `sonnet-skills-full` (the control, unchanged) and the new `sonnet-skills-mcp-thin`.
+- `sonnet-skills-mcp-thin`: the thin copies of `bench/thin-skills/` (unchanged; the other concept skills as pinned), every concept skill turned off from skill loading with its files kept, and the files served by `bench/mcp-skills.mjs --names-only`. The description of `read_concept` carries the names of the 4 root concepts and no description, so nothing like the skill listing is loaded up front. `list_concepts` still returns every concept's description **when the model calls it**, and `read_concept` returns the whole `SKILL.md`, frontmatter included; the report counts both calls.
+- Validity: the rules of `sonnet-skills-mcp`, and the served text must be the thin copies. Before each run the runner stops unless the files on disk are the stored copies and the server returns each of them exactly; the init event must also list the `bench-skills-thin` marker.
+- 6 runs per cell instead of 8, and a case needs at least 5 valid runs in both arms.
+- One verdict, `sonnet-skills-mcp-thin` vs `sonnet-skills-full`.
+
+`sonnet-skills-thin`, `sonnet-skills-mcp` and `sonnet-skills-hidden` stay in the code.
+
+#### No longer answered
+
+- Thin vs full as skills.
+- Full text over MCP against full skills.
+- Which part of the new arm causes a difference: thin text, delivery by MCP and names without descriptions change together.
+- As before, whether the concept skills add points on these cases at all (no hidden arm).
+
+#### Decision rule
+
+The margins and ratios are the approved ones. Per case and arm, points are the mean over valid runs, **still scaled to 8 runs** (a unit, not the number of runs), so the margins stay 9 of 184 overall and `s2` 9, `d2` 8, `t3` 6 per case. Cost and cache-create tokens are the cell's median over valid runs.
+
+A case is left out of every total when it has fewer than 5 valid runs in either arm, or when fewer than half of the valid `sonnet-skills-mcp-thin` runs called a server tool. With fewer than 2 cases left the verdict is **inconclusive**. The arm **keeps the pass rate** if it is within the overall margin and every counted case is within its own. It is **worth building for Sonnet** if it keeps the pass rate and either its total cost is at most 0.85 times full, or its total cache-create tokens are at most 0.80 times with cost not above. The report prints it as "Ticket 107 MCP thin verdict" (`mcpThinVerdict` in `bench/lib.mjs`).
+
+A screen of 6 runs is weaker than the approved one of 8: one point in one run is 1.33 of the scaled points, so a few runs decide a margin, and the limits of the approved text apply more strongly.
+
+#### Runs, expected cost and cap
+
+- Pilot: the new arm only, 1 run per case, 3 runs. Not counted. The control is not piloted again: its setup and flags are those of the first pilot.
+- Main: 6 runs per cell, 2 arms x 3 cases = 36 runs. Each arm runs first in 3 of the 6 passes of every case.
+
+**Proposed cap $10 of new spending**, pilot and main together. The first pilot's $2.201 is recorded apart (at most $12.201 for the ticket). Pilot `--budget 1.2` (a ceiling; expected spend about $0.8), then main `--budget` = 10 minus what that pilot spent, rounded down to a cent; per run `--run-budget 0.5` (1.8 times the dearest pilot run, $0.278). No run starts when what is spent plus $0.50 would pass the invocation's budget, so the cap holds but for a run that overshoots its own limit by its last request.
+
+**Does it fit?** Probably, with almost no room. The control is taken at its pilot mean, $0.221; the new arm has no record and is taken at $0.245 to $0.272 (the mean of all pilot runs, and that of the full-text MCP arm). The main run then costs about $8.4 to $8.9. After a $0.8 pilot it has $9.2 and finishes all 36 runs if the mean per run is at most about $0.248, that is if the new arm averages at most about $0.275. If it stops short, the last runs are listed as NOT RUN, and every cell still has at least 5 runs while the new arm averages at most about $0.37. No money is added without the user's approval.
+
+#### Pilot gate
+
+Stop and decide with the user before the main run if any of these holds:
+
+- a pilot run is invalid;
+- fewer than 2 of the 3 pilot runs call a server tool;
+- the pilot's mean cost per run is over $0.35, since the main run could then end with fewer than 5 runs in a cell. (A mean above $0.27 means the main run is likely to stop short of 36 runs; say so when reporting the pilot.)
+
+#### Commands
+
+Preflight ($0; four workspaces, each arm on `s2` and `d2`; each must print `model claude-sonnet-5-5` and `ok`, and the two new-arm checks must list the three `mcp__concepts__*` tools):
+
+```sh
+node bench/run.mjs --set 104 --arms sonnet-skills-full,sonnet-skills-mcp-thin --init-check
+```
+
+Pilot, then (after the gate) the main run, with `<rest>` = 10 minus the pilot's spend:
+
+```sh
+node bench/run.mjs --set 104 --arms sonnet-skills-mcp-thin --runs 1 --budget 1.2 --run-budget 0.5
+node bench/run.mjs --set 104 --arms sonnet-skills-full,sonnet-skills-mcp-thin --runs 6 --budget <rest> --run-budget 0.5
+```
+
+After a second invalid run, the approved procedure applies with this cap: a restart gets no more than $10 minus all new spending, and if that cannot pay for 5 runs per cell, stop and decide with the user.
+
+#### Results (two pilots, no main run)
+
+Stopped by the user after the second pilot, decided 2026-12-14. **No main run was made: 0 cases are counted and the verdict is INCONCLUSIVE** under the rule above (a case needs 5 valid runs per arm; each cell here has 1). The original question, thin against full on Sonnet, is **unanswered**.
+
+Spend: **$2.927 in all**, within the approved caps: $2.201 on the first pilot (`bench/results/2026-12-15T01-15-41-129Z`) and $0.726 on the second (`bench/results/2026-12-15T01-56-08-332Z`, of its $1.2 budget). The second pilot is the only new spending under this amendment ($0.726 of the $10 cap). Claude Code version: not recorded in the result files.
+
+One run per cell, not counted. The pilot column is the invocation (1 = first pilot, 2 = second). Server calls are the MCP arms' tool calls.
+
+| case | arm | pilot | cost $ | cache create | points | server calls |
+|---|---|---|---|---|---|---|
+| s2-concept-uninstall-purge | sonnet-skills-full | 1 | 0.259 | 54311 | 9/9 | - |
+| s2-concept-uninstall-purge | sonnet-skills-thin | 1 | 0.225 | 44365 | 9/9 | - |
+| s2-concept-uninstall-purge | sonnet-skills-mcp (full text) | 1 | 0.276 | 55912 | 9/9 | 2 |
+| s2-concept-uninstall-purge | sonnet-skills-mcp-thin | 2 | 0.290 | 63605 | 9/9 | 3 |
+| d2-scribe-spawn-cap | sonnet-skills-full | 1 | 0.167 | 29567 | 6/8 | - |
+| d2-scribe-spawn-cap | sonnet-skills-thin | 1 | 0.238 | 43264 | 4/8 | - |
+| d2-scribe-spawn-cap | sonnet-skills-mcp (full text) | 1 | 0.278 | 54142 | 4/8 | 3 |
+| d2-scribe-spawn-cap | sonnet-skills-mcp-thin | 2 | 0.191 | 38446 | 4/8 | 3 |
+| t3-test-session-sweep | sonnet-skills-full | 1 | 0.236 | 37714 | 5/6 | - |
+| t3-test-session-sweep | sonnet-skills-thin | 1 | 0.257 | 42621 | 5/6 | - |
+| t3-test-session-sweep | sonnet-skills-mcp (full text) | 1 | 0.263 | 42058 | 5/6 | 2 |
+| t3-test-session-sweep | sonnet-skills-mcp-thin | 2 | 0.245 | 40683 | 5/6 | 2 |
+
+**Post hoc reading (not pre-registered, not a verdict):** `sonnet-skills-mcp-thin` cost more than `sonnet-skills-full` in all three cases (0.290 / 0.191 / 0.245 against 0.259 / 0.167 / 0.236) and created more cache tokens in all three. The columns come from separate invocations, not paired runs, and n=1 per cell, so this says nothing either way.
+
+Server calls: second pilot, mcp-thin, 8 in all (`list_concepts` 2, `read_concept` 3, `read_sub_concept` 3), with one direct skill-file read (d2, `task-queue/sub-concepts/epics.md`). First pilot, MCP with full text, 7 in all, with the same one direct read.
+
+| comparison | cases counted | points arm / full / max | keeps the pass rate | cost arm / full (limit 0.85) | cache create arm / full (limit 0.80) | verdict |
+|---|---|---|---|---|---|---|
+| MCP thin vs full | 0 | not computed (1 valid run per cell; 5 needed) | not computed | not computed | not computed | **INCONCLUSIVE** |
+
+Second pilot, mcp-thin arm only:
+
+| case | MCP runs with a server call | server calls | `list_concepts` calls | direct skill-file read calls |
+|---|---|---|---|---|
+| s2-concept-uninstall-purge | 1 of 1 | 3 | 0 | 0 |
+| d2-scribe-spawn-cap | 1 of 1 | 3 | 1 | 1 |
+| t3-test-session-sweep | 1 of 1 | 2 | 1 | 0 |
+
+### Originally approved text (2026-12-14)
+
+**Approved by the user on 2026-12-14**, when nothing had been run or spent; neither ticket 104's limits nor its $4 cap carry over. Any later change is written here, and approved, before the run it applies to. Since then only the two pilots have run (amendment 1).
+
+> **The two questions are superseded by amendment 1 above for every run after the first pilot.**
+
+Two questions, each against the same control (full concept skills, loaded as skills), on `claude-sonnet-5-5`:
+
+1. **Thin vs full.** Ticket 104 found that on Haiku 5.5 thin concept skills kept the pass rate but saved too little (cost 0.937 times full). Sonnet pays more per token and may open more or fewer of the sub-concept files. Do the thin copies score as many pass points, and cost less?
+2. **MCP vs full.** The same full text, served by an MCP server instead of loaded as skills. Does it score as many pass points, and cost less?
+
+Both verdicts are **cost-led with a pass-rate floor against full**: on Haiku the hidden arm scored as well as full on these cases, so the pass rate can rule an arm out but can hardly recommend one.
+
+### What is the same as ticket 104, and what differs
+
+Same: maestro pinned at `3814a30`, the thinned copies in `bench/thin-skills/` (unchanged; see "What is thinned" under ticket 104), the case set `--set 104`, the arm-order rotation, the per-cell medians and the invalid-run rules.
+
+Different: the model is `claude-sonnet-5-5`, the arms have their own names, the MCP arm is new, and `skills-hidden` has no counterpart in the paid run (`sonnet-skills-hidden` stays in the code). **So nothing here shows whether the concept skills add points on these cases at all.** A run is also invalid if its init event names another model, or any other model answered in it (assistant messages, including a subagent's, or the result's `modelUsage`). The 141 Sonnet runs recorded in `bench/results` from earlier tickets name only `claude-sonnet-5-5` in `modelUsage`, so no helper call on another model is expected (none of those runs had an MCP server).
+
+### Arms
+
+> **Superseded by amendment 1 above for every run after the first pilot.**
+
+All on Sonnet 5.5, no-graph workspace, no code-graph plugin. All three run in the same invocation, rotated and paired.
+
+- `sonnet-skills-full`: maestro's concept skills as pinned (the control).
+- `sonnet-skills-thin`: the thin copies laid over the three skills, with the `bench-skills-thin` marker command.
+- `sonnet-skills-mcp`: every concept skill turned off from skill loading as `skills-hidden` does (files kept), and served in full by `bench/mcp-skills.mjs`.
+
+### What the MCP arm delivers (recorded choices)
+
+- A stdio MCP server, bench only, no new dependency, nothing in `packages/` or `plugin/`. It serves every concept skill of the workspace (16 at the pin: 4 of the root `.claude/skills`, 12 under `apps/maestro`), in the **full** text, never the thin one. Tools: `list_concepts`, `read_concept` (the whole `SKILL.md`, frontmatter included, after its base directory) and `read_sub_concept` (one file of that concept's `sub-concepts/`). It reads nothing outside those files.
+- The description of `read_concept` carries the 4 root concepts with their descriptions, each cut at 1536 characters as the skill listing cuts them, so the session sees up front about what the listing would show. The 12 nested concepts appear only in `list_concepts`.
+- That description is about 4.6k characters, over Claude Code's default limit of 4096 for an MCP tool description, so the arm's process gets `CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH=16000` (Claude Code 2.1.280 or later). The server is configured with `alwaysLoad: true`, so its tools are not deferred behind tool search.
+- The three tools are in `--allowedTools` for question cases (`dontAsk`) and edit cases (`bypassPermissions`).
+- A run of this arm is also invalid if its init event lacks any `mcp__concepts__*` tool or lists a concept skill, if the Skill tool loads one, or if a server call is refused by the permission layer. Another arm that lists the server's tools is invalid too.
+- The report counts, per MCP run, the server calls, the files the server returned and the `Read`/`Grep`/`Bash` calls that name a skill file directly.
+
+What differs from `sonnet-skills-full` besides the delivery of the text, and cannot be separated from it: the Skill tool's own guidance to load matching skills is absent for these concepts; nested concepts are not discovered when the session works in `apps/maestro`, only listed by the server; and the files stay on disk, so the model may read them directly (`d2` edits a concept sub-concept file, a plugin skill and a herdr reference, and each needs a `Read` first).
+
+### Cases (`--set 104`)
+
+| id | kind | points | covering thinned skill opened by the Haiku control (ticket 104 main run) |
+|---|---|---|---|
+| `s2-concept-uninstall-purge` | question | 9 | 7 of 8 runs |
+| `d2-scribe-spawn-cap` | scribe edit | 8 | 5 of 8 runs |
+| `t3-test-session-sweep` | test edit | 6 | 8 of 8 runs |
+
+### Runs, expected cost and cap
+
+> **Superseded by amendment 1 above for every run after the first pilot.**
+
+- Pilot: 1 run per cell, 9 runs. **Pilot runs are not counted.**
+- Main: 8 runs per cell, 3 arms x 3 cases = 72 runs.
+- Order: run number, then case, then arm, with the arm order rotated by run number and case. With three arms each arm runs first in 8 of the 24 case passes, and 2 or 3 times of 8 within one case.
+
+Basis for the money figures:
+
+- Published list prices per million tokens (platform.claude.com pricing page, read 2026-12-14), Sonnet 5.5 against Haiku 5.5 up to 100k-token prompts: input $2 / $0.10, output $10 / $0.50, 1-hour cache write $4 / $0.20, cache read $0.10 / $0.01.
+- The token counts of ticket 104's runs on these three cases, priced at the Sonnet rates. The MCP arm has no record and is taken to cost what the full arm does (the hidden arm's tokens, used as a low estimate, give about $0.6 less over the main run). Pilot: about $2.2 to $2.4. Main: about $16.3 to $16.9, or $0.23 to $0.235 per run. Mean per run of the full arm: `s2` $0.18, `d2` $0.19, `t3` $0.35; the dearest single run $0.41. This assumes Sonnet uses as many tokens as Haiku did, which is not measured.
+- Sonnet costs measured earlier on other case mixes ($0.136 per run, ticket 044, 8 runs; about $0.123, ticket 051 pilot, 5 runs) would put 72 runs at $9 to $10. No Sonnet run of `s2` or `t3` is recorded.
+
+**Proposed cap $20 in all**: pilot `--budget 3.5`, then main `--budget` = $20 minus what the pilot spent, rounded down to $0.1; per run `--run-budget 0.75` (about 1.8 times the dearest repriced run, so it stops a runaway run and not a normal one; a run cut by it is invalid). No run starts when what is spent plus $0.75 would pass the invocation's budget.
+
+**Does it fit?** Not comfortably. A flat $2 for the pilot would not cover its 9 runs, hence the $3.5 ceiling on the same $20 total. With about $2.4 spent, the main run gets about $17.5 and can start a run while it has spent at most $16.75; the estimate before the last run is about $16.5. So 72 runs fit only if Sonnet's token use is at most about 1% above the estimate. If the money runs out, the last runs are listed as NOT RUN; because run number is the outer loop, every cell still has at least 6 runs (enough for a verdict, if valid) as long as the mean cost is at most about $0.31 per run. No money is added without the user's approval.
+
+### Pilot gate
+
+> **Superseded by amendment 1 above for every run after the first pilot.**
+
+Stop and decide with the user before the main run if any of these holds:
+
+- a pilot run is invalid;
+- fewer than 2 of the 3 `sonnet-skills-full` pilot runs open a thinned skill;
+- fewer than 2 of the 3 `sonnet-skills-mcp` pilot runs call a server tool;
+- the pilot's mean cost per run is over $0.31, since the main run could then end with fewer than 6 runs in a cell. (A pilot mean above $0.234 means the main run is likely to stop short of 72 runs; say so when reporting the pilot.)
+
+### Decision rule (approved, fixed before any result)
+
+> **Superseded by amendment 1 above for every run after the first pilot.**
+
+The method and the numbers are those of ticket 104, taken again here for both comparisons so that no number is chosen after seeing Sonnet results. Basis for each: the pass margins (5% overall, 12.5% per case) are about the smallest a screen of 8 runs can use (9 points of 184 is about one point per case and arm in every second run); 0.85 and 0.80 state the saving that would repay keeping a second form of the skills (a map and sub-concept files in step, or a server), a judgement that does not depend on the model; 6 valid runs of 8 allows two bad runs per cell.
+
+Per case and arm (a cell), points are the mean over valid runs scaled to 8 runs, so points per arm are out of 72 (`s2`), 64 (`d2`), 48 (`t3`), 184 in all. Cost and cache-create tokens are the cell's **median** over valid runs (with an even count, the mean of the two middle values). Scaled points are compared unrounded; a difference exactly at a margin, or a ratio exactly at a limit, passes. The two comparisons are made separately and may count different cases:
+
+| comparison | a case is left out when (it takes its points, cost and tokens out of every total) |
+|---|---|
+| thin vs full | fewer than 6 valid runs in `sonnet-skills-full` or `sonnet-skills-thin`, or fewer than half of the valid full runs opened a thinned skill |
+| MCP vs full | fewer than 6 valid runs in `sonnet-skills-full` or `sonnet-skills-mcp`, or fewer than half of the valid MCP runs called a server tool |
+
+With fewer than 2 cases left, that comparison's verdict is **inconclusive**. For each comparison, with "the arm" meaning thin or MCP:
+
+- **The arm keeps the pass rate** if it is no more than the overall margin under `sonnet-skills-full`, summed over the counted cases (5% of their maximum points, rounded down: 9 of 184 with all three), **and** no counted case is more than 12.5% of its points under, rounded down (`s2` 9, `d2` 8, `t3` 6).
+- **The arm is worth building for Sonnet** if it keeps the pass rate **and** either its total cost is at most 0.85 times `sonnet-skills-full`, or its total cache-create tokens are at most 0.80 times with cost not above. Totals are the cell medians summed over the counted cases.
+- **Otherwise** not worth building: report which half failed.
+
+The report computes both (`shapeVerdict` and `mcpVerdict` in `bench/lib.mjs`) under "Ticket 107 verdict" and "Ticket 107 MCP verdict". An MCP verdict for delivery says nothing about an MCP server over thin text or in a shipped plugin.
+
+Limits, stated in advance: those of ticket 104 (n=8 is a screen, a pass supports "no large loss" and not equality, shared prompt cache, medians hide a minority of expensive runs, the cases were chosen where a concept skill should help). In addition: two verdicts share one control, so one unlucky control shifts both; a call to `list_concepts` alone counts as calling a server tool, so read the per-run counts; the cases were chosen on Opus and Haiku results, and if Sonnet scores near the maximum in every arm the pass side cannot tell the arms apart, which the write-up must say. The 107 rows are not pooled with or compared run by run against ticket 104's. The harness pins no effort level, so Sonnet's default applies: run all invocations from the same terminal and Claude Code version.
+
+### Commands (user-run, from a plain terminal at the repo root)
+
+> **Superseded by amendment 1 above for every run after the first pilot.**
+
+Preflight ($0: `claude` against a dead endpoint; six workspaces, each arm on `s2` and `d2`):
+
+```sh
+node bench/run.mjs --set 104 --arms sonnet-skills-full,sonnet-skills-thin,sonnet-skills-mcp --init-check
+```
+
+Each must print `model claude-sonnet-5-5` and `ok`, and the two `sonnet-skills-mcp` checks must list the three `mcp__concepts__*` tools. A `PROBLEM` line: do not start a paid run.
+
+Pilot, then (after the pilot gate) the main run, with `<rest>` = 20 minus the pilot's spend, rounded down to 0.1:
+
+```sh
+node bench/run.mjs --set 104 --arms sonnet-skills-full,sonnet-skills-thin,sonnet-skills-mcp --runs 1 --budget 3.5 --run-budget 0.75
+node bench/run.mjs --set 104 --arms sonnet-skills-full,sonnet-skills-thin,sonnet-skills-mcp --runs 8 --budget <rest> --run-budget 0.75
+```
+
+A run stopped by a usage limit is finished with `node bench/run.mjs --rerun bench/results/<timestamp>`.
+
+**A second invalid run** (not a usage limit) stops the invocation, and `--rerun` refuses it. Then:
+
+1. Take no verdict from that invocation, even if its report prints one, and do not pool its runs with later ones.
+2. Report the INVALID reasons in its `report.md` and what was spent.
+3. If the cause is in the harness or the setup, fix it, write the fix in this section and run the preflight again.
+4. After the user's approval, start that pilot or main run again from the beginning, with `--budget` no higher than $20 minus everything already spent. If what is left cannot pay for 6 runs per cell, stop and decide with the user; any smaller plan is written here before it runs.
+
+### Results template (superseded; not filled)
+
+> **Superseded by amendment 1 above for every run after the first pilot.**
+
+Not filled: amendment 1 replaced this template, and its results are under "Results" above. The original layout was copied from the report's "Skill shape per case (107, ...)", both verdict sections and "MCP arm: server calls and direct skill-file reads".
+
+| case | arm | valid runs | median cost $ per run | median cache create per run | mean cache read per run | pass | pass points (of 8 runs) | runs opening a thinned skill |
+|---|---|---|---|---|---|---|---|---|
+| s2-concept-uninstall-purge | sonnet-skills-full | | | | | | | |
+| s2-concept-uninstall-purge | sonnet-skills-thin | | | | | | | |
+| s2-concept-uninstall-purge | sonnet-skills-mcp | | | | | | | |
+| d2-scribe-spawn-cap | sonnet-skills-full | | | | | | | |
+| d2-scribe-spawn-cap | sonnet-skills-thin | | | | | | | |
+| d2-scribe-spawn-cap | sonnet-skills-mcp | | | | | | | |
+| t3-test-session-sweep | sonnet-skills-full | | | | | | | |
+| t3-test-session-sweep | sonnet-skills-thin | | | | | | | |
+| t3-test-session-sweep | sonnet-skills-mcp | | | | | | | |
+
+| comparison | cases counted | points arm / full / max | keeps the pass rate | cost arm / full (limit 0.85) | cache create arm / full (limit 0.80) | verdict |
+|---|---|---|---|---|---|---|
+| thin vs full | | | | | | |
+| MCP vs full | | | | | | |
+
+| case | MCP runs with a server call | server calls | direct skill-file read calls |
+|---|---|---|---|
+| s2-concept-uninstall-purge | | | |
+| d2-scribe-spawn-cap | | | |
+| t3-test-session-sweep | | | |
+
+Pilot (not counted): superseded; the pilots that ran are recorded under amendment 1.
+
 ## Decision (2026-10-30, ticket 054): retrieval is user-run, the plugin no longer steers to the graph
 
 User decision, epic `haiku-subagents-with-graph`. The plugin stops pushing sessions to the graph instead of grep and read, and graph retrieval stays available on demand.
