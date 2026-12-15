@@ -51,6 +51,20 @@ function fold(lines: string[]): string {
   return out;
 }
 
+/** A whole quoted scalar, optionally followed by a `# comment`; group 1 is the text between the quotes. */
+const DOUBLE_QUOTED_RE = /^"((?:[^"\\]|\\[\s\S])*)"(?:\s+#[\s\S]*)?$/;
+const SINGLE_QUOTED_RE = /^'((?:[^']|'')*)'(?:\s+#[\s\S]*)?$/;
+
+/** The YAML double-quoted escapes read here: `\n`, `\t`, `\"`, `\\` and `\uXXXX`. Any other stays as written. */
+function unescapeDoubleQuoted(s: string): string {
+  return s.replace(/\\(u[0-9a-fA-F]{4}|[\s\S])/g, (escape, code: string) => {
+    if (code.length > 1) return String.fromCharCode(parseInt(code.slice(1), 16));
+    if (code === "n") return "\n";
+    if (code === "t") return "\t";
+    return code === '"' || code === "\\" ? code : escape;
+  });
+}
+
 /**
  * The top-level `description` as a YAML reader sees it, which `parseFrontmatter` does not give: that
  * one reads a single line, so a `>` / `|` block or a wrapped value would measure as a few characters.
@@ -78,12 +92,10 @@ export function frontmatterDescription(content: string): string {
   }
 
   const value = fold([first, ...rest.map((l) => l.trim())]).trim();
-  if (value.length > 1 && value.startsWith('"') && value.endsWith('"')) {
-    return value.slice(1, -1).replace(/\\(["\\])/g, "$1");
-  }
-  if (value.length > 1 && value.startsWith("'") && value.endsWith("'")) {
-    return value.slice(1, -1).replace(/''/g, "'");
-  }
+  const double = DOUBLE_QUOTED_RE.exec(value);
+  if (double) return unescapeDoubleQuoted(double[1]);
+  const single = SINGLE_QUOTED_RE.exec(value);
+  if (single) return single[1].replace(/''/g, "'");
   return value.replace(/\s+#.*$/, "");
 }
 

@@ -130,9 +130,9 @@ preserving every other field:
 ```
 
 Frontmatter is `name` and `description` only — stamping adds the markers. The description loads into
-every agent's skill listing, so it is **at most 300 characters**: one sentence on what the concept
-covers, then "Use when..." with the words a task touching it would use (its main modules, the
-user-facing feature); detail goes in the body. `cg skills check` lists any over the limit. The body: one paragraph on
+every agent's skill listing, so keep it as short as possible while it keeps one sentence on what the
+concept covers and its "Use when..." trigger words, the words a task touching it would use (main
+modules, user-facing feature); never over **300 characters**. Detail goes in the body. The body: one paragraph on
 what the concept is and where it lives; the file map (a table past a handful); relationships to other
 concept skills by name; a `## Sub-concepts` section, one line per file. Write only the approved
 sub-concepts; a stub that says nothing is worse than no file. **No `agents/` directory** — that is
@@ -159,6 +159,7 @@ Never hand-edit `metadata.version` or `metadata.last-update`, except on exit 9 (
 write): per blocked skill the output says `set exactly these lines in its metadata block:` (unmarked
 skill: `replace the metadata block (or add it to the frontmatter) with exactly:`) and the lines. Apply
 them with Edit, then re-run `cg skills status`.
+Once stamped, `cg skills check` lists any description over 300 characters: rewrite it.
 
 ### 8. Build the graph (skip with no tsconfig)
 
@@ -177,10 +178,14 @@ the stamps are complete without a graph, and staleness is tracked by the git-dif
 
 ## What belongs in a concept skill
 
+Keep it as lean and short as possible without losing what an agent needs, since every agent and
+subagent that loads it pays for its text again: cut narrative and history, what the code, a file name
+or a plain grep already shows, and examples that add no rule (keep exact commands and trap examples).
+
 For an agent about to change the code: the mechanism and invariants; where things live (a file map
 beats a paragraph); the traps — what looks like the fix and is not, what fails silently; what this
-concept assumes of the others. Not diagrams, schemas or onboarding narrative (those go to `docs/`;
-the `scribe` skill is the rule), not an account of every function, nothing you have not read.
+concept assumes of the others. Diagrams, schemas and onboarding go to `docs/` (the `scribe` skill is
+the rule). Nothing you have not read.
 
 ## Report
 

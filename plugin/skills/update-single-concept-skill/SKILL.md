@@ -75,9 +75,9 @@ itself. Git history and comments are where those live.
 
 ### 3. Deepen the `SKILL.md`
 
-The frontmatter `description` is **at most 300 characters**: one sentence on what the concept covers,
-then "Use when..." with its trigger words (main modules, user-facing feature). Write it within that,
-and rewrite one that is over (keep the trigger words). Move dropped detail into the body when the body
+The frontmatter `description` is as short as possible while it keeps one sentence on what the concept
+covers and its "Use when..." trigger words (main modules, user-facing feature), never over **300
+characters**. Write it so, and rewrite one that is over 300 (keep the trigger words). Move dropped detail into the body when the body
 does not already say it; do not delete it.
 
 - **What this is, and where it lives.** One paragraph, then a file/directory map.
@@ -86,7 +86,7 @@ does not already say it; do not delete it.
 - **Things that bite.** The traps; the section that earns the skill its context cost.
 - **Sub-concepts.** One line each, linking `sub-concepts/*.md`.
 
-Cut as much as you add.
+Cut as much as you add; `cleanup-skill` (step 6) holds the rule for how lean.
 
 ### 4. Deepen the sub-concepts
 
