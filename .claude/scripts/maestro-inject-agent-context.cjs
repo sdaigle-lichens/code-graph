@@ -70,6 +70,16 @@
 // OWNER RUNS (`081`): an agent type listed in session.json's `owner_runs` (a closed meeting's
 // approved change being applied) gets the skills and an owner-run notice, and NO routing, payload
 // protocols, channel delivery or report — it is a normal agent outside the workflow. Not write-confined.
+//
+// SIZE (`300`): Claude Code caps a hook's additionalContext at 10,000 characters and shows only a
+// 2,000-character preview of a longer one, so every block below is a tiered part and `fitContext`
+// (apps/maestro/src/core/context-budget.ts) keeps the joined text under `contextBudget()` (8,500).
+// Required parts (notes, warnings, HANDOFF routing, the payload file names, the scope line) always
+// stay inline. The payload shapes, the report and other large blocks move, largest first, to
+// `<main checkout>/.claude/channels/<scope>/.context/<agent_id>/<id>.md` (`contextDir`), each leaving a
+// pointer; a same-run hand-off that still does not fit is named by its lane path, recorded in
+// session.json `path_deliveries[agent_id]`, and retired by this agent's own SubagentStop (`via:"path"`).
+// When everything fits the output is byte-identical to the unbudgeted join.
 
 const fs = require("fs");
 const path = require("path");
@@ -111,6 +121,13 @@ const {
   isRootSkillPath,
   readLogLines,
   readGlobalHandoff,
+  fitContext,
+  contextBudget,
+  contextDir,
+  channelAbsPath,
+  recordPathDeliveries,
+  dropPathDeliveries,
+  CONTEXT_SEPARATOR,
 } = require("./lib/maestro-session.cjs");
 
 /** `294`: is the session's project folder the worktree itself (or inside it)? False when either is gone. */
@@ -324,7 +341,12 @@ function collectReportContext(cfg, projectDir, agentType) {
   // `session-<id8>`. Every lane read, retire and payload path below is in this scope only.
   const scope = channelScopeOf(projectDir, resolveSessionId(payload));
 
+  // `300`: each block is a tiered part (`fitContext`); see the SIZE note in the header.
   const parts = [];
+  const add = (id, text, tier, extra) => parts.push({ id, text, tier, ...(extra || {}) });
+  // Side effects that depend on whether a part stayed inline (retire, log, record): run after `fitContext`.
+  const afterFit = [];
+  const updateSessionState = (p, fn) => writeSession(p, fn(readSession(p)));
 
   // `074`: this session works in a git worktree (another live session held a claim). Said first and
   // on resumed runs too — a subagent that edits the main checkout instead would defeat the worktree.
@@ -337,19 +359,22 @@ function collectReportContext(cfg, projectDir, agentType) {
     // `294`: a session STARTED in its worktree (a host worker): its shell and project folder are the
     // worktree, so what the note below says about both would be wrong.
     const mainRoot = worktreeRef ? worktreeRef.main_root : projectDir;
-    parts.push(
+    add(
+      "worktree-note",
       `Git worktree: this session was started inside its task's own git worktree, ${wt.path} (branch ${wt.branch || "unknown"}).\n` +
         `- Work ONLY inside ${wt.path}. Your shell starts there, so a bare \`pnpm\` or \`git\` already runs against it. Never \`cd\` to the main checkout (${mainRoot}) or aim a command at it.\n` +
         `- Never edit files under ${mainRoot} outside its shared \`.claude/\` folders: that is another working tree, and a file-tool write there is refused.\n` +
         `- The shared \`.claude/\` state stays in the main checkout: the task queue (${mainRoot}/.claude/maestro-tasks/) and this task's handoff channels (${mainRoot}/.claude/channels/${scope}/) are read and written at those absolute paths, not inside the worktree. Write exactly the channel file your routes name, with the Write tool (it creates the folder); never mkdir it from Bash.\n` +
         `- If writing your handoff payload to a channel file under ${mainRoot}/.claude/channels/${scope}/ is denied, do not stall, retry in a loop or ask the user: include the full payload (the JSON block) in your final message, before your HANDOFF: line. The orchestrator writes the channel file for you from it.\n` +
         `- Run every command of the skill-stamping tool the scribe step uses (\`skills extract\`, \`apply\`, \`refresh-skills\`, any stamp) by passing \`--root ${wt.path}\`, so the stamp always uses this branch's skills and HEAD.\n` +
-        `- Do not merge, push, or remove the worktree or branch; the user does that.`
+        `- Do not merge, push, or remove the worktree or branch; the user does that.`,
+      "required"
     );
   } else if (wt && typeof wt.path === "string" && wt.path) {
     const mainRoot = typeof wt.main_root === "string" && wt.main_root ? wt.main_root : projectDir;
     worktreeRef = { main_root: mainRoot };
-    parts.push(
+    add(
+      "worktree-note",
       `Git worktree: this task runs in its own git worktree, because another Maestro session is working in the main checkout.\n` +
         `- Work ONLY inside ${wt.path} (branch ${wt.branch || "unknown"}). Use that directory as your working directory and absolute paths under it for every read, edit and command.\n` +
         `- Never edit files under ${mainRoot} outside \`.claude/\` — that is the other session's working tree.\n` +
@@ -357,7 +382,8 @@ function collectReportContext(cfg, projectDir, agentType) {
         `- Your shell does NOT start in the worktree; it starts in the main checkout (${mainRoot}). Aim every command at the worktree from the first one: \`pnpm --dir ${wt.path} <cmd>\`, \`git -C ${wt.path} <cmd>\`, and absolute paths under ${wt.path}. Never \`cd\` (the project's guardrails forbid it); a bare \`pnpm\` or \`git\` runs against the main checkout.\n` +
         `- If writing your handoff payload to a channel file under ${mainRoot}/.claude/channels/${scope}/ is denied, do not stall, retry in a loop or ask the user: include the full payload (the JSON block) in your final message, before your HANDOFF: line. The orchestrator writes the channel file for you from it.\n` +
         `- Run every command of the skill-stamping tool the scribe step uses (\`skills extract\`, \`apply\`, \`refresh-skills\`, any stamp) by passing \`--root ${wt.path}\`. Without it the project is \`CLAUDE_PROJECT_DIR\` or the launch folder, which is the main checkout (${mainRoot}), and the stamp edits that checkout's skills and \`scribe-output/\` and uses its HEAD instead of this branch's.\n` +
-        `- Do not merge, push, or remove the worktree or branch; the user does that.`
+        `- Do not merge, push, or remove the worktree or branch; the user does that.`,
+      "required"
     );
   }
 
@@ -368,12 +394,14 @@ function collectReportContext(cfg, projectDir, agentType) {
       .trim()
       .toLowerCase() === "docker"
   ) {
-    parts.push(
+    add(
+      "docker-note",
       `Containerized worker: don't trust what you read from the main checkout about the host. A file the host replaced by rename can still show its old content here.\n` +
         `- Do not rely on the main checkout's git state (\`git status\`, \`log\`, \`HEAD\`, branch \`main\`) or on the files in its \`.claude/maestro-tasks/\`, \`status.json\` and task files included. Never hand-edit \`status.json\`.\n` +
         `- Run your own \`git\` only in your task worktree. Wherever you would name \`main\` (a diff, a log, a comparison), even from the worktree, use the commit in \`MAESTRO_WORKER_BASE\`: the host's default-branch commit when the container was launched, which does not move afterwards. If it is unset, say so instead of guessing.\n` +
         `- If a task file or a status looks outdated or contradicts your dispatch, report that to the agent that launched you.\n` +
-        `- The main checkout (${projectDir}) is mounted read-only here, except its shared \`.claude/\` folders (maestro-tasks, epics, channels, maestro_sessions, maestro-metrics, logs). A write that fails with "Read-only file system" went to the main checkout: write the same relative path under your task worktree (${process.env.MAESTRO_WORKER_WORKTREE || "the sibling folder <repo>-task-NNN, named by your orchestrator"}) instead, and do not retry the main path.`
+        `- The main checkout (${projectDir}) is mounted read-only here, except its shared \`.claude/\` folders (maestro-tasks, epics, channels, maestro_sessions, maestro-metrics, logs). A write that fails with "Read-only file system" went to the main checkout: write the same relative path under your task worktree (${process.env.MAESTRO_WORKER_WORKTREE || "the sibling folder <repo>-task-NNN, named by your orchestrator"}) instead, and do not retry the main path.`,
+      "required"
     );
   }
 
@@ -394,7 +422,7 @@ function collectReportContext(cfg, projectDir, agentType) {
 
   if (result) {
     if (result.warning) {
-      parts.push(`⚠️ Maestro warning: ${result.warning}`);
+      add("warning", `⚠️ Maestro warning: ${result.warning}`, "required");
     }
     if (!isResume && result.loadedSkills.length > 0) {
       let text =
@@ -402,7 +430,7 @@ function collectReportContext(cfg, projectDir, agentType) {
         `Load each one with the Skill tool before starting your work, then follow your agent file as written.`;
       const nested = nestedSkillPaths(projectDir, result.loadedSkills);
       if (nested.length > 0) text += `\n\n${nestedSkillNote(nested)}`;
-      parts.push(text);
+      add("loaded-skills", text, "inline-preferred", { label: "The list of skills you must load before you work" });
     }
 
     if (!isResume && result.referencedSkills.length > 0) {
@@ -416,7 +444,7 @@ function collectReportContext(cfg, projectDir, agentType) {
         `ignore the rest, but do not rediscover from the code what a skill already explains.`;
       const nested = nestedSkillPaths(projectDir, result.referencedSkills);
       if (nested.length > 0) text += `\n\n${nestedSkillNote(nested)}`;
-      parts.push(text);
+      add("referenced-skills", text, "inline-preferred", { label: "The list of skills available to you" });
     }
   }
 
@@ -424,12 +452,12 @@ function collectReportContext(cfg, projectDir, agentType) {
   // report below — not silence. Placed before the channel delivery, which is the one block that
   // is NOT static and is never skipped.
   if (meeting) {
-    parts.push(meetingNotice(meeting, agentType));
+    add("meeting-notice", meetingNotice(meeting, agentType), "required");
   } else if (ownerRun) {
-    parts.push(ownerRunNotice(ownerRun, agentType));
+    add("owner-run-notice", ownerRunNotice(ownerRun, agentType), "required");
   } else if (isResume) {
     const line = resumeLine(result, collectReportContext(cfg, projectDir, agentType) != null);
-    if (line) parts.push(line);
+    if (line) add("resume-line", line, "required");
   }
 
   if (!offWorkflow && !isResume && result && result.routes.length > 0) {
@@ -440,7 +468,8 @@ function collectReportContext(cfg, projectDir, agentType) {
         ? `- \`HANDOFF: success\` — continue along the workflow's success path${to}.`
         : `- \`HANDOFF: ${r.label}\` — when that condition applies${to}.`;
     });
-    parts.push(
+    add(
+      "handoff-routing",
       `Handoff routing for the \`${agentType}\` agent. End your final message with exactly one \`HANDOFF:\` line so ` +
         `the orchestrator can route deterministically:\n${lines.join("\n")}` +
         (hasSuccess ? "" : "\n(No success path leaves this node — it only feeds back via the condition above.)") +
@@ -462,7 +491,8 @@ function collectReportContext(cfg, projectDir, agentType) {
         "\n\nIf you cannot go on because of something only the user can fix (setup or environment: a port in use, a " +
         "service that will not start, missing credentials, a dependency you cannot install), end with " +
         "`HANDOFF: blocked` and say exactly what the user must do. The run stops for them and resumes you after. " +
-        "Never use it for a code defect."
+        "Never use it for a code defect.",
+      "required"
     );
   }
 
@@ -484,7 +514,16 @@ function collectReportContext(cfg, projectDir, agentType) {
   if (!offWorkflow && result && result.routes.length > 0) {
     const routes = payloadRoutes(projectDir, scope, result.routes, readGlobalHandoff, worktreeRef);
     const required = payloadRequirement(routes, { withShapes: !isResume });
-    if (required) parts.push(required);
+    // `300`: the shapes may move to a file; the head and every route's file name always stay inline.
+    if (required && isResume) add("payload-files", required, "required");
+    else if (required)
+      add("payload-shapes", required, "spillable", {
+        label: "The payload shape for each route (the JSON to write to its channel file)",
+        keep: payloadRequirement(routes, {
+          withShapes: false,
+          tail: "The shape to write for each route is in the file named below.",
+        }),
+      });
   }
 
   // `155`: test hints for a later `@test` step that no route of this agent reaches. Same three-tier
@@ -492,7 +531,15 @@ function collectReportContext(cfg, projectDir, agentType) {
   if (!offWorkflow && result && result.hintRoutes.length > 0) {
     const hints = payloadRoutes(projectDir, scope, result.hintRoutes, readGlobalHandoff, worktreeRef);
     const required = testHintRequirement(hints, { withShapes: !isResume });
-    if (required) parts.push(required);
+    if (required && isResume) add("test-hint-files", required, "required");
+    else if (required)
+      add("test-hint-shapes", required, "spillable", {
+        label: "The test-hints shape (the JSON to write to the test-hints file)",
+        keep: testHintRequirement(hints, {
+          withShapes: false,
+          tail: "The shape to write is in the file named below.",
+        }),
+      });
   }
 
   // ── channel delivery — independent of workflow matching ────────────────
@@ -546,37 +593,55 @@ function collectReportContext(cfg, projectDir, agentType) {
         `Acting on it counts even when you only enriched (no SKILL.md edit, no stamp), left a remainder to enrich, ` +
         `or found the concept has no graph. A gap file you do not name stays in your channel for the next scribe run.`;
 
+      // `300`: the absolute lane path, so a by-path delivery resolves from any session folder.
+      const absOf = (e) => channelAbsPath(projectDir, channelRelPath(scope, bareAgent, e.fileName));
+      const byPathLines = (list) => list.map((e) => `- from \`${e.sender}\`: \`${absOf(e)}\``).join("\n");
+
       if (gaps.length > 0 && isResume) {
         const lines = gaps.map((e) => `- from \`${e.sender}\`: \`${fileOf(e)}\``);
-        parts.push(
-          `Skill-gap reports in your channel — Read each file (kept until you acknowledge it):\n${lines.join("\n")}\n\n${gapAck}`
+        add(
+          "gap-files",
+          `Skill-gap reports in your channel — Read each file (kept until you acknowledge it):\n${lines.join("\n")}\n\n${gapAck}`,
+          "required"
         );
       } else if (gaps.length > 0) {
         const blocks = gaps.map((e) => `From \`${e.sender}\` (\`${e.fileName}\`):\n\n${e.body.trim()}`);
-        parts.push(
+        add(
+          "gap-reports",
           `Skill-gap reports in your channel (\`${laneDir}\`) — inlined verbatim, kept until you ` +
-            `acknowledge them:\n\n${blocks.join("\n\n---\n\n")}\n\n${gapAck}`
-        );
-        for (const e of gaps) {
-          try {
-            appendSessionLog(
-              claudeDir,
-              {
-                ts: new Date().toISOString(),
-                origin: "main_session",
-                kind: "channel_delivery",
-                sender: e.sender,
-                receiver: bareAgent,
-                agent_id: payload.agent_id || "",
-                content: e.body.trim(),
-                log: `channel: ${e.sender} → ${bareAgent} (gap, kept)`,
-              },
-              payload
-            );
-          } catch {
-            // Best-effort — never fail the hook on a logging error.
+            `acknowledge them:\n\n${blocks.join("\n\n---\n\n")}\n\n${gapAck}`,
+          "inline-preferred",
+          {
+            // `300`: too large to inline — the kept files are named instead; they stay in the lane either way.
+            replacement:
+              `Skill-gap reports in your channel, too large to inline here — Read each file with the Read tool ` +
+              `before you start (kept until you acknowledge it):\n${byPathLines(gaps)}\n\n${gapAck}`,
           }
-        }
+        );
+        afterFit.push((spilledIds) => {
+          const byPath = spilledIds.has("gap-reports");
+          for (const e of gaps) {
+            try {
+              appendSessionLog(
+                claudeDir,
+                {
+                  ts: new Date().toISOString(),
+                  origin: "main_session",
+                  kind: "channel_delivery",
+                  sender: e.sender,
+                  receiver: bareAgent,
+                  agent_id: payload.agent_id || "",
+                  content: e.body.trim(),
+                  ...(byPath ? { via: "path" } : {}),
+                  log: `channel: ${e.sender} → ${bareAgent} (gap, kept${byPath ? ", path" : ""})`,
+                },
+                payload
+              );
+            } catch {
+              // Best-effort — never fail the hook on a logging error.
+            }
+          }
+        });
       }
 
       // `088`: a RESUME is never handed this hook's additionalContext (Claude Code runs the hook on
@@ -588,36 +653,79 @@ function collectReportContext(cfg, projectDir, agentType) {
       // case a future Claude Code does deliver resume context.
       if (isResume && delivered.length > 0) {
         const lines = delivered.map((e) => `- from \`${e.sender}\`: \`${fileOf(e)}\``);
-        parts.push(
-          `In your channel from this run — Read each file before you start (it is retired when this run ends):\n${lines.join("\n")}`
+        add(
+          "delivered-files",
+          `In your channel from this run — Read each file before you start (it is retired when this run ends):\n${lines.join("\n")}`,
+          "required"
         );
       } else if (delivered.length > 0) {
         const blocks = delivered.map((e) => `From \`${e.sender}\` (\`${e.fileName}\`):\n\n${e.body.trim()}`);
-        parts.push(
+        add(
+          "delivered",
           `Delivered to your channel (\`${laneDir}\`) — inlined verbatim, nothing to re-derive:\n\n` +
-            blocks.join("\n\n---\n\n")
-        );
-        for (const e of delivered) {
-          retire(projectDir, scope, bareAgent, e);
-          try {
-            appendSessionLog(
-              claudeDir,
-              {
-                ts: new Date().toISOString(),
-                origin: "main_session",
-                kind: "channel_delivery",
-                sender: e.sender,
-                receiver: bareAgent,
-                agent_id: payload.agent_id || "",
-                content: e.body.trim(),
-                log: `channel: ${e.sender} → ${bareAgent}`,
-              },
-              payload
-            );
-          } catch {
-            // Best-effort — never fail the hook on a logging error.
+            blocks.join("\n\n---\n\n"),
+          "inline-preferred",
+          {
+            // `300`: too large to inline — the hand-off stays in its lane, named by absolute path, and
+            // this agent's own SubagentStop retires it (session.json `path_deliveries`).
+            replacement:
+              `Delivered to your channel from this run, too large to inline here — Read each file with the ` +
+              `Read tool before you start: it is your hand-off (retired when this run ends):\n${byPathLines(delivered)}`,
           }
-        }
+        );
+        // Retire and log only once `fitContext` has decided: an inlined hand-off is retired now, as
+        // before; a by-path one stays in the lane until this agent's stop.
+        afterFit.push((spilledIds) => {
+          const files = delivered.map((e) => channelRelPath(scope, bareAgent, e.fileName));
+          if (spilledIds.has("delivered")) {
+            if (sess && payload.agent_id) {
+              try {
+                updateSessionState(sess.state, (s) =>
+                  recordPathDeliveries(
+                    s,
+                    payload.agent_id,
+                    delivered.map((e) => ({
+                      file: channelRelPath(scope, bareAgent, e.fileName),
+                      sender: e.sender,
+                      run_id: e.runId,
+                    }))
+                  )
+                );
+              } catch {
+                // Best-effort — the 14-day sweep still bounds a file nobody retires.
+              }
+            }
+            return;
+          }
+          if (sess) {
+            try {
+              updateSessionState(sess.state, (s) => dropPathDeliveries(s, files));
+            } catch {
+              // Best-effort.
+            }
+          }
+          for (const e of delivered) {
+            retire(projectDir, scope, bareAgent, e);
+            try {
+              appendSessionLog(
+                claudeDir,
+                {
+                  ts: new Date().toISOString(),
+                  origin: "main_session",
+                  kind: "channel_delivery",
+                  sender: e.sender,
+                  receiver: bareAgent,
+                  agent_id: payload.agent_id || "",
+                  content: e.body.trim(),
+                  log: `channel: ${e.sender} → ${bareAgent}`,
+                },
+                payload
+              );
+            } catch {
+              // Best-effort — never fail the hook on a logging error.
+            }
+          }
+        });
       }
 
       if (waiting.length > 0) {
@@ -625,9 +733,12 @@ function collectReportContext(cfg, projectDir, agentType) {
         const lines = waiting.map(
           (e) => `- from \`${e.sender}\`, ${days(e.ageMs)} old${e.runId ? "" : " (unstamped)"}: \`${fileOf(e)}\``
         );
-        parts.push(
+        add(
+          "waiting",
           `Waiting in your channel but NOT from this run (not inlined — read the file yourself if it's ` +
-            `relevant to this task):\n${lines.join("\n")}`
+            `relevant to this task):\n${lines.join("\n")}`,
+          "spillable",
+          { label: "The list of older files waiting in your channel" }
         );
       }
     }
@@ -640,24 +751,67 @@ function collectReportContext(cfg, projectDir, agentType) {
   if (!offWorkflow && !isResume) {
     const reportPart = collectReportContext(cfg, projectDir, agentType);
     if (reportPart) {
-      parts.push(reportPart);
+      add("report", reportPart, "spillable", { label: "Your mandatory final report format" });
       // `144`: the report's skill-gap note names `.claude/channels/<scope>/scribe/…` — this is the
       // `<scope>`, resolved here so the agent never has to work it out.
-      parts.push(
+      add(
+        "channel-scope",
         `Channel scope for this session: \`${scope}\`. Every channel file you write goes under ` +
           `\`${channelPathFor(`.claude/channels/${scope}/`, worktreeRef)}\` — a skill-gap report is ` +
-          `\`${channelPathFor(channelRelPath(scope, "scribe", `${bareAgentName(agentType)}.1.md`), worktreeRef)}\`.`
+          `\`${channelPathFor(channelRelPath(scope, "scribe", `${bareAgentName(agentType)}.1.md`), worktreeRef)}\`.`,
+        "required"
       );
     }
   }
 
   if (parts.length === 0) process.exit(0);
 
+  // `300`: fit under Claude Code's additionalContext cap (see the SIZE note in the header).
+  const budget = contextBudget(process.env);
+  let fit;
+  try {
+    fit = fitContext(parts, {
+      budget,
+      spillDir: contextDir(projectDir, scope, payload.agent_id || ""),
+      separator: CONTEXT_SEPARATOR,
+    });
+  } catch (err) {
+    // A spill directory that cannot be written: emit the whole context, as before this budget.
+    process.stderr.write(`maestro: could not move context to a file (${err && err.message}); sending it whole\n`);
+    fit = { text: parts.map((p) => p.text).join(CONTEXT_SEPARATOR), spilled: [], overBudget: false };
+  }
+  const spilledIds = new Set(fit.spilled.map((s) => s.id));
+  for (const run of afterFit) run(spilledIds);
+  if (fit.overBudget) {
+    const msg =
+      `maestro: the required parts of ${agentType}'s starting context are ${fit.text.length} chars, ` +
+      `over the ${budget}-char budget; sent anyway (nothing required is dropped)`;
+    process.stderr.write(`${msg}\n`);
+    try {
+      appendSessionLog(
+        claudeDir,
+        {
+          ts: new Date().toISOString(),
+          origin: "main_session",
+          kind: "context_over_budget",
+          agent_id: payload.agent_id || "",
+          agent_type: agentType,
+          chars: fit.text.length,
+          budget,
+          log: msg,
+        },
+        payload
+      );
+    } catch {
+      // Best-effort — never fail the hook on a logging error.
+    }
+  }
+
   process.stdout.write(
     JSON.stringify({
       hookSpecificOutput: {
         hookEventName: "SubagentStart",
-        additionalContext: parts.join("\n\n---\n\n"),
+        additionalContext: fit.text,
       },
     })
   );

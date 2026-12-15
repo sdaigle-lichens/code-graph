@@ -66,8 +66,8 @@ function gitRead(cwd, args) {
 // record for that stop and commit exists: the same lookup `maestro-epic.cjs approval-check` makes. Where
 // the user approves in this conversation (`ask-here`, or no epic) no record exists to check, so the
 // call is left to the skill's own order. Returns { deny: text } | { ask: text } | null.
-// `297`: one merge is judged as a commit stop: a Docker worker, in its merge turn, bringing the handed
-// default-branch commit into its own task branch (the rule is `judgeHandedMerge`; this supplies facts).
+// `297`: one merge is judged as a commit stop: a Docker worker (`315`: or a host worker), in its merge turn,
+// bringing the handed default-branch commit into its own task branch (the rule is `judgeHandedMerge`; this supplies facts).
 function landingVerdict(p, epics) {
   const stops = epics.landingStops(p.tool_name, p.tool_input);
   if (!stops.length) return null;
@@ -95,6 +95,9 @@ function landingVerdict(p, epics) {
             root,
             task,
             containerWorker: container,
+            // `315`: a host worker takes the same merge turn. An older bundle without the check gives false.
+            hostWorker:
+              !container && typeof epics.isHostTaskWorker === "function" && epics.isHostTaskWorker(root, task),
             turn: epics.mergeTurnOf(root, epic),
             staleView: !!epics.staleEpicStateMessage(root, epic),
             git: gitRead,

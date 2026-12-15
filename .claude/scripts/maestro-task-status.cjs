@@ -280,6 +280,12 @@ const {
   formatIgnoredTaskProvision,
   provisionWorktreeInclude,
   formatWorktreeInclude,
+  linkOnTheWay,
+  plantedLinkAt,
+  isLinkRefusal,
+  writeFileNoFollow,
+  copyFileNoFollow,
+  readFileNoFollow,
   settleInterimStops,
   interimSettleEntry,
   appendSessionLog,
@@ -947,7 +953,7 @@ function provisionWorktree({ sessionId, why, branch, wtPath, subject, pointerTas
           `Do NOT retry it from this session. Ask the user to run:\n` +
           `  ! git -C ${shellQuote(projectDir)} worktree add${tracking} -b ${shellQuote(branch)} ${shellQuote(wtPath)} ${shellQuote(startPoint)}\n` +
           (prepare
-            ? `Nothing else was changed. Once it ran, run \`${selfCommand(`worker-worktree ${shellQuote(pointerTask)}`)}\` again: it finds the worktree, writes its commit grant and prints the folder to launch the worker from. Launch the worker only after that.\n`
+            ? `Nothing else was changed. Once it ran, run \`${prepareRerunCommand(pointerTask)}\` again, exactly as printed and alone in the call: it finds the worktree, writes its commit grant and prints the folder to launch the worker from. Launch the worker only after that.\n`
             : `Nothing else was changed: once it ran, work in that directory (the worktree and branch it creates are the ones this command would have made).\n`)
       );
       return;
@@ -958,16 +964,28 @@ function provisionWorktree({ sessionId, why, branch, wtPath, subject, pointerTas
     return;
   }
 
-  copyProjectConfig(claudeDir, wtPath);
+  // `310`: in `worker-worktree` this runs in finishPrepare, where a symlink on the way is refused.
+  if (!prepare) copyProjectConfig(claudeDir, wtPath);
+
+  // `310`: a prepare runs every git call inside the worktree through the git folder the main checkout
+  // names, with hooks and fsmonitor off. Unresolvable: nothing is provisioned, finishPrepare refuses.
+  const admin = prepare ? worktreeAdminFor(wtPath) : null;
+  const provisionGit = admin && admin.adminDir ? worktreeGitRunner(wtPath, admin) : gitTry;
 
   // `163`: git-excluded nested .claude directories (apps/web/.claude) do not exist in a new
   // worktree. Copy them (never link: a `dir/` ignore rule does not match a symlink); a copy that
   // would show up as untracked is removed again by the helper and reported, so nothing is left over.
+  // `310`: on a prepare its writes and removals refuse a symlink like every other prepare write.
   let excludedNotice = "";
-  try {
-    excludedNotice = formatExcludedProvision(provisionExcludedDirs(gitTry, projectDir, wtPath));
-  } catch {
-    // best effort: a worktree without these directories is still usable
+  let excludedRefused = [];
+  if (!prepare || (admin && admin.adminDir)) {
+    try {
+      const excluded = provisionExcludedDirs(provisionGit, projectDir, wtPath);
+      excludedRefused = excluded.refused || [];
+      excludedNotice = formatExcludedProvision(excluded);
+    } catch {
+      // best effort: a worktree without these directories is still usable
+    }
   }
 
   // `265`: the main checkout's .worktreeinclude (git-ignored files such as a per-user guardrail hook).
@@ -982,7 +1000,7 @@ function provisionWorktree({ sessionId, why, branch, wtPath, subject, pointerTas
   }
 
   if (prepare) {
-    const prepared = { branch, wtPath, subject, claudeDir, startedFrom, excludedNotice };
+    const prepared = { branch, wtPath, subject, claudeDir, startedFrom, excludedNotice, excludedRefused };
     finishPrepare({ ...prepared, created: true, taskFile: pointerTask });
     return;
   }
@@ -1004,13 +1022,126 @@ function provisionWorktree({ sessionId, why, branch, wtPath, subject, pointerTas
 
 // The committed project-local install travels with the checkout; maestro.json may be untracked. A
 // worktree without its own copy (`204`) would leave a session started in it with no project to find.
+//
+// `310`: never written through a symlink at the copy or at a folder above it (`worker-worktree` runs
+// outside the sandbox). Returns the refused link, or null. Anything already at the path is kept.
 function copyProjectConfig(claudeDir, wtPath) {
   const mainCfg = path.join(claudeDir, "maestro.json");
   const wtCfg = path.join(wtPath, ".claude", "maestro.json");
-  if (fs.existsSync(mainCfg) && !fs.existsSync(wtCfg)) {
-    fs.mkdirSync(path.dirname(wtCfg), { recursive: true });
-    fs.copyFileSync(mainCfg, wtCfg);
+  // `310`: the link checks come first, so a link planted at the copy path is refused even when main has
+  // no maestro.json to copy.
+  const link = linkOnTheWay(wtPath, path.dirname(wtCfg));
+  if (link) return link;
+  try {
+    fs.lstatSync(wtCfg);
+    // Present: never overwritten, never written through. A link main does not have there was planted:
+    // refused, so prepare reports NOT ready and names it.
+    return plantedLinkAt(wtCfg, mainCfg, path.dirname(claudeDir), wtPath) ? wtCfg : null;
+  } catch {
+    // absent: copied below
   }
+  if (!fs.existsSync(mainCfg)) return null;
+  try {
+    copyFileNoFollow(wtPath, mainCfg, wtCfg);
+  } catch (err) {
+    if (isLinkRefusal(err)) return err.link;
+    throw err;
+  }
+  return null;
+}
+
+// `310`: the command `ready` prints for a host worker's prepare step, in the same relative form, so the
+// re-run matches the plugin's sandbox exclusion `node .claude/scripts/maestro-task-status.cjs worker-worktree *`.
+function prepareRerunCommand(taskFile) {
+  return `node .claude/scripts/maestro-task-status.cjs worker-worktree ${shellQuote(path.basename(taskFile))}`;
+}
+
+// `310`: the worktree's git folder and the shared one, read from the MAIN checkout the way the
+// advance-branch helper (`218`) reads them: the admin folder is the one under <common>/worktrees whose
+// `gitdir` back-pointer names <worktree>/.git. The worktree's own `.git` file is only compared with it,
+// never followed, and no git command runs inside the worktree to find it. A `.git` naming anything else
+// (a worker re-pointed it) refuses with `{ why }`. Otherwise `{ adminDir, common }`.
+function worktreeAdminFor(wtPath) {
+  const isDirNoLink = (p) => {
+    try {
+      return fs.lstatSync(p).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+  if (!isDirNoLink(wtPath)) return { why: `${wtPath} is not a plain folder (missing, or a symlink)` };
+  const commonOut = gitTry(projectDir, ["rev-parse", "--git-common-dir"]);
+  if (!commonOut.ok || !commonOut.out) return { why: `git could not name the git folder of ${projectDir}` };
+  const common = realPathOr(path.resolve(projectDir, commonOut.out));
+  const worktrees = path.join(common, "worktrees");
+  if (!isDirNoLink(worktrees)) return { why: `${common} has no linked worktrees` };
+  // A path as written, with only its folder resolved: a `.git` symlink is never followed into a match.
+  const asWritten = (p) => path.join(realPathOr(path.dirname(p)), path.basename(p));
+  const own = asWritten(path.join(wtPath, ".git"));
+  const readPointer = (dir, name) => {
+    try {
+      return asWritten(path.resolve(dir, fs.readFileSync(path.join(dir, name), "utf8").trim()));
+    } catch {
+      return null;
+    }
+  };
+  let names = [];
+  try {
+    names = fs.readdirSync(worktrees);
+  } catch {
+    names = [];
+  }
+  const matches = names
+    .map((n) => path.join(worktrees, n))
+    .filter((d) => isDirNoLink(d) && readPointer(d, "gitdir") === own && readPointer(d, "commondir") !== null);
+  if (matches.length !== 1) return { why: `no single admin folder under ${worktrees} points back at ${own}` };
+  const adminDir = matches[0];
+  if (realPathOr(readPointer(adminDir, "commondir")) !== common)
+    return { why: `${adminDir} does not belong to ${common}` };
+  let named = null;
+  try {
+    if (!fs.lstatSync(own).isFile()) throw new Error("not a regular file");
+    const m = /^gitdir: (.+)$/m.exec(fs.readFileSync(own, "utf8"));
+    if (m) named = realPathOr(path.resolve(wtPath, m[1].trim()));
+  } catch {
+    named = null;
+  }
+  if (named !== realPathOr(adminDir))
+    return {
+      why: `${own} does not name ${adminDir} (it was re-pointed or replaced); restore it with \`git worktree repair\` from the main checkout`,
+    };
+  return { adminDir, common };
+}
+
+// `310`: the git runner of the prepare path. Inside the worktree every call names the git folder
+// `worktreeAdminFor` resolved and the work tree explicitly, with hooks and fsmonitor off and no
+// GIT_DIR-style variable inherited, so nothing the worktree's config names runs. Any other folder (the
+// main checkout) gets the plain runner. It never installs anything.
+const WORKTREE_LOCATION_ENV = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"];
+function worktreeGitRunner(wtPath, admin) {
+  const env = { ...process.env };
+  for (const k of WORKTREE_LOCATION_ENV) delete env[k];
+  const inWorktree = (args) => {
+    try {
+      const out = execFileSync(
+        "git",
+        [
+          `--git-dir=${admin.adminDir}`,
+          `--work-tree=${wtPath}`,
+          "-c",
+          "core.hooksPath=/dev/null",
+          "-c",
+          "core.fsmonitor=false",
+          ...args,
+        ],
+        { cwd: wtPath, env, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] }
+      ).trim();
+      return { ok: true, out };
+    } catch (err) {
+      return { ok: false, out: String(err.stdout || "").trim(), err: String(err.stderr || err.message || "").trim() };
+    }
+  };
+  return (cwd, args) => (path.resolve(cwd) === path.resolve(wtPath) ? inWorktree(args) : gitTry(cwd, args));
 }
 
 // A task file's path below the project, as the worker's launch command names it.
@@ -1035,12 +1166,12 @@ function taskRelFor(filename) {
 // a plain commit works. For Linux `writeWorktreeGrant` adds the sandbox-excluded `advance-branch` helper
 // (see `advanceHelperFor`). The `.git` and `.claude/scripts` denies are defence in depth: the helper
 // never runs from the worktree and never follows `.git`, and the worktree's hooks run from its scripts.
-function worktreeGrantFor(wtPath, branch) {
-  const abs = (out) => (out ? path.resolve(wtPath, out) : null);
-  const gitDirOut = gitTry(wtPath, ["rev-parse", "--git-dir"]);
-  const commonOut = gitTry(wtPath, ["rev-parse", "--git-common-dir"]);
-  const gitDir = gitDirOut.ok ? abs(gitDirOut.out) : null;
-  const common = commonOut.ok ? abs(commonOut.out) : null;
+//
+// `310`: `admin` is `worktreeAdminFor`'s answer, read from the main checkout; no git command runs in the
+// worktree and its `.git` file is never followed.
+function worktreeGrantFor(wtPath, branch, admin) {
+  const gitDir = admin && admin.adminDir;
+  const common = admin && admin.common;
   if (!gitDir || !common) return null;
   return {
     allowWrite: [
@@ -1265,17 +1396,26 @@ function advanceHelperFor(wtPath, branch, localSettings, taskFile) {
 // Write the grant into the WORKTREE's gitignored .claude/settings.local.json, adding to any lists
 // already there and keeping every other key. Never the main checkout's settings. Returns the grant, or
 // null with `why` when it could not be written.
-function writeWorktreeGrant(wtPath, branch, taskFile) {
-  const grant = worktreeGrantFor(wtPath, branch);
+//
+// `310`: a symlink at the file or at its `.claude` folder is refused (`refused`), before the file is read.
+function writeWorktreeGrant(wtPath, branch, taskFile, admin) {
+  const grant = worktreeGrantFor(wtPath, branch, admin);
   if (!grant) return { grant: null, why: "git could not name the worktree's git directory" };
   const file = path.join(wtPath, ".claude", "settings.local.json");
+  const link = linkOnTheWay(wtPath, file);
+  if (link) return { grant: null, refused: link, why: `${link} is a symlink` };
   try {
     let settings = {};
-    try {
-      const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) settings = parsed;
-    } catch (err) {
-      if (err.code !== "ENOENT") return { grant, why: `${file} exists but is not readable JSON, so it was left alone` };
+    // `310`: read through the same confirmed descriptor the write uses (null when absent), so a `.claude`
+    // swapped for a link after the check is refused, never read.
+    const text = readFileNoFollow(wtPath, file);
+    if (text !== null) {
+      try {
+        const parsed = JSON.parse(text);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) settings = parsed;
+      } catch {
+        return { grant, why: `${file} exists but is not readable JSON, so it was left alone` };
+      }
     }
     // Seed from the main checkout's local settings first, so this file carries them whether or not Claude
     // Code also merges main's own file into the session (`291`: observed on Linux). Absent keys are
@@ -1328,20 +1468,63 @@ function writeWorktreeGrant(wtPath, branch, taskFile) {
     const deny = Array.isArray(permissions.deny) ? permissions.deny : [];
     permissions.deny = [...deny, ...grant.permissionsDeny.filter((d) => !deny.includes(d))];
     settings.permissions = permissions;
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`);
+    writeFileNoFollow(wtPath, file, `${JSON.stringify(settings, null, 2)}\n`);
     return { grant, file };
   } catch (err) {
+    if (isLinkRefusal(err)) return { grant: null, refused: err.link, why: err.message };
     return { grant, why: `${file} could not be written (${err.message})` };
   }
 }
 
 // `204`: the end of `worker-worktree`: confirm the worktree, write its grant, say where to launch from.
-function finishPrepare({ branch, wtPath, subject, created, claudeDir, startedFrom, excludedNotice, taskFile }) {
-  copyProjectConfig(claudeDir, wtPath);
+//
+// `310`: this runs outside the sandbox (the plugin's exclusion), on a worktree a worker may have changed.
+// The git folders come from the main checkout (a re-pointed `.git` refuses before anything is written),
+// every git call in the worktree runs through `worktreeGitRunner`, and every write refuses a symlink on
+// its way: the first refusal stops here, NOT ready, naming the link, with no commit grant written. It
+// never installs dependencies.
+function finishPrepare({
+  branch,
+  wtPath,
+  subject,
+  created,
+  claudeDir,
+  startedFrom,
+  excludedNotice,
+  excludedRefused,
+  taskFile,
+}) {
+  const notReady = (why) =>
+    process.stdout.write(
+      `Maestro tasks: worker worktree for ${subject} is NOT ready: ${why}. The worktree and branch ${branch} were left in place ` +
+        "and no commit grant was written. Do not launch the worker; tell the user.\n"
+    );
+  const linkRefused = (links) =>
+    notReady(
+      `${links.join(", ")} ${links.length > 1 ? "are symlinks" : "is a symlink"} in ${wtPath}, so this prepare step (which runs outside the sandbox) ` +
+        "did not write through it and left its target unchanged. Remove the link (or replace it with a plain folder or file) and run this prepare command again"
+    );
+  const admin = worktreeAdminFor(wtPath);
+  if (!admin.adminDir) return notReady(`its git folders cannot be confirmed from the main checkout: ${admin.why}`);
+  const wtGit = worktreeGitRunner(wtPath, admin);
+  // `310`: on a re-run the nested .claude copies are provisioned again too, so a missing one is copied and
+  // a link planted in one that is present is found, like every other copy path.
+  if (!created) {
+    try {
+      const excluded = provisionExcludedDirs(wtGit, projectDir, wtPath);
+      excludedRefused = excluded.refused || [];
+      excludedNotice = formatExcludedProvision(excluded);
+    } catch {
+      // best effort, as on the first run
+    }
+  }
+  if (excludedRefused && excludedRefused.length) return linkRefused(excludedRefused);
+  const cfgRefused = copyProjectConfig(claudeDir, wtPath);
+  if (cfgRefused) return linkRefused([cfgRefused]);
   // `244`: also on a re-run, so a worktree the user made with the `!` command gets the files too.
   const rel = taskRelFor(taskFile);
-  const ignored = provisionIgnoredTask(gitTry, projectDir, wtPath, rel);
+  const ignored = provisionIgnoredTask(wtGit, projectDir, wtPath, rel);
+  if (ignored.refused) return linkRefused(ignored.refused);
   if (ignored.task === "failed") {
     process.stdout.write(
       `Maestro tasks: worker worktree for ${subject} is NOT ready: git ignores ${rel}, and it could not be copied into ${wtPath} ` +
@@ -1359,12 +1542,16 @@ function finishPrepare({ branch, wtPath, subject, created, claudeDir, startedFro
   }
   // `265`: .worktreeinclude paths first, so the grant below merges into the settings.local.json they brought.
   let includeNotice = "";
+  let included = null;
   try {
-    includeNotice = formatWorktreeInclude(provisionWorktreeInclude(gitTry, projectDir, wtPath));
+    included = provisionWorktreeInclude(wtGit, projectDir, wtPath);
+    includeNotice = formatWorktreeInclude(included);
   } catch {
     // best effort: the worker still starts; the notice is simply absent
   }
-  const written = writeWorktreeGrant(wtPath, branch, taskFile);
+  if (included && included.refused) return linkRefused(included.refused);
+  const written = writeWorktreeGrant(wtPath, branch, taskFile, admin);
+  if (written.refused) return linkRefused([written.refused]);
   let out =
     `Maestro tasks: worker worktree for ${subject} is ready${created ? "" : " (it already existed on its branch; nothing was recreated)"}.\n` +
     `  worktree: ${wtPath}\n  branch:   ${branch}${startedFrom ? ` (${startedFrom})` : ""}\n` +
@@ -2696,6 +2883,17 @@ function mergeRuntimeFor(filename) {
   }
 }
 
+// `315`: whether the task has a recorded host worker that takes the merge turn. Unreadable reads as false,
+// which keeps the host rebase steps the plan printed before.
+function hostTaskWorkerFor(filename) {
+  try {
+    const lib = epicLibFor288();
+    return typeof lib.isHostTaskWorker === "function" && lib.isHostTaskWorker(projectDir, filename);
+  } catch {
+    return false;
+  }
+}
+
 function showGit(top, ref, rel) {
   const r = gitTry(top, ["show", `${ref}:${rel}`]);
   return r.ok ? r.out : null;
@@ -2705,7 +2903,8 @@ function showGit(top, ref, rel) {
 // included in it), or null when git cannot tell.
 function codeMovedBetween(top, from, to, prefix) {
   const lib = epicLibFor288();
-  const diff = gitTry(top, ["diff", "--no-renames", "--name-only", "-z", from, to]);
+  // `314`: the closing `--` keeps a revision that is also a tracked path (`dev` beside `dev/`) unambiguous.
+  const diff = gitTry(top, ["diff", "--no-renames", "--name-only", "-z", from, to, "--"]);
   if (!diff.ok) return null;
   return lib.movedOutsideBookkeeping(
     diff.out.split("\0").filter(Boolean),
@@ -2723,14 +2922,14 @@ function trustPlanFor({ filename, branch, top, prefix, runtime }) {
   const lib = epicLibFor288();
   const record = lib.readTestRecord(projectDir, filename);
   const slug = lib.epicSlugForTask(projectDir, filename);
-  const branchTip = gitTry(top, ["rev-parse", branch]).out;
+  const branchTip = gitTry(top, ["rev-parse", "--verify", "--quiet", `${branch}^{commit}`]).out;
   const pre = prefix ? `${prefix.replace(/\/+$/, "")}/` : "";
   let movedOutside = null;
   if (record && gitTry(top, ["merge-base", "--is-ancestor", record.base, "HEAD"]).ok)
     movedOutside = codeMovedBetween(top, record.base, "HEAD", prefix);
   // What the branch changes against the default branch, read from git and never from the report.
   const mergeBase = gitTry(top, ["merge-base", "HEAD", branch]).out;
-  const changed = gitTry(top, ["diff", "--no-renames", "--name-only", "-z", mergeBase, branch])
+  const changed = gitTry(top, ["diff", "--no-renames", "--name-only", "-z", mergeBase, branch, "--"])
     .out.split("\0")
     .filter(Boolean);
   const settingsTexts = [];
@@ -3053,6 +3252,8 @@ function mergePlanCommand(arg) {
       command: selfCommand,
       blockers,
       docker: mergeRuntimeFor(filename).runtime === "docker",
+      // `315`: a recorded host worker takes the merge turn too, so its conflict prints no rebase step.
+      hostWorker: hostTaskWorkerFor(filename),
     });
     process.stdout.write(formatMergePlan(plan));
   } finally {

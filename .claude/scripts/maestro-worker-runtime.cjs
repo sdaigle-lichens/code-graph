@@ -28,12 +28,25 @@
 //       `run --resume ...` starts `claude --resume <newest session id in that folder>` instead of a fresh
 //       /maestro prompt, so the session keeps its id (its worktree pointer and claim match again); with no
 //       kept conversation it stops and says so before starting anything. `finish-worker` removes the folder.
+//       `285`: maestro.json's `worker_env_file` (passed as --env-file) and `worker_credentials` (a host folder
+//       mounted read-only at /run/maestro-credentials, its `env` map pointing variables into it) are re-read
+//       and checked at every launch and resume (`checkWorkerSecrets`); a refusal stops before docker is touched.
+//       No value from either is ever printed, logged or put in argv, and neither is an image input.
+//       `287`: maestro.json's `worker_services` (compose service names) start, from the MAIN checkout's compose
+//       file, as the worker's own compose project (`servicesProjectName`) before docker run, on launch and on
+//       resume, and must be healthy first. A generated override removes their published ports and puts them on
+//       a maestro-owned network the worker joins, where each answers at its own name (MAESTRO_WORKER_SERVICES
+//       lists them). They stop, keeping their data, when the container exits. Compose v2 missing or older than
+//       2.24, an unknown service, a service with container_name or one never healthy refuses the launch with a
+//       `maestro worker:` line, after stopping what was started. `finish-worker` removes them with their volumes.
 //   node maestro-worker-runtime.cjs prune [--dry-run] [--build-cache] [--json]
 //       `180`: removes this project's worker images except the current tag, and stopped worker
 //       containers. Only an image labelled for this project is removed; an unlabelled one (built before
 //       the label) is listed as skipped with its `docker rmi`, in dry-run mode too. Never an image a running container uses, another project's worker image or an
 //       image that is not a Maestro worker image. Prints what it removed and the space freed;
 //       --dry-run only lists. With no docker, or nothing to remove (host workers), it says so and exits 0.
+//       `287`: also removes the compose service projects of workers no longer recorded in an epic (stopping
+//       them if they still run); prints nothing more when there are none.
 //       `181`: `image` and a real `prune` take a per-project lock (~/.cache/maestro/workers/<project>-<hash8>/.locks, outside the repo
 //       and every container mount, inside the sandbox grant install writes; `271`): a second build waits and then reuses the first one's image, a prune and a build
 //       wait for each other, and a lock left by a dead process is taken over. `prune --dry-run` takes no lock.
@@ -51,8 +64,37 @@ const { spawnSync, spawn } = require("child_process");
 const { mainCheckoutRoot } = require("./lib/maestro-session.cjs");
 const rt = require("./lib/maestro-worker-runtime.cjs");
 
+// `287`: the compose project of services this run started and has not stopped yet. Any exit through `fail`
+// or `refuseWorker` while it is set stops them first (their data kept), so no failure after the start
+// leaves them running; null when the project sets no `worker_services`, so those exits are unchanged.
+let heldServicesProject = null;
+
+function releaseHeldServices() {
+  if (heldServicesProject === null) return;
+  const project = heldServicesProject;
+  heldServicesProject = null;
+  const stopped = rt.stopWorkerServices(dockerSpawn, project);
+  process.stderr.write(
+    stopped.ok
+      ? `maestro worker: stopped the services of ${project} (their data is kept)\n`
+      : `maestro worker: could not stop the services of ${project}: ${stopped.reason}\n`
+  );
+}
+
 function fail(message) {
+  if (heldServicesProject !== null) {
+    process.stderr.write(`maestro worker: the worker was not started: ${message}\n`);
+    releaseHeldServices();
+    process.exit(1);
+  }
   process.stderr.write(`maestro-worker-runtime: ${message}\n`);
+  process.exit(1);
+}
+
+// `287`: a launch refused over the worker's compose services, worded as the launcher's other worker lines.
+function refuseWorker(message) {
+  process.stderr.write(`maestro worker: ${message}\n`);
+  releaseHeldServices();
   process.exit(1);
 }
 
@@ -181,12 +223,39 @@ function verifyCommandOf(root) {
 }
 
 // `262`: the project's own `worker_image` setting (extra apt packages, a pinned Rust version), as written.
+// `286`: `root` is the main checkout, so `gatherImageSpec` reads a `worker_image.dockerfile` fragment from
+// there, and a missing or refused fragment makes `specFor` fail before docker is touched.
 function workerImageOf(root) {
   try {
     return JSON.parse(fs.readFileSync(path.join(root, ".claude", "maestro.json"), "utf8")).worker_image;
   } catch {
     return undefined;
   }
+}
+
+// `279`: the project's `worker_skip_plugins` (plugin ids the image leaves out), as written. `gatherImageSpec`
+// validates it, so a malformed list, or one naming the maestro plugin, fails before docker is touched.
+function workerSkipPluginsOf(root) {
+  return readMaestroJson(root)?.worker_skip_plugins;
+}
+
+// The project's maestro.json, or null when it is missing or not JSON.
+function readMaestroJson(root) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(root, ".claude", "maestro.json"), "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+// `285`: every worktree git has registered for the repository, so a secrets path inside one is refused.
+function registeredWorktrees(root) {
+  const out = capture("git", ["-C", root, "worktree", "list", "--porcelain"]);
+  if (!out) return [];
+  return out
+    .split("\n")
+    .filter((l) => l.startsWith("worktree "))
+    .map((l) => l.slice("worktree ".length));
 }
 
 // `309`: whether the sandbox hides the user settings file whose `enabledPlugins` feed the image tag
@@ -238,6 +307,7 @@ function specFor(root, extraPackages) {
     gathered = rt.gatherImageSpec(root, {
       verifyCommand: verifyCommandOf(root),
       workerImage: workerImageOf(root),
+      workerSkipPlugins: workerSkipPluginsOf(root),
       home: os.homedir(),
       uid: process.getuid(),
       gid: process.getgid(),
@@ -307,6 +377,7 @@ function currentTagOrNull() {
     const { spec, missing } = rt.gatherImageSpec(root, {
       verifyCommand: verifyCommandOf(root),
       workerImage: workerImageOf(root),
+      workerSkipPlugins: workerSkipPluginsOf(root),
       home: os.homedir(),
       uid: process.getuid(),
       gid: process.getgid(),
@@ -462,6 +533,21 @@ function hostFree() {
   return null;
 }
 
+// `287`: the workers still on record (not finished) in any of this project's epics: their services are kept.
+function recordedWorkerNames() {
+  const names = [];
+  try {
+    const epics = require("./lib/maestro-epic.cjs");
+    for (const slug of epics.listEpics(root)) {
+      const state = epics.readEpicState(root, slug);
+      for (const w of (state && state.workers) || []) if (!w.finished_at) names.push(w.name);
+    }
+  } catch {
+    // no epic state: no worker is recorded
+  }
+  return names;
+}
+
 // `--build-cache` also runs `docker builder prune -f` (the cache is shared by every project on the machine);
 // `--json` ends the output with one report line the Maestro app reads.
 function pruneCommand(dryRun, buildCache, json) {
@@ -474,6 +560,16 @@ function pruneCommand(dryRun, buildCache, json) {
   });
   if (out.exitCode) process.exitCode = out.exitCode;
   process.stdout.write(out.stdout);
+  // `287`: the compose services of workers no longer recorded. Prints nothing when there are none, and a
+  // failed docker query is reported only when `worker_services` is set, so prune reads as before otherwise.
+  const services = rt.pruneWorkerServices(dockerSpawn, {
+    mainRoot: root,
+    recordedWorkers: recordedWorkerNames(),
+    dryRun,
+    reportUnreadable: (readMaestroJson(root) || {}).worker_services !== undefined,
+  });
+  if (services.exitCode) process.exitCode = services.exitCode;
+  process.stdout.write(services.stdout);
   if (json) process.stdout.write(`${rt.PRUNE_REPORT_MARKER}${JSON.stringify(out.report)}\n`);
 }
 
@@ -582,6 +678,18 @@ const root = mainCheckoutRoot(process.env.CLAUDE_PROJECT_DIR || process.cwd());
         }
         const taskRel = path.posix.join(".claude", "maestro-tasks", path.basename(taskArg));
         if (!fs.existsSync(path.join(root, taskRel))) fail(`no such task file: ${taskRel}`);
+        // `285`: the project's env file and credentials folder, re-read at every launch and every resume and
+        // checked before docker is touched. A refusal names the setting and the reason (a line number, never a
+        // value); nothing here prints or logs a value.
+        const secrets = rt.checkWorkerSecrets(readMaestroJson(root), {
+          repoRoot: root,
+          home,
+          worktrees: registeredWorktrees(root),
+        });
+        if (!secrets.ok) fail(secrets.message);
+        // `287`: the worker's compose services, re-read at every launch and resume. Absent: nothing changes.
+        const workerServices = rt.parseWorkerServices((readMaestroJson(root) || {}).worker_services);
+        if (!workerServices.ok) refuseWorker(workerServices.message);
         // `187`: Code Mode, from the project's `worker_code_mode`. A resumed worker keeps the value it was
         // launched with (a Code Mode session cannot be resumed with it off). Code Mode needs a full model
         // id, so an alias is resolved or the launch is refused here, before docker is touched.
@@ -657,6 +765,9 @@ const root = mainCheckoutRoot(process.env.CLAUDE_PROJECT_DIR || process.cwd());
               fs.writeFileSync(filteredSettings, lifted);
             }
           }
+          // `283`: the host user's status line, re-read at every launch and resume.
+          const userStatusLine = rt.hostStatusLine({ home, repoRoot: root, worktreePath });
+          if (userStatusLine.notice) process.stderr.write(`maestro worker: ${userStatusLine.notice}\n`);
           // `177`, `194`, `237`: the approvals directory (outside the repo) is ALWAYS mounted read-only
           // (created on the host first), so a worker reads approval records and can never write one, and
           // the approval guard sees the protection hold from inside the container. Without the mount the
@@ -757,48 +868,108 @@ const root = mainCheckoutRoot(process.env.CLAUDE_PROJECT_DIR || process.cwd());
                 `could not create the task worktree ${worktreePath} (exit ${made.status}); the worker was not started, because its container must not get a writable .git/worktrees`
               );
           }
+          // `285`: only the agent's container gets the credentials folder and the env file.
           const mounts = rt.workerMounts({
             ...mountInput,
             ...deps,
             worktreeAdmin: rt.worktreeAdminDir(root, worktreePath),
+            credentialsDir: secrets.credentials ? secrets.credentials.dir : null,
           });
-          const args = rt.workerRunArgs({
-            tag,
-            name,
-            taskRel,
-            model,
-            codeMode,
-            repoRoot: root,
-            mounts,
-            resumeSessionId,
-            baseCommit,
-            gitIdentity: {
-              name: capture("git", ["-C", root, "config", "user.name"]) || undefined,
-              email: capture("git", ["-C", root, "config", "user.email"]) || undefined,
-            },
-          });
-          // `238`: the pane is recorded too, for a resume as for a first launch: from --pane, else herdr's own
-          // HERDR_PANE_ID, so a worker relaunched in a new tab is reachable at its new pane.
-          // `181`, `194`: record the worker's runtime and approval settings in its epic's worker record NOW, from
-          // the settings in force at this launch. The record is first-write-wins, so the manager's later
-          // add-worker keeps it, and a later edit of maestro.json never changes this worker.
-          try {
-            const epics = require("./lib/maestro-epic.cjs");
-            const slug = epics.epicOfTask(root, taskRel);
-            if (slug)
-              epics.addWorker(root, slug, name, taskRel, epicsLaunchPane(flags.pane), {
-                runtime: "docker",
-                manager_approval: managerApproval,
-                approvals_in_manager: approvalsInManager,
-                code_mode: codeMode,
-              });
-          } catch {
-            // best effort: add-worker records the same settings afterwards
+          // `287`: the worker's services start (or start again, on resume) and are healthy before the worker
+          // does. A refusal has already stopped what it started.
+          let started = null;
+          if (workerServices.services.length) {
+            const out = rt.startWorkerServices(dockerSpawn, {
+              mainRoot: root,
+              workerName: name,
+              services: workerServices.services,
+              projectLabel: rt.projectLabelFor(root),
+              writeOverride: (yaml) => {
+                const file = path.join(tmp, "compose.maestro-worker.yaml");
+                fs.writeFileSync(file, yaml);
+                return file;
+              },
+            });
+            if (!out.ok) refuseWorker(out.message);
+            started = out;
+            heldServicesProject = out.project;
+            process.stderr.write(`${out.note}\n`);
           }
-          // `186`: closing the pane signals this launcher too. With a listener it outlives docker (which
-          // gets the same signal) and still removes the empty mount point.
-          for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"]) process.on(signal, () => {});
-          const removeEmptyMountPoint = worktreePath ? createMountPoint(worktreePath) : () => {};
+          // `287`: from here to `docker run`, a failure of any step stops the services just started (launch and
+          // resume alike) and refuses with a `maestro worker:` line naming the step. Without services a failure
+          // is thrown on, as before. `MAESTRO_TEST_FAIL_STEP` (tests only) makes the named step throw.
+          let args = null;
+          let removeEmptyMountPoint = () => {};
+          const failStep = (label) => {
+            if (process.env.MAESTRO_TEST_FAIL_STEP === label) throw new Error(`test failure in ${label}`);
+          };
+          const held = rt.runStepsHoldingServices(dockerSpawn, started ? started.project : null, [
+            [
+              "the run-args build",
+              () => {
+                failStep("the run-args build");
+                args = rt.workerRunArgs({
+                  tag,
+                  name,
+                  taskRel,
+                  model,
+                  codeMode,
+                  repoRoot: root,
+                  mounts,
+                  resumeSessionId,
+                  baseCommit,
+                  statusLine: userStatusLine.statusLine,
+                  envFile: secrets.envFile,
+                  credentialsEnv: secrets.credentials ? secrets.credentials.env : [],
+                  services: started
+                    ? { project: started.project, network: started.network, names: started.services }
+                    : null,
+                  gitIdentity: {
+                    name: capture("git", ["-C", root, "config", "user.name"]) || undefined,
+                    email: capture("git", ["-C", root, "config", "user.email"]) || undefined,
+                  },
+                });
+              },
+            ],
+            [
+              "the worker record",
+              () => {
+                failStep("the worker record");
+                // `238`: the pane is recorded too, for a resume as for a first launch: from --pane, else herdr's
+                // own HERDR_PANE_ID, so a worker relaunched in a new tab is reachable at its new pane.
+                // `181`, `194`: record the worker's runtime and approval settings in its epic's worker record
+                // NOW, from the settings in force at this launch. The record is first-write-wins, so the
+                // manager's later add-worker keeps it, and a later edit of maestro.json never changes this worker.
+                try {
+                  const epics = require("./lib/maestro-epic.cjs");
+                  const slug = epics.epicOfTask(root, taskRel);
+                  if (slug)
+                    epics.addWorker(root, slug, name, taskRel, epicsLaunchPane(flags.pane), {
+                      runtime: "docker",
+                      manager_approval: managerApproval,
+                      approvals_in_manager: approvalsInManager,
+                      code_mode: codeMode,
+                    });
+                } catch {
+                  // best effort: add-worker records the same settings afterwards
+                }
+              },
+            ],
+            [
+              "the worktree mount point",
+              () => {
+                failStep("the worktree mount point");
+                // `186`: closing the pane signals this launcher too. With a listener it outlives docker (which
+                // gets the same signal) and still removes the empty mount point.
+                for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"]) process.on(signal, () => {});
+                removeEmptyMountPoint = worktreePath ? createMountPoint(worktreePath) : () => {};
+              },
+            ],
+          ]);
+          if (!held.ok) {
+            heldServicesProject = null; // already stopped
+            refuseWorker(held.message);
+          }
           let dockerStatus = null;
           // `217`: the worker's state, relayed to herdr (a no-op outside a herdr pane or without herdr). A stale
           // file from an earlier run of this worker is removed first.
@@ -839,6 +1010,16 @@ const root = mainCheckoutRoot(process.env.CLAUDE_PROJECT_DIR || process.cwd());
               // best effort
             }
             removeEmptyMountPoint(dockerStatus);
+            // `287`: the worker is gone, its services stop; their containers and volumes stay for a resume.
+            if (started && heldServicesProject !== null) {
+              heldServicesProject = null;
+              const stopped = rt.stopWorkerServices(dockerSpawn, started.project);
+              process.stderr.write(
+                stopped.ok
+                  ? `maestro worker: stopped the services ${started.services.join(", ")} (their data is kept for a resume)\n`
+                  : `maestro worker: could not stop the services of ${started.project}: ${stopped.reason}\n`
+              );
+            }
             if (flags.resume && dockerStatus !== 0)
               process.stderr.write(
                 `resume failed: if Claude refused over Code Mode, this launch used Code Mode ${codeMode ? "on" : "off"} from ${codeModeSource}\n`

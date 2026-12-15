@@ -110,6 +110,7 @@ __export(maestro_epic_exports, {
   formatOpenManagerPlan: () => formatOpenManagerPlan,
   formatPostMortemReview: () => formatPostMortemReview,
   formatReady: () => formatReady,
+  formatServicesRemoval: () => formatServicesRemoval,
   gateManagerApproval: () => gateManagerApproval,
   handedMergeCommand: () => handedMergeCommand,
   herdrPaneRunner: () => herdrPaneRunner,
@@ -121,6 +122,7 @@ __export(maestro_epic_exports, {
   isEscalationQuestion: () => isEscalationQuestion,
   isEscalationReason: () => isEscalationReason,
   isFailureKind: () => isFailureKind,
+  isHostTaskWorker: () => isHostTaskWorker,
   isManagerSessionLive: () => isManagerSessionLive,
   isMergeRequestReport: () => isMergeRequestReport,
   isPostMortemDecision: () => isPostMortemDecision,
@@ -161,6 +163,7 @@ __export(maestro_epic_exports, {
   parseEscalationAnswer: () => parseEscalationAnswer,
   parseEscalationAnswers: () => parseEscalationAnswers,
   parseTestRecord: () => parseTestRecord,
+  parseWorkerServices: () => parseWorkerServices,
   planHostVerify: () => planHostVerify,
   planTrust: () => planTrust,
   prefilledMarkedAnswer: () => prefilledMarkedAnswer,
@@ -190,6 +193,7 @@ __export(maestro_epic_exports, {
   releaseMergeTurn: () => releaseMergeTurn,
   removeLandedTaskModules: () => removeLandedTaskModules,
   removeWorker: () => removeWorker,
+  removeWorkerServices: () => removeWorkerServices,
   renamedManagerHint: () => renamedManagerHint,
   reportCommandFor: () => reportCommandFor,
   resolveApprovalsInManager: () => resolveApprovalsInManager,
@@ -201,6 +205,7 @@ __export(maestro_epic_exports, {
   reviewPostMortem: () => reviewPostMortem,
   runEpicBoundary: () => runEpicBoundary,
   sameCommit: () => sameCommit,
+  servicesProjectName: () => servicesProjectName,
   setManager: () => setManager,
   shaCandidates: () => shaCandidates,
   showEpic: () => showEpic,
@@ -1300,6 +1305,43 @@ function removeTaskWorkerModules(home, projectRoot, task) {
   }
   return removed;
 }
+var CONTAINER_CREDENTIALS_DIR = "/run/maestro-credentials";
+var ENV_FILE_MAX_BYTES = 1024 * 1024;
+var WORKER_SERVICES_KEY = "worker_services";
+var COMPOSE_PROJECT_LABEL = "com.docker.compose.project";
+var SERVICE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+function parseWorkerServices(value) {
+  if (value === void 0 || value === null) return { ok: true, services: [] };
+  const fix = `Fix ${WORKER_SERVICES_KEY} in .claude/maestro.json, for example ["postgres"].`;
+  if (!Array.isArray(value))
+    return {
+      ok: false,
+      message: `${WORKER_SERVICES_KEY} must be a list of service names from the compose file. ${fix}`
+    };
+  const out = [];
+  for (const n of value) {
+    if (typeof n !== "string" || !SERVICE_NAME.test(n))
+      return {
+        ok: false,
+        message: `${WORKER_SERVICES_KEY} entry ${JSON.stringify(n)} is not a compose service name (letters, digits and _ . -, starting with a letter or digit). ${fix}`
+      };
+    if (!out.includes(n)) out.push(n);
+  }
+  return { ok: true, services: out };
+}
+function composeSafe(value) {
+  return value.toLowerCase().replace(/[^a-z0-9_-]/g, "-");
+}
+function servicesProjectPrefix(projectRoot) {
+  return `maestro-svc-${composeSafe(workerProjectSegment(projectRoot))}-`;
+}
+function servicesProjectName(projectRoot, workerName) {
+  const hash = import_node_crypto3.default.createHash("sha256").update(workerName).digest("hex").slice(0, 6);
+  return `${servicesProjectPrefix(projectRoot)}${composeSafe(workerName).slice(0, 40)}-${hash}`;
+}
+var DOCKER_SPACE = "\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+var ODD_SPACE = new RegExp(`(?![ \\t])[${DOCKER_SPACE}\\s]`);
+var LEADING_SPACE = new RegExp(`^[${DOCKER_SPACE}]+`);
 var SCAN_MAX_BYTES = 8 * 1024 * 1024;
 var SECRET_FILE_PATTERNS = [
   "**/.env",
@@ -1310,6 +1352,10 @@ var SECRET_FILE_PATTERNS = [
   "**/*.pem",
   "**/id_rsa*",
   "**/.npmrc"
+];
+var CREDENTIALS_DIR_PATTERNS = [
+  `/${CONTAINER_CREDENTIALS_DIR}`,
+  `/${CONTAINER_CREDENTIALS_DIR}/**`
 ];
 function projectLabelFor(projectRoot) {
   return import_node_crypto3.default.createHash("sha256").update(projectRoot).digest("hex").slice(0, 12);
@@ -1778,7 +1824,7 @@ function ownCommitsOf(git2, root, exclude, branch) {
   return r.ok ? r.out.split("\n").map((l) => l.trim()).filter(Boolean) : [];
 }
 function namesTask(git2, root, sha, branch, file) {
-  const r = git2(root, ["log", "-1", "--format=%B", sha]);
+  const r = git2(root, ["log", "-1", "--format=%B", sha, "--"]);
   if (!r.ok) return false;
   if (r.out.includes(file)) return true;
   return branch !== null && new RegExp(`(?<![0-9A-Za-z_-])${branch}(?![0-9A-Za-z_])`).test(r.out);
@@ -2033,13 +2079,35 @@ function mergeSlice(current, input) {
     const apt = Array.isArray(image?.apt) ? image.apt : [];
     const rust = typeof image?.rust === "string" && image.rust !== "" ? image.rust : void 0;
     const node = Array.isArray(image?.node) ? image.node : [];
-    if (apt.length === 0 && rust === void 0 && node.length === 0) delete next.worker_image;
+    const dockerfile = typeof image?.dockerfile === "string" && image.dockerfile !== "" ? image.dockerfile : void 0;
+    if (apt.length === 0 && rust === void 0 && node.length === 0 && dockerfile === void 0)
+      delete next.worker_image;
     else
       next.worker_image = {
         ...apt.length ? { apt } : {},
         ...rust !== void 0 ? { rust } : {},
-        ...node.length ? { node } : {}
+        ...node.length ? { node } : {},
+        ...dockerfile !== void 0 ? { dockerfile } : {}
       };
+  } else if (input.sliceType === "worker-secrets") {
+    const envFile = input.slice.worker_env_file?.trim();
+    if (envFile) next.worker_env_file = envFile;
+    else delete next.worker_env_file;
+    const creds = input.slice.worker_credentials;
+    const dir = creds?.dir?.trim();
+    const env = creds?.env ?? {};
+    if (dir) next.worker_credentials = { dir, ...Object.keys(env).length ? { env: { ...env } } : {} };
+    else delete next.worker_credentials;
+  } else if (input.sliceType === "worker-services") {
+    const names2 = Array.isArray(input.slice.worker_services) ? input.slice.worker_services : [];
+    const kept = [...new Set(names2.map((n) => typeof n === "string" ? n.trim() : "").filter(Boolean))];
+    if (kept.length) next.worker_services = kept;
+    else delete next.worker_services;
+  } else if (input.sliceType === "worker-skip-plugins") {
+    const ids2 = Array.isArray(input.slice.worker_skip_plugins) ? input.slice.worker_skip_plugins : [];
+    const kept = [...new Set(ids2.map((n) => typeof n === "string" ? n.trim() : "").filter(Boolean))];
+    if (kept.length) next.worker_skip_plugins = kept;
+    else delete next.worker_skip_plugins;
   } else if (input.sliceType === "worker-runtime") {
     const inManager = input.slice.approvals_in_manager;
     if (inManager === true) next.approvals_in_manager = true;
@@ -2528,6 +2596,11 @@ function mergeRuntimeOf(projectRoot, task, env = process.env) {
     }
   }
   return resolveMergeRuntime({ launch, recordedRuntime: worker?.runtime });
+}
+function isHostTaskWorker(projectRoot, task, env = process.env) {
+  const worker = recordedWorker(projectRoot, task);
+  if (!worker || worker.finished_at) return false;
+  return mergeRuntimeOf(projectRoot, task, env).runtime === "host";
 }
 function epicSlugForTask(projectRoot, task) {
   const name = import_node_path18.default.basename(task);
@@ -3830,6 +3903,63 @@ function checkManagerQuestion(input) {
   return { allow: false, reason: managerQuestionRefusal() };
 }
 
+// src/core/worker-services.ts
+function firstLine(r) {
+  return String(r.error || r.stderr || `exit ${r.status}`).trim().split("\n").map((l) => l.trim()).filter(Boolean).pop() ?? `exit ${r.status}`;
+}
+function linesOf(stdout) {
+  return String(stdout).split("\n").map((l) => l.trim()).filter(Boolean);
+}
+function projectContainers(docker, project, all) {
+  const r = docker(["ps", ...all ? ["-a"] : [], "-q", "--filter", `label=${COMPOSE_PROJECT_LABEL}=${project}`]);
+  if (r.error || r.status !== 0) return { ids: null, reason: firstLine(r) };
+  return { ids: linesOf(r.stdout) };
+}
+function removeWorkerServices(docker, project) {
+  const out = { ok: true, containers: 0, volumes: 0, networks: 0 };
+  const filter = ["--filter", `label=${COMPOSE_PROJECT_LABEL}=${project}`];
+  const fail = (reason) => {
+    out.ok = false;
+    out.reason ??= reason;
+  };
+  const containers = projectContainers(docker, project, true);
+  if (containers.ids === null) {
+    fail(containers.reason);
+    return out;
+  }
+  if (containers.ids.length) {
+    const r = docker(["rm", "-f", "-v", ...containers.ids]);
+    if (r.error || r.status !== 0) fail(firstLine(r));
+    else out.containers = containers.ids.length;
+  }
+  for (const kind of ["volume", "network"]) {
+    const ls = docker([kind, "ls", "-q", ...filter]);
+    if (ls.error || ls.status !== 0) {
+      fail(firstLine(ls));
+      continue;
+    }
+    const ids2 = linesOf(ls.stdout);
+    if (!ids2.length) continue;
+    const rm = docker([kind, "rm", ...ids2]);
+    if (rm.error || rm.status !== 0) fail(firstLine(rm));
+    else if (kind === "volume") out.volumes = ids2.length;
+    else out.networks = ids2.length;
+  }
+  return out;
+}
+function formatServicesRemoval(project, r) {
+  const parts = [
+    r.containers ? `${r.containers} container${r.containers > 1 ? "s" : ""}` : "",
+    r.volumes ? `${r.volumes} volume${r.volumes > 1 ? "s" : ""}` : "",
+    r.networks ? `${r.networks} network${r.networks > 1 ? "s" : ""}` : ""
+  ].filter(Boolean);
+  const done = parts.length ? `removed the services of ${project} (${parts.join(", ")})` : "";
+  if (r.ok) return done ? `${done}
+` : "";
+  return `${done ? `${done}; ` : ""}could not remove the services of ${project}: ${r.reason}
+`;
+}
+
 // src/core/epic-boundary.ts
 var import_node_child_process = require("node:child_process");
 var import_node_fs21 = __toESM(require("node:fs"), 1);
@@ -4065,25 +4195,25 @@ var COPY_LIMITS = {
 // src/core/landing.ts
 var AUTO_COMMIT_SUBJECT = "chore: commit generated files left in the main checkout before a task merge";
 var literal = (paths) => paths.map((p) => `:(top,literal)${p}`);
-var firstLine = (r) => (r.err || r.out || "git refused").trim().split("\n")[0];
+var firstLine2 = (r) => (r.err || r.out || "git refused").trim().split("\n")[0];
 function commitAutoPaths(git2, top, paths, subject = AUTO_COMMIT_SUBJECT) {
   const before = git2(top, ["rev-parse", "HEAD"]);
-  if (!before.ok) return { ok: false, reason: firstLine(before) };
+  if (!before.ok) return { ok: false, reason: firstLine2(before) };
   const index = git2(top, ["ls-files", "-s", "-z", "--full-name", "--", ...literal(paths)]);
-  if (!index.ok) return { ok: false, reason: firstLine(index) };
+  if (!index.ok) return { ok: false, reason: firstLine2(index) };
   const tracked = new Set(
     index.out.split("\0").filter(Boolean).map((line) => /\t([\s\S]+)$/.exec(line)?.[1])
   );
   const fresh = paths.filter((p) => !tracked.has(p) && import_node_fs23.default.existsSync(import_node_path21.default.join(top, p)));
   if (fresh.length) {
     const added = git2(top, ["add", "--", ...literal(fresh)]);
-    if (!added.ok) return { ok: false, reason: firstLine(added) };
+    if (!added.ok) return { ok: false, reason: firstLine2(added) };
   }
   const body = paths.map((p) => `- ${p}`).join("\n");
   const made = git2(top, ["commit", "-m", subject, "-m", body, "--", ...literal(paths)]);
   if (!made.ok) {
     if (fresh.length) git2(top, ["rm", "--cached", "-q", "--", ...literal(fresh)]);
-    return { ok: false, reason: firstLine(made) };
+    return { ok: false, reason: firstLine2(made) };
   }
   const sha = git2(top, ["rev-parse", "HEAD"]).out.trim();
   const entries = index.out.split("\0").filter(Boolean);
@@ -5303,7 +5433,8 @@ function changesMerge(key, branch) {
 function decideHandedMerge(facts) {
   const branch = worktreeBranchFor(facts.task);
   const mergeStop = (because) => ({ stop: "merge", because });
-  if (!facts.containerWorker || !branch) return mergeStop(null);
+  const host = !facts.containerWorker && facts.hostWorker === true;
+  if (!facts.containerWorker && !host || !branch) return mergeStop(null);
   const missed = facts.staleView ? STALE_VIEW : null;
   if (!facts.turn || facts.turn.task !== import_node_path25.default.basename(facts.task))
     return mergeStop(facts.command ? missed ?? NO_TURN : null);
@@ -5317,7 +5448,11 @@ function decideHandedMerge(facts) {
   const [gitDir, commonDir] = facts.gitDirs ?? [];
   if (!facts.mainCheckout || facts.worktree === facts.mainCheckout || !gitDir || !commonDir || gitDir === commonDir)
     return mergeStop("its folder is the main checkout, not a worktree of its own");
-  if (facts.headRef !== `refs/heads/${branch}`) return mergeStop(`that worktree is not on ${branch}`);
+  const detachedAtTip = host && facts.headRef === null && !!facts.headCommit && !!facts.branchTip && facts.headCommit === facts.branchTip;
+  if (facts.headRef !== `refs/heads/${branch}` && !detachedAtTip)
+    return mergeStop(
+      host ? `that worktree is neither on ${branch} nor detached at its tip` : `that worktree is not on ${branch}`
+    );
   if (facts.commitId !== base) return mergeStop("the handed id is not a commit in this repository");
   if (facts.replaceRefs !== "")
     return mergeStop("the repository has replacement objects (refs/replace), so the id may not name its real content");
@@ -5327,12 +5462,19 @@ function decideHandedMerge(facts) {
   return { stop: "commit", because: null };
 }
 function handedMergeCommand(worktree, base) {
+  return `git -C ${handedMergeFolder(worktree)} merge ${base}`;
+}
+function handedMergeFolder(worktree) {
   let folder = `'${worktree.replaceAll("'", String.raw`'\''`)}'`;
   if (/^[A-Za-z0-9_./@+,-]+$/.test(worktree)) folder = worktree;
   else if (worktree.includes("'") && !/["$`\\!]/.test(worktree)) folder = `"${worktree}"`;
-  return `git -C ${folder} merge ${base}`;
+  return folder;
 }
-function mergeTurnSteps(task, worktree, base) {
+function mergeTurnSteps(task, worktree, base, host = false) {
+  if (host) {
+    const num = worktreeBranchFor(task)?.replace(/^task-/, "") ?? "NNN";
+    return `(1) get the commit approval for your branch's current commit (git rev-parse HEAD in your worktree); (2) detach HEAD at that commit: git -C ${handedMergeFolder(worktree)} switch --detach; (3) merge the handed commit, never rebase, with exactly this command, alone in the call: ${handedMergeCommand(worktree, base)} (on a conflict, resolve it in your worktree and run git commit: the same commit approval covers it, so ask for nothing new); (4) move your branch to the merge commit with the advance-branch command your worktree's sandbox.excludedCommands lists, exactly as listed and alone in the call (node <installed plugin>/scripts/maestro-advance-branch.cjs --task ${num} --worktree ${worktree}); (5) run the project's full suite: node .claude/scripts/maestro-task-status.cjs tested ${import_node_path25.default.basename(task)} --base ${base}; (6) when it is green, ask for the merge approval for the new commit.`;
+  }
   return `(1) get the commit approval for your branch's current commit (git rev-parse HEAD in your worktree); (2) merge the handed commit, never rebase, with exactly this command, alone in the call: ${handedMergeCommand(worktree, base)} (on a conflict, resolve it in your worktree and run git commit: the same commit approval covers it, so ask for nothing new); (3) run the project's full suite: node .claude/scripts/maestro-task-status.cjs tested ${import_node_path25.default.basename(task)} --base ${base}; (4) when it is green, ask for the merge approval for the new commit.`;
 }
 function realOrNull(p) {
@@ -5344,14 +5486,17 @@ function realOrNull(p) {
 }
 function judgeHandedMerge(input) {
   const { task, containerWorker, turn, staleView, git: git2 } = input;
+  const hostWorker = !containerWorker && input.hostWorker === true;
+  const branch = worktreeBranchFor(task);
   const command = parseHandedMerge(input.toolName, input.toolInput);
   const main = mainCheckoutRoot(input.root);
   const worktreePath = worktreePathFor(main, import_node_path25.default.basename(task));
   const dir = realOrNull(command?.dir ?? null);
   const worktree = realOrNull(worktreePath);
-  const here = containerWorker && dir && dir === worktree ? dir : null;
+  const here = (containerWorker || hostWorker) && dir && dir === worktree ? dir : null;
   const verdict = decideHandedMerge({
     containerWorker,
+    hostWorker,
     task,
     turn,
     staleView,
@@ -5362,6 +5507,8 @@ function judgeHandedMerge(input) {
     gitDirs: here ? git2(here, ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"])?.split("\n") ?? null : null,
     topLevel: here ? realOrNull(git2(here, ["rev-parse", "--show-toplevel"])) : null,
     headRef: here ? git2(here, ["symbolic-ref", "--quiet", "HEAD"]) : null,
+    headCommit: here && hostWorker ? git2(here, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]) : null,
+    branchTip: here && hostWorker && branch ? git2(here, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`]) : null,
     commitId: here && command ? git2(here, ["rev-parse", "--verify", "--quiet", `${command.sha}^{commit}`]) : null,
     replaceRefs: here ? git2(here, ["for-each-ref", "--format=%(refname)", "refs/replace/"]) : null,
     configKeys: here ? git2(here, ["config", "--list", "--name-only"])?.split("\n") ?? null : null
@@ -5370,7 +5517,7 @@ function judgeHandedMerge(input) {
     const head = here ? git2(here, ["rev-parse", "HEAD"]) : null;
     return {
       stop: "commit",
-      hint: `This is the merge of your merge turn: it needs the commit approval for your branch's current commit${head ? ` (${head})` : ""}. Once that is recorded, run the same command again.`,
+      hint: `This is the merge of your merge turn: it needs the commit approval for your branch's current commit${head ? ` (${head})` : ""}. Once that is recorded, run the same command again.` + (hostWorker ? " Then move your branch to the merge commit with your worktree's advance-branch command, alone in its call." : ""),
       relaunch: false
     };
   }
@@ -5379,7 +5526,7 @@ function judgeHandedMerge(input) {
     return { stop: verdict.stop, hint: `Nothing was run: ${STALE_VIEW}.`, relaunch: true };
   const why = `This call needs the merge stop because ${verdict.because}.`;
   const holds = verdict.because !== NO_TURN && typeof turn?.base === "string" && FULL_SHA.test(turn.base);
-  const form = holds && worktreePath ? ` In your merge turn the handed commit needs only the commit approval for your branch's current commit, with exactly this command, alone in a Bash call: \`${handedMergeCommand(worktreePath, turn.base)}\` (only --no-ff and --no-edit may be added). Never rebase.` : "";
+  const form = holds && worktreePath ? ` In your merge turn the handed commit needs only the commit approval for your branch's current commit, with exactly this command, alone in a Bash call: \`${handedMergeCommand(worktreePath, turn.base)}\` (only --no-ff and --no-edit may be added)${hostWorker ? ", run on your branch or on a HEAD detached at its tip" : ""}. Never rebase.` : "";
   return { stop: verdict.stop, hint: why + form, relaunch: false };
 }
 // Annotate the CommonJS export names for ESM import in node:
@@ -5461,6 +5608,7 @@ function judgeHandedMerge(input) {
   formatOpenManagerPlan,
   formatPostMortemReview,
   formatReady,
+  formatServicesRemoval,
   gateManagerApproval,
   handedMergeCommand,
   herdrPaneRunner,
@@ -5472,6 +5620,7 @@ function judgeHandedMerge(input) {
   isEscalationQuestion,
   isEscalationReason,
   isFailureKind,
+  isHostTaskWorker,
   isManagerSessionLive,
   isMergeRequestReport,
   isPostMortemDecision,
@@ -5512,6 +5661,7 @@ function judgeHandedMerge(input) {
   parseEscalationAnswer,
   parseEscalationAnswers,
   parseTestRecord,
+  parseWorkerServices,
   planHostVerify,
   planTrust,
   prefilledMarkedAnswer,
@@ -5541,6 +5691,7 @@ function judgeHandedMerge(input) {
   releaseMergeTurn,
   removeLandedTaskModules,
   removeWorker,
+  removeWorkerServices,
   renamedManagerHint,
   reportCommandFor,
   resolveApprovalsInManager,
@@ -5552,6 +5703,7 @@ function judgeHandedMerge(input) {
   reviewPostMortem,
   runEpicBoundary,
   sameCommit,
+  servicesProjectName,
   setManager,
   shaCandidates,
   showEpic,

@@ -4,7 +4,8 @@
 // not exist, and the repository, a project's .env included, is mounted. This refuses a file tool aimed
 // at a secret file (.env*, .credentials.json, *.pem, id_rsa*, .npmrc; .env*.example/.sample/.template/
 // .dist stay allowed) and a Bash/REPL command that NAMES one, telling the agent to ask the user for the
-// variable names. A command that does not name the file (a test runner or dotenv loading .env itself)
+// variable names. `285`: it also refuses a file tool aimed inside the worker's credentials folder
+// (/run/maestro-credentials) and a command that names that folder or MAESTRO_CREDENTIALS_DIR. A command that does not name the file (a test runner or dotenv loading .env itself)
 // is never refused: the worker never opens the file. Text that is only stored (a commit message, a PR
 // title or body, an epic report through a quoted heredoc) is skipped, see "Stored text" below. It stops accidents, not a determined or
 // prompt-injected agent (a name built at run time gets through, a known and accepted risk).
@@ -13,6 +14,26 @@
 // Like the other guards it only ever denies, so it is exempt from the plugin-copy stand-down.
 
 const FILE_TOOLS = ["Read", "Edit", "MultiEdit", "Write", "NotebookEdit"];
+// `285`: the worker's credentials folder (CONTAINER_CREDENTIALS_DIR in worker-runtime.ts, mounted read-only
+// when maestro.json sets worker_credentials) and the variable naming it. The tools its variables point at
+// (aws, terraform) read the files themselves; a call that names the folder is refused like a secret file.
+const CREDENTIALS_DIR = "/run/maestro-credentials";
+const CREDENTIALS_DIR_ENV = "MAESTRO_CREDENTIALS_DIR";
+
+// True for a path inside (or equal to) the credentials folder.
+function inCredentialsDir(p) {
+  const norm = String(p).replace(/\/+/g, "/").replace(/\/$/, "");
+  return norm === CREDENTIALS_DIR || norm.startsWith(`${CREDENTIALS_DIR}/`);
+}
+
+// The credentials folder's path or variable, when shell text names either.
+function namedCredentialsDir(text) {
+  const t = String(text);
+  const found = [];
+  if (t.replace(/\/+/g, "/").includes(CREDENTIALS_DIR)) found.push(CREDENTIALS_DIR);
+  if (t.includes(CREDENTIALS_DIR_ENV)) found.push(CREDENTIALS_DIR_ENV);
+  return found;
+}
 const SHELL_TOOLS = ["Bash", "Monitor", "REPL"];
 const EXAMPLE_SUFFIX = /(?:^|\.)(?:example|sample|template|dist)$/i;
 
@@ -241,11 +262,14 @@ function judge(p) {
   const input = p.tool_input || {};
   if (FILE_TOOLS.includes(p.tool_name)) {
     const target = input.file_path ?? input.notebook_path ?? input.path;
+    if (typeof target === "string" && inCredentialsDir(target)) return [CREDENTIALS_DIR];
     return typeof target === "string" && isSecretName(basenameOf(target)) ? [basenameOf(target)] : [];
   }
   if (SHELL_TOOLS.includes(p.tool_name)) {
     const text = p.tool_name === "REPL" ? input.code : input.command;
-    return typeof text === "string" ? namedSecrets(blankStored(text)) : [];
+    if (typeof text !== "string") return [];
+    const judged = blankStored(text);
+    return [...namedCredentialsDir(judged), ...namedSecrets(judged)];
   }
   return [];
 }
@@ -268,7 +292,20 @@ function readStdin() {
     process.exit(0);
   }
   const names = judge(p);
-  if (names.length) {
+  const folder = names.filter((n) => n === CREDENTIALS_DIR || n === CREDENTIALS_DIR_ENV);
+  if (folder.length) {
+    process.stdout.write(
+      JSON.stringify({
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason:
+            `Maestro secret-file guard: this call names ${folder.join(", ")}, the worker's credentials folder. A worker does not read, list or copy these files, so keys stay out of its context and logs. ` +
+            "Run the tool that needs them (aws, terraform) without naming the folder: the variables set for this worker already point it at its files.",
+        },
+      })
+    );
+  } else if (names.length) {
     process.stdout.write(
       JSON.stringify({
         hookSpecificOutput: {

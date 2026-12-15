@@ -385,11 +385,17 @@ function parseHandoff(msg) {
         // never receives SubagentStart's additionalContext. This run is over, so it was delivered:
         // retire exactly those files now, logged as `channel_delivery` BEFORE this run's handoff
         // entry so the session-log view attaches it to this run's card.
+        // `300`: same for a cold run whose hand-off was too large to inline and was named by path
+        // instead (SubagentStart recorded it under `path_deliveries`), logged `via: "path"`.
         if (!inMeeting && !inOwnerRun && agentId) {
-          try {
-            const before = readSession(sess.state);
-            if (before.resume_deliveries && before.resume_deliveries[agentId]) {
-              const { session: after, retired } = retireResumeDeliveries(cwd, scope, before, agentId, agentType);
+          for (const [field, via] of [
+            ["resume_deliveries", "resume"],
+            ["path_deliveries", "path"],
+          ]) {
+            try {
+              const before = readSession(sess.state);
+              if (!before[field] || !before[field][agentId]) continue;
+              const { session: after, retired } = retireResumeDeliveries(cwd, scope, before, agentId, agentType, field);
               writeSession(sess.state, after);
               const receiver = bareAgentName(agentType);
               for (const e of retired) {
@@ -402,16 +408,16 @@ function parseHandoff(msg) {
                     sender: e.sender,
                     receiver,
                     agent_id: agentId,
-                    via: "resume",
+                    via,
                     content: e.body.trim(),
-                    log: `channel: ${e.sender} → ${receiver} (resume)`,
+                    log: `channel: ${e.sender} → ${receiver} (${via})`,
                   },
                   p
                 );
               }
+            } catch {
+              // Best-effort — an unretired file is still delivered to a later cold start.
             }
-          } catch {
-            // Best-effort — an unretired file is still delivered to a later cold start.
           }
         }
         // `112`: a scribe's skill-gap reports stay in its lane across deliveries until it names
