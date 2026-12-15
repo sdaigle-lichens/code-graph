@@ -1,0 +1,7 @@
+ignored: 105 files outside the code index
+PROPOSALS:
+- packages/code-graph/src/skills/frontmatter.ts: dedupe: the `/^---\s*\n([\s\S]*?)\n---/` block match is repeated in parseFrontmatter, frontmatterDescription and parseFrontmatterMetadata, and parseFrontmatter inlines the same quote-stripping as `unquote`. Extract one block-finding helper that returns the lines, and reuse `unquote` in parseFrontmatter.
+- packages/code-graph/src/skills/commands.ts: extract-helper: the `if (warning) printBlindStampWarning(...) else if (untracked && !opts.reviewed) printUntrackedNote(...)` pair is duplicated in stampBatch's loop and in the single-skill stamp action. Move it into one helper that takes a PlannedStamp.
+- packages/code-graph/src/skills/commands.ts: align-pattern: the batch path (stampBatch) and the single-skill `report` closure both print a "computed, not written" block (path, reason, heading, lines) with different wording and JSON shapes. Route both through one renderer so the text stays in step.
+- packages/code-graph/src/skills/commands.ts: remove-unused: `UNTRACKED_NOTE` is exported but only used inside this file (line 490 and printUntrackedNote); drop the `export`.
+- packages/code-graph/src/skills/report.ts: remove-unused: the exported types CheckReport, GitWindow, StatusReport, StatusSummary and StampProblem are referenced only within report.ts and nothing imports them; drop their `export` unless src/index.ts re-exports them (not checked).
