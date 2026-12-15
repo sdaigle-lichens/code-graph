@@ -150,6 +150,19 @@
       "topic": "manager direction wording",
       "priority": "low",
       "status": "unreviewed"
+    },
+    {
+      "id": "p012",
+      "source": {
+        "kind": "manager",
+        "session": "maestro-mgr-0c7e54b0"
+      },
+      "at": "2026-12-15T12:20:23.905Z",
+      "description": "A fresh task worktree fails its landing 'tested' run for setup reasons: (1) the runtime auto-update at session start leaves uncommitted .claude files, so tested refuses; (2) scribe-output/graph.db is gitignored and missing, so apps/desktop/test/graph.test.ts fails at load until just store-fresh runs.",
+      "evidence": "task 109: tested REFUSED on .claude/maestro.json, user had to stash; then RED, .claude/logs/verify-20261215T121936.log (unable to open database file)",
+      "topic": "fresh worktree not ready for tested",
+      "priority": "normal",
+      "status": "unreviewed"
     }
   ]
 }

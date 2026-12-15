@@ -771,8 +771,9 @@
     }
   },
   "109-make-the-concept-skill-skills-keep-concept-skills-as-lean-and-short-as-possible-and-fix-the-description-length-warnings-task-106-left.md": {
-    "status": "ready",
+    "status": "done",
     "blockedBy": [],
-    "epic": "haiku-subagents-with-graph"
+    "epic": "haiku-subagents-with-graph",
+    "unmerged": true
   }
 }
