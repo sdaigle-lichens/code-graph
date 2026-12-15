@@ -3,8 +3,8 @@ name: concept-skills-layer
 description: How the code-graph skills command group (layer 1) stamps versioned concept-skill markers, tracks git freshness, and resolves a concept's SKILL.md. Read before changing packages/code-graph/src/skills.
 metadata:
   type: concept-skill
-  version: "1.7"
-  last-update: ff7cfa5817b2f2f101f14101ee4a183a34e705fc
+  version: "1.8"
+  last-update: 80fac0caa46dbcb99ba5c9d9c168a5f533930d2f
 ---
 
 # Concept skills layer
@@ -55,9 +55,12 @@ Any entry makes `ok` false (`--strict` exits 1). Text: `bad-stamp <concept|(repo
 outside git, and in a repo with no commits every stamp is bad.
 
 **Long descriptions (`skills check`).** `checkConceptSkills` also lists `longDescriptions: [{ concept, path, length }]` for each
-concept skill whose frontmatter `description` is over `MAX_DESCRIPTION_LENGTH` (300) characters, read with
-`frontmatterDescription` (`skills/frontmatter.ts`, which follows YAML block scalars and wrapped values). Exactly 300 passes. A
-warning only: it never makes `ok` false, so `--strict` still passes. Text: `long-description <concept>: <path>: ...`.
+frontmatter `description` over `MAX_DESCRIPTION_LENGTH` (300) characters (code points, not UTF-16 units; exactly 300 passes).
+Measured: every marked skill (under its concept key, a docs-only skill under its id) and each concept's declared SKILL.md with no
+marker (the `unmarked` list, one entry per concept declaring it). An unmarked skill no concept declares is not measured. A warning
+only: it never makes `ok` false, so `--strict` still passes. Text: `long-description <concept>: <path>: ...`.
+Read it with `frontmatterDescription` (`skills/frontmatter.ts`: block scalars, wrapped values, quotes, escapes, trailing
+comments), never `parseFrontmatter`, which reads one line and would under-measure a block or wrapped value.
 
 `conceptsBehindHead` (`scribe/update-run.ts`) counts a marked skill whose `last-update` is empty or `unknownFreshness` as
 behind, but only where HEAD resolves: outside git, with an unborn HEAD, or with no marked skill it starts nothing.

@@ -3,8 +3,8 @@ name: plugin-skills
 description: "The plugin's skill flows under plugin/skills (Markdown only, no TypeScript) and how they chain: install, create, update, single-concept update, scribe, retrieval, refactor-scout. Use when editing plugin/skills or a flow's steps; the editing rules are in .claude/rules/plugin-skills.md."
 metadata:
   type: concept-skill
-  version: "1.3"
-  last-update: f90a417361f965c8e64393006caf291bc2b4cfdc
+  version: "1.4"
+  last-update: 80fac0caa46dbcb99ba5c9d9c168a5f533930d2f
 ---
 
 # Plugin skills
@@ -36,8 +36,16 @@ developer-facing under `plugin/`): `.claude/rules/plugin-skills.md`. Do not copy
 
 ## Rules repeated across flows
 
-- **Concept-skill description cap (300 characters)**: one sentence on what the concept covers, then
-  "Use when..." with trigger words; dropped detail moves to the body. Stated in `create-concept-skills`,
-  `update-concept-skills` (step 4.3 and step 6), `update-single-concept-skill` (step 3) and
-  `cleanup-skill` (concept skills only); `cg skills check` reports offenders as `longDescriptions`
-  without failing `ok`. Change the limit or its wording in all of them together.
+Change the wording of either rule in all the flows that state it together.
+
+- **Lean concept skills**: as lean and short as possible without losing what an agent needs, because
+  every agent and subagent that loads one pays for its text again. `cleanup-skill` holds the full rule
+  (what to cut, what to keep, never split only to shorten); `create-concept-skills` ("What belongs in a
+  concept skill") and `update-concept-skills` (step 6) restate it, `scribe` has one line of it, and
+  `update-single-concept-skill` (step 3) points to `cleanup-skill`.
+- **Concept-skill description**: as short as possible while it keeps one sentence on what the concept
+  covers and its "Use when..." trigger words; 300 characters is a hard ceiling, not a target. Dropped
+  detail moves to the body. Stated in `create-concept-skills`, `update-concept-skills` (step 4.3 and
+  step 6), `update-single-concept-skill` (step 3) and `cleanup-skill` (concept skills only).
+  `cg skills check` reports offenders as `longDescriptions`, a declared SKILL.md with no marker
+  included, without failing `ok`.
