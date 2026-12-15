@@ -781,8 +781,9 @@
     }
   },
   "110-slim-this-repo-s-four-concept-skills-with-the-new-lean-rules.md": {
-    "status": "ready",
+    "status": "done",
     "blockedBy": [],
-    "epic": "haiku-subagents-with-graph"
+    "epic": "haiku-subagents-with-graph",
+    "unmerged": true
   }
 }

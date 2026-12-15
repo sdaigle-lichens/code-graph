@@ -163,6 +163,19 @@
       "topic": "fresh worktree not ready for tested",
       "priority": "normal",
       "status": "unreviewed"
+    },
+    {
+      "id": "p013",
+      "source": {
+        "kind": "manager",
+        "session": "maestro-mgr-0c7e54b0"
+      },
+      "at": "2026-12-15T13:08:37.484Z",
+      "description": "The landing's full verification for a skills-only task was a 208 ms turbo cache replay (14 of 14 cached) and was recorded and reported as green. Turbo's test inputs include plugin/skills and plugin/agents but not .claude/skills or the gitignored scribe-output/graph.db that the desktop tests read, so a change to this repo's concept skills never re-runs them.",
+      "evidence": ".claude/logs/verify-20261215T130658.log; turbo.json test.inputs; inbox/r045",
+      "topic": "cached verification reported green",
+      "priority": "high",
+      "status": "unreviewed"
     }
   ]
 }
