@@ -120,12 +120,12 @@
     {
       "name": "haiku-subagents-with-graph-107",
       "task": "107-rerun-the-thin-concept-skill-bench-on-sonnet.md",
-      "pane": "wC:pD",
       "added_at": "2026-12-14T22:18:35.270Z",
       "runtime": "host",
       "manager_approval": false,
       "approvals_in_manager": true,
-      "code_mode": false
+      "code_mode": false,
+      "finished_at": "2026-12-15T02:10:38.285Z"
     }
   ],
   "log": [
