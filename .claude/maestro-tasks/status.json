@@ -774,6 +774,10 @@
     "status": "done",
     "blockedBy": [],
     "epic": "haiku-subagents-with-graph",
-    "unmerged": true
+    "landing": {
+      "result": "merged",
+      "sha": "c4dd0787eb6d55fd0aa2c5ae913e304033d72824",
+      "at": "2026-12-15T12:28:49.915Z"
+    }
   }
 }
