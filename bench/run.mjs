@@ -3,9 +3,11 @@
 // Usage: node bench/run.mjs [--runs 1] [--budget 1] [--run-budget 0.75] [--model claude-opus-5-5] [--group <substring>]
 //                           [--only <substring>] [--set <name>] [--arms nograph,graph] [--graph-cases <id,id>]
 //                           [--dry] [--keep-ws] [--init-check]
-// Model arms (044: haiku-nograph, haiku-graph, sonnet-nograph) and the skill-shape arms (104:
-// skills-full, skills-thin, skills-hidden) pin their own model; --model sets the others. Edit cases (an `edit` field, 044) run as the case's maestro agent and are graded on the files
-// they leave (bench/edit.mjs).
+// Model arms (044: haiku-nograph, haiku-graph, sonnet-nograph) and the skill-shape arms (104, Haiku:
+// skills-full, skills-thin, skills-hidden; 107, Sonnet: the same names prefixed sonnet-, plus
+// sonnet-skills-mcp and sonnet-skills-mcp-thin, the full skills and the thin copies served by
+// bench/mcp-skills.mjs) pin their own model; --model sets the others. Edit cases (an `edit` field, 044) run as the case's maestro agent and
+// are graded on the files they leave (bench/edit.mjs).
 //        node bench/run.mjs --rerun bench/results/<timestamp>   (only the runs that hit the usage limit or never ran)
 // Output: bench/results/<timestamp>/ (transcripts per run, runs.json, report.md), gitignored.
 import { spawnSync, spawn } from "node:child_process";
@@ -15,6 +17,7 @@ import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   claudeArgs,
+  armEnv,
   selectCases,
   parseStream,
   validity,
@@ -42,6 +45,7 @@ import {
   SHAPE_ARMS,
 } from "./lib.mjs";
 import { conceptNames } from "./hide-concept-skills.mjs";
+import { servedThinProblems } from "./mcp-skills.mjs";
 import { thinProblems } from "./thin-concept-skills.mjs";
 import { prepareEdit, gradeEdit, systemPromptFor, saveArtifacts } from "./edit.mjs";
 import { maestroFor } from "./maestro-dir.mjs";
@@ -157,12 +161,19 @@ const work = process.env.TMPDIR || tmpdir();
 const pluginDir = join(repo, "plugin");
 const setupCmd = (c, arm) =>
   c.setup.replaceAll("{REPO}", repo).replaceAll("{ARM}", setupArm(arm)).replaceAll("{MAESTRO}", maestroFor(c.setup)); // maestro is read-only: only `git archive` touches it
-// 104: what only the workspace can tell, read before the model runs: the concept skills the hidden arm
-// must not load, and whether the thin arm's files are the stored copies.
-const shapeCheck = (ws, arm) => ({
-  concepts: baseArm(arm) === "hidden" ? conceptNames(ws) : undefined,
-  problems: baseArm(arm) === "thin" ? thinProblems(ws) : [],
-});
+// 104: what only the workspace can tell, read before the model runs: the concept skills the hidden and
+// mcp arms must not load, whether a thinned arm's files are the stored copies, and whether the mcp-thin
+// server serves exactly those.
+const shapeCheck = (ws, arm) => {
+  const base = baseArm(arm);
+  return {
+    concepts: ["hidden", "mcp", "mcp-thin"].includes(base) ? conceptNames(ws) : undefined,
+    problems: [
+      ...(["thin", "mcp-thin"].includes(base) ? thinProblems(ws) : []),
+      ...(base === "mcp-thin" ? servedThinProblems(ws) : []),
+    ],
+  };
+};
 // Edit cases: Edit/Write allowed and the maestro agent's body appended to the system prompt.
 const editArgs = (ws, c) => (isEditCase(c) ? { edit: true, systemPrompt: systemPromptFor(ws, c) } : {});
 const models = (arms) => Object.fromEntries(arms.map((a) => [a, modelFor(a, opts.model)]));
@@ -183,12 +194,12 @@ if (bool.has("init-check")) {
     if (sc.status !== 0) die(`setup failed: ${sc.stderr || sc.stdout}`);
     const shape = shapeCheck(ws, arm);
     console.log(`[${arm}] running claude against a dead endpoint, waiting for the init event (max 90s) ...`);
-    const args = claudeArgs(arm, "hi", { model: opts.model, runBudget: "0.01", pluginDir, ...editArgs(ws, c) });
+    const args = claudeArgs(arm, "hi", { model: opts.model, runBudget: "0.01", pluginDir, ws, ...editArgs(ws, c) });
     // Stream stdout and stop as soon as the init event arrives (it comes before any API call).
     const stdout = await new Promise((done) => {
       const p = spawn("claude", args, {
         cwd: ws,
-        env: { ...process.env, ANTHROPIC_BASE_URL: "http://127.0.0.1:9" },
+        env: { ...process.env, ...armEnv(arm), ANTHROPIC_BASE_URL: "http://127.0.0.1:9" },
         stdio: ["ignore", "pipe", "ignore"],
       });
       let buf = "";
@@ -315,6 +326,7 @@ for (const p of plan) {
     model: opts.model,
     runBudget: opts["run-budget"],
     pluginDir,
+    ws,
     ...editArgs(ws, c),
   });
   if (DRY) {
@@ -323,7 +335,8 @@ for (const p of plan) {
     continue;
   }
   process.stdout.write(`[${c.id} ${arm} run${n}] ... `);
-  const r = spawnSync("claude", args, { cwd: ws, encoding: "utf8", maxBuffer: 1 << 29, timeout: 600000 });
+  const env = { ...process.env, ...armEnv(arm) };
+  const r = spawnSync("claude", args, { cwd: ws, env, encoding: "utf8", maxBuffer: 1 << 29, timeout: 600000 });
   const dir = join(outDir, c.id);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, `${arm}-run${n}.jsonl`), r.stdout || "");

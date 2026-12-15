@@ -2,6 +2,8 @@
 // Every claude CLI flag name lives in FLAGS below. Verify them against `claude -p --help` and fix them
 // here only (see bench/README.md).
 
+import { fileURLToPath } from "node:url";
+
 export const FLAGS = {
   print: "-p",
   model: "--model",
@@ -15,11 +17,17 @@ export const FLAGS = {
   strictMcpConfig: "--strict-mcp-config",
   pluginDir: "--plugin-dir",
   appendSystemPrompt: "--append-system-prompt", // 044: the maestro agent file's body (edit cases)
+  mcpConfig: "--mcp-config", // 107 mcp arm: the bench's own stdio server, as a JSON string
   tools: "--tools", // 044 edit cases: the only tools that exist in the session (bypassPermissions would allow any listed one)
 };
 
 export const ALLOWED_TOOLS = "Bash,Read,Grep,Glob,Skill";
 export const EDIT_TOOLS = "Edit,Write"; // added for edit cases only (044)
+// 107 mcp arm: the bench-only server (bench/mcp-skills.mjs) and the tools it serves.
+export const MCP_SERVER = "concepts";
+export const MCP_TOOLS = ["list_concepts", "read_concept", "read_sub_concept"];
+const MCP_PREFIX = `mcp__${MCP_SERVER}__`;
+export const MCP_TOOL_NAMES = MCP_TOOLS.map((t) => `${MCP_PREFIX}${t}`);
 export const OK_CG_EXITS = new Set([0, 4, 6, 7]); // documented code-graph exits (docs/usage.md)
 
 // Arms, in the order they run per case. `oracle` = the nograph workspace and flags (no plugin, no
@@ -36,14 +44,56 @@ export const MODEL_ARMS = {
   "haiku-noskills": { base: "noskills", model: "claude-haiku-5-5" },
   "haiku-oracle": { base: "oracle", model: "claude-haiku-5-5" },
 };
-// Ticket 104 skill-shape arms, all on Haiku: the nograph workspace with the concept skills as they are
-// (`skills`), thinned (`thin`, bench/thin-concept-skills.mjs) or hidden from skill loading with their
-// files kept (`hidden`, bench/hide-concept-skills.mjs).
-export const SHAPE_ARMS = {
-  "skills-full": { base: "skills", model: "claude-haiku-5-5" },
-  "skills-thin": { base: "thin", model: "claude-haiku-5-5" },
-  "skills-hidden": { base: "hidden", model: "claude-haiku-5-5" },
+// The two bases served by the bench's MCP server: `mcp` the full concept skills, `mcp-thin` the thin
+// copies with concept names only in the tool description (107, amendment 1).
+const isMcpBase = (base) => base === "mcp" || base === "mcp-thin";
+// The bases whose workspace holds the thinned copies, and so must list THIN_MARKER.
+const hasThinText = (base) => base === "thin" || base === "mcp-thin";
+// The numbers of the pre-registered skill-shape rule (docs/evals.md, "Decision rule" of the set's ticket).
+const SHAPE_RULE = {
+  runs: 8, // points are per-run means scaled to this many runs
+  minValid: 6, // per case, in the control and the thin arm
+  minCases: 2,
+  margin: 0.05, // of the counted cases' maximum, rounded down
+  caseMargin: 0.125, // of one case's maximum, rounded down
+  costRatio: 0.85,
+  cacheRatio: 0.8,
 };
+
+// Skill-shape arms, one set per model: the nograph workspace with the concept skills as they are
+// (`skills`), thinned (`thin`, bench/thin-concept-skills.mjs) or hidden from skill loading with their
+// files kept (`hidden`, bench/hide-concept-skills.mjs), or hidden the same way and served in full by the
+// bench's MCP server (`mcp`, 107), or thinned, hidden and served (`mcp-thin`, 107 amendment 1). `arms`
+// is [full, thin, hidden] plus, for 107, mcp and mcp-thin. `amendedRule` judges mcp-thin. Each set
+// rotates and gets its verdicts on its own. `checkModel` (107): a run that used any other model is invalid; the
+// 104 runs are recorded, so their validity is left as it was.
+export const SHAPE_SETS = [
+  {
+    ticket: "104",
+    model: "claude-haiku-5-5",
+    arms: ["skills-full", "skills-thin", "skills-hidden"],
+    rule: SHAPE_RULE,
+  },
+  {
+    ticket: "107",
+    model: "claude-sonnet-5-5",
+    arms: [
+      "sonnet-skills-full",
+      "sonnet-skills-thin",
+      "sonnet-skills-hidden",
+      "sonnet-skills-mcp",
+      "sonnet-skills-mcp-thin",
+    ],
+    rule: SHAPE_RULE,
+    amendedRule: { ...SHAPE_RULE, minValid: 5 }, // 6 runs per cell
+    checkModel: true,
+  },
+];
+export const SHAPE_ARMS = Object.fromEntries(
+  SHAPE_SETS.flatMap((set) =>
+    set.arms.map((arm, i) => [arm, { base: ["skills", "thin", "hidden", "mcp", "mcp-thin"][i], model: set.model }])
+  )
+);
 export const ARMS = [
   "nograph",
   "oracle",
@@ -54,7 +104,7 @@ export const ARMS = [
   ...Object.keys(MODEL_ARMS),
 ];
 export const DEFAULT_ARMS = "nograph,graph";
-export const SKILL_ARMS = new Set(["skills", "noskills", "thin", "hidden"]);
+export const SKILL_ARMS = new Set(["skills", "noskills", "thin", "hidden", "mcp", "mcp-thin"]);
 // The command thin-concept-skills.mjs adds to its workspace, so the init event shows the thin arm.
 export const THIN_MARKER = "bench-skills-thin";
 
@@ -66,9 +116,14 @@ export const modelFor = (arm, model) => pinned(arm)?.model ?? model;
 export const isGraphArm = (arm) => baseArm(arm) === "graph";
 
 // The arm a case's setup command is built for ({ARM}): the graph arm gets a graph; noskills, hidden and
-// thin change the concept skills; every other arm gets the nograph workspace.
-const OWN_SETUP = new Set(["graph", "noskills", "hidden", "thin"]);
-export const setupArm = (arm) => (OWN_SETUP.has(baseArm(arm)) ? baseArm(arm) : "nograph");
+// thin change the concept skills, mcp takes the hidden workspace and mcp-thin its own (thinned and
+// hidden); every other arm gets the nograph one.
+const OWN_SETUP = new Set(["graph", "noskills", "hidden", "thin", "mcp-thin"]);
+export const setupArm = (arm) => {
+  const base = baseArm(arm);
+  if (base === "mcp") return "hidden";
+  return OWN_SETUP.has(base) ? base : "nograph";
+};
 
 // True when a SKILL.md's YAML frontmatter carries the concept-skill marker `metadata.type:
 // concept-skill` (block form `metadata:\n  type: concept-skill`, quoted or not, or inline
@@ -142,17 +197,22 @@ export function promptProblems(arm, prompt) {
 export const oracleFile = (id) => `oracle/${id}.txt`;
 
 // Ordered run plan: run number, then case, then arm. `graphCases` (substrings of case ids) limits the
-// graph arm to the matching cases; empty = graph on every case. The skill-shape arms (104) rotate by run
-// and case: whichever runs first pays the shared prompt-cache write, so no arm may always be first.
+// graph arm to the matching cases; empty = graph on every case. The skill-shape arms rotate by run and
+// case, within their set (one prompt cache per model): whichever runs first pays the shared prompt-cache
+// write, so no arm may always be first.
 export function planRuns(cases, { arms, graphCases = [], runs = 1 }) {
   const plan = [];
-  const shape = arms.filter((a) => a in SHAPE_ARMS);
+  const groups = SHAPE_SETS.map((set) => arms.filter((a) => set.arms.includes(a))).filter((g) => g.length);
   for (let n = 1; n <= runs; n++) {
     for (const [i, c] of cases.entries()) {
-      const k = shape.length ? (n - 1 + i) % shape.length : 0;
-      const turn = [...shape.slice(k), ...shape.slice(0, k)];
-      let s = 0;
-      for (const arm of arms.map((a) => (a in SHAPE_ARMS ? turn[s++] : a))) {
+      let order = arms;
+      for (const group of groups) {
+        const k = (n - 1 + i) % group.length;
+        const turn = [...group.slice(k), ...group.slice(0, k)];
+        let s = 0;
+        order = order.map((a) => (group.includes(a) ? turn[s++] : a));
+      }
+      for (const arm of order) {
         if (isGraphArm(arm) && graphCases.length && !graphCases.some((s) => c.id.includes(s))) continue;
         plan.push({ case: c.id, arm, run: n });
       }
@@ -188,8 +248,11 @@ export function rerunPlan(prev) {
 // Edit cases run under bypassPermissions, not dontAsk: `.claude/` is a protected path that neither an
 // allow rule nor dontAsk lets Edit/Write touch, and the scribe cases edit `.claude/skills`. `--tools`
 // then limits the session to the allowed tools, and validity() checks the init event's tool list.
-export function claudeArgs(arm, prompt, { model, runBudget, pluginDir, edit = false, systemPrompt = "" }) {
+// The mcp arms need `ws`, the workspace their server reads.
+export function claudeArgs(arm, prompt, { model, runBudget, pluginDir, edit = false, systemPrompt = "", ws }) {
   const tools = edit ? `${ALLOWED_TOOLS},${EDIT_TOOLS}` : ALLOWED_TOOLS;
+  const mcp = isMcpBase(baseArm(arm));
+  if (mcp && !ws) throw new Error(`the ${arm} arm needs the workspace its MCP server reads`);
   const a = [
     FLAGS.print,
     prompt,
@@ -202,11 +265,13 @@ export function claudeArgs(arm, prompt, { model, runBudget, pluginDir, edit = fa
     String(runBudget),
     FLAGS.noSessionPersistence,
     FLAGS.allowedTools,
-    tools,
+    mcp ? [tools, ...MCP_TOOL_NAMES].join(",") : tools,
     FLAGS.permissionMode,
     edit ? "bypassPermissions" : "dontAsk",
     FLAGS.settingSources,
     "project,local",
+    // --mcp-config takes several values: a flag must follow it.
+    ...(mcp ? [FLAGS.mcpConfig, mcpConfig(ws, baseArm(arm) === "mcp-thin")] : []),
     FLAGS.strictMcpConfig,
   ];
   if (edit) a.push(FLAGS.tools, tools);
@@ -214,6 +279,24 @@ export function claudeArgs(arm, prompt, { model, runBudget, pluginDir, edit = fa
   if (isGraphArm(arm)) a.push(FLAGS.pluginDir, pluginDir);
   return a;
 }
+
+// `alwaysLoad` puts the server's tools and their descriptions in the session from the start; without it
+// Claude Code may defer them behind tool search, and the session would not see the concept list.
+const mcpConfig = (ws, namesOnly) =>
+  JSON.stringify({
+    mcpServers: {
+      [MCP_SERVER]: {
+        type: "stdio",
+        command: process.execPath,
+        args: [fileURLToPath(new URL("./mcp-skills.mjs", import.meta.url)), ws, ...(namesOnly ? ["--names-only"] : [])],
+        alwaysLoad: true,
+      },
+    },
+  });
+
+// Environment an arm's claude process gets on top of the runner's. The mcp arm's tool description holds
+// the concept list with its descriptions, longer than the 4096 characters Claude Code keeps of one by default.
+export const armEnv = (arm) => (baseArm(arm) === "mcp" ? { CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH: "16000" } : {});
 
 // True only when a command segment runs the code-graph CLI: `code-graph ...`, `<path>/code-graph ...`,
 // or `node [flags] <path>/code-graph.cjs ...` (optionally behind VAR=x prefixes). A grep, cat or echo
@@ -328,6 +411,16 @@ function skillFilesOf(toolUse) {
   return [...String(text ?? "").matchAll(SKILL_FILE)].map((x) => `${x[1]}/${x[2]}`);
 }
 
+// The skill file a successful call to the concept MCP server returned, as skillFilesOf names it.
+function servedFile(toolUse) {
+  const [, read, sub] = MCP_TOOL_NAMES;
+  const i = toolUse.input || {};
+  if (toolUse.name === read && i.name) return `${i.name}/SKILL.md`;
+  if (toolUse.name === sub && i.concept && i.file)
+    return `${i.concept}/sub-concepts/${String(i.file).replace(/^(\.\/)?sub-concepts\//, "")}`;
+  return null;
+}
+
 // Parse one stream-json transcript into metrics.
 export function parseStream(text) {
   const m = {
@@ -352,7 +445,14 @@ export function parseStream(text) {
     skillCalls: [], // skill names passed to the Skill tool, in call order
     skillLoads: [], // the skillCalls whose result was not an error
     skillFiles: [], // `<skill>/SKILL.md` and `<skill>/sub-concepts/<x>.md` opened by Read, Grep or Bash (104)
+    models: [], // every model that answered: assistant messages (subagents too) and the result's modelUsage (107)
+    skillReadCalls: 0, // successful Read, Grep or Bash calls that name a skill file (107)
+    mcpCalls: [], // tools of the concept MCP server called, in call order, errors included (107)
+    mcpReads: [], // `<concept>/SKILL.md` and `<concept>/sub-concepts/<x>.md` the server returned (107)
+    mcpDenials: [], // server calls the permission layer refused
   };
+  // "<synthetic>" marks a message Claude Code wrote itself (an API error), not a model.
+  const sawModel = (x) => x && !x.startsWith("<") && !m.models.includes(x) && m.models.push(x);
   const idToTool = new Map();
   const seenMsg = new Set();
   let lastText = "";
@@ -371,9 +471,11 @@ export function parseStream(text) {
       m.isError = j.is_error ?? m.isError;
       if (typeof j.result === "string") m.answer = j.result;
       if (j.api_error_status === 429 || j.api_error === "usage_limit_reached") m.usageLimit = true;
+      Object.keys(j.modelUsage || {}).forEach(sawModel);
     }
     const msg = j.message;
     if (!msg) continue;
+    if (j.type === "assistant") sawModel(msg.model);
     if (j.type === "assistant" && msg.usage) {
       const k = msg.id || JSON.stringify(msg.usage);
       if (!seenMsg.has(k)) {
@@ -395,11 +497,16 @@ export function parseStream(text) {
           const s = skillArg(b);
           if (s) m.skillCalls.push(s);
         }
+        if (b.name.startsWith(MCP_PREFIX)) m.mcpCalls.push(b.name.slice(MCP_PREFIX.length));
       } else if (b.type === "tool_result") {
         const t = idToTool.get(b.tool_use_id);
         if (t && !b.is_error) {
           if (t.name === "Skill" && skillArg(t)) m.skillLoads.push(skillArg(t));
-          for (const file of skillFilesOf(t)) if (!m.skillFiles.includes(file)) m.skillFiles.push(file);
+          const files = skillFilesOf(t);
+          if (files.length) m.skillReadCalls++;
+          for (const file of files) if (!m.skillFiles.includes(file)) m.skillFiles.push(file);
+          const served = servedFile(t);
+          if (served && !m.mcpReads.includes(served)) m.mcpReads.push(served);
         }
         if (
           t &&
@@ -410,6 +517,12 @@ export function parseStream(text) {
           m.editDenials.push(
             `${t.name} ${String(t.input?.file_path || "").slice(-80)} -> ${textOf(b.content).replace(/\s+/g, " ").slice(0, 100)}`
           );
+        }
+        // Claude Code's refusal wording only: a sub-concept file may be named after permissions.
+        if (t?.name.startsWith(MCP_PREFIX) && b.is_error) {
+          const out = textOf(b.content);
+          if (/permission to use|has been denied|requested permissions/i.test(out))
+            m.mcpDenials.push(`${t.name} -> ${out.replace(/\s+/g, " ").slice(0, 100)}`);
         }
         if (!t || t.name !== "Bash") continue;
         const out = textOf(b.content);
@@ -445,7 +558,10 @@ const sameSkill = (x, s) => String(x) === s || String(x).endsWith(`:${s}`);
 // still list, so `noskills` proves it removed only the concept skills, not .claude/skills wholesale.
 // `hidden` (104) lists no concept skill either (`m.conceptSkills`, set by the runner, adds the nested
 // ones) and must not load one through the Skill tool; a refused call is not a load. `thin` must show
-// the marker command of the thinned workspace and every other arm must not.
+// the marker command of the thinned workspace and so must `mcp-thin`; no other arm may. `mcp` and
+// `mcp-thin` (107) are checked as `hidden` for the concept skills and must list every tool of the
+// concept server; no other arm may. That the files mcp-thin serves are the thin copies is checked on the
+// workspace before the run (servedThinProblems in mcp-skills.mjs).
 // An Edit/Write the permission layer refused always invalidates (see below).
 // `edit` (044 edit cases): a failing Bash call does not invalidate the run. Writing tests means
 // running them while they still fail, and a missing tool (no vitest, no ts-morph) is part of the
@@ -458,7 +574,17 @@ export function validity(arm, m, expectSkills = [], { keepSkills = [], edit = fa
   // A refused Edit/Write (e.g. a protected .claude/ path under dontAsk) means the arm could not do the
   // task at all: a harness problem, never a model result.
   for (const d of m.editDenials || []) p.push(`edit refused by the permission layer: ${d}`);
+  for (const d of m.mcpDenials || []) p.push(`server tool refused by the permission layer: ${d}`);
+  const shapeSet = SHAPE_SETS.find((set) => set.arms.includes(arm));
+  if (shapeSet?.checkModel) {
+    const want = shapeSet.model;
+    if (m.init && m.init.model !== want)
+      p.push(`init model is ${m.init.model ?? "missing"}, the ${arm} arm wants ${want}`);
+    const others = (m.models || []).filter((x) => x !== want);
+    if (others.length) p.push(`another model than ${want} answered in the ${arm} arm: ${others.join(", ")}`);
+  }
   arm = baseArm(arm);
+  const noConceptSkills = arm === "hidden" || isMcpBase(arm);
   const concepts = [...new Set([...expectSkills, ...(m.conceptSkills || [])])];
   if (!m.init) {
     p.push("no init event in transcript");
@@ -476,27 +602,35 @@ export function validity(arm, m, expectSkills = [], { keepSkills = [], edit = fa
     if (arm === "noskills") {
       const leaked = expectSkills.filter(listed);
       if (leaked.length) p.push(`init lists concept skill(s) in the noskills arm: ${leaked.join(", ")} (not stripped)`);
-    } else if (arm === "hidden") {
+    } else if (noConceptSkills) {
       // Exact names: a plugin or command `x:<name>` is not the hidden project skill.
       const own = [...names(m.init.skills), ...names(m.init.slash_commands)];
       const leaked = concepts.filter((s) => own.includes(s));
-      if (leaked.length) p.push(`init lists concept skill(s) in the hidden arm: ${leaked.join(", ")} (not hidden)`);
+      if (leaked.length) p.push(`init lists concept skill(s) in the ${arm} arm: ${leaked.join(", ")} (not hidden)`);
     } else {
       const missing = expectSkills.filter((s) => !listed(s));
       if (missing.length) p.push(`init does not load project skill(s): ${missing.join(", ")}`);
     }
-    if (arm === "thin" && !listed(THIN_MARKER))
-      p.push(`init does not list ${THIN_MARKER} in the thin arm: it has the full skills, not the thinned copies`);
-    if (arm !== "thin" && listed(THIN_MARKER))
+    if (hasThinText(arm) && !listed(THIN_MARKER))
+      p.push(`init does not list ${THIN_MARKER} in the ${arm} arm: it has the full skills, not the thinned copies`);
+    if (!hasThinText(arm) && listed(THIN_MARKER))
       p.push(`init lists ${THIN_MARKER} outside the thin arm (thinned skills leaked)`);
     if (SKILL_ARMS.has(arm)) {
       const gone = keepSkills.filter((s) => !listed(s));
       if (gone.length) p.push(`init does not list non-concept project skill(s) in the ${arm} arm: ${gone.join(", ")}`);
     }
+    const tools = names(m.init.tools);
+    if (isMcpBase(arm)) {
+      const gone = MCP_TOOL_NAMES.filter((t) => !tools.includes(t));
+      if (gone.length) p.push(`init does not list the server tool(s) in the ${arm} arm: ${gone.join(", ")}`);
+    } else if (tools.some((t) => String(t).startsWith(MCP_PREFIX))) {
+      p.push("init lists the concept MCP server's tools outside the mcp arm (config leak)");
+    }
     // Edit cases run under bypassPermissions, so any tool the session has is usable: it must have
     // only the allowed ones (else `--tools` was ignored and arms could differ in tools).
     if (edit && Array.isArray(m.init.tools)) {
       const allowed = new Set(`${ALLOWED_TOOLS},${EDIT_TOOLS}`.split(","));
+      if (isMcpBase(arm)) for (const t of MCP_TOOL_NAMES) allowed.add(t);
       const extra = m.init.tools.filter((t) => !allowed.has(t));
       if (extra.length) p.push(`init lists tools beyond the allowed set under bypassPermissions: ${extra.join(", ")}`);
     }
@@ -508,9 +642,9 @@ export function validity(arm, m, expectSkills = [], { keepSkills = [], edit = fa
     const called = [...new Set((m.skillCalls || []).filter((x) => expectSkills.some((s) => sameSkill(x, s))))];
     if (called.length) p.push(`Skill call to concept skill(s) in the noskills arm: ${called.join(", ")}`);
   }
-  if (arm === "hidden") {
+  if (noConceptSkills) {
     const loaded = [...new Set((m.skillLoads || []).filter((x) => concepts.some((s) => sameSkill(x, s))))];
-    if (loaded.length) p.push(`Skill tool loaded concept skill(s) in the hidden arm: ${loaded.join(", ")}`);
+    if (loaded.length) p.push(`Skill tool loaded concept skill(s) in the ${arm} arm: ${loaded.join(", ")}`);
   }
   if (m.isError) p.push("result event has is_error");
   if (m.cost == null) p.push("no result event (cost unknown)");
@@ -811,32 +945,24 @@ export function report(rows, meta) {
     }
   }
   L.push(...shapeSection(rows));
+  L.push(...mcpSection(rows));
   L.push(...editSection(rows));
   return L.join("\n") + "\n";
 }
 
-// The skills whose SKILL.md bench/thin-skills/ replaces: the treatment of ticket 104.
+// The skills whose SKILL.md bench/thin-skills/ replaces: the treatment of tickets 104 and 107.
 export const THINNED_SKILLS = ["installing-maestro", "maestro-architecture", "updating-maestro"];
 
-// The numbers of the pre-registered rule (docs/evals.md, "Ticket 104", "Decision rule").
-const SHAPE_RULE = {
-  runs: 8, // points are per-run means scaled to this many runs
-  minValid: 6, // per case, in the control and the thin arm
-  minCases: 2,
-  margin: 0.05, // of the counted cases' maximum, rounded down
-  caseMargin: 0.125, // of one case's maximum, rounded down
-  costRatio: 0.85,
-  cacheRatio: 0.8,
-};
 const EPS = 1e-9; // a difference or ratio exactly at a limit passes
 
 const openedThinned = (r) =>
   THINNED_SKILLS.some(
     (s) =>
-      (r.m.skillLoads || []).some((x) => sameSkill(x, s)) || (r.m.skillFiles || []).some((x) => x.startsWith(`${s}/`))
+      (r.m.skillLoads || []).some((x) => sameSkill(x, s)) ||
+      [...(r.m.skillFiles || []), ...(r.m.mcpReads || [])].some((x) => x.startsWith(`${s}/`))
   );
 
-// 104: applies the rule to the rows of the three shape arms; null when there is none. `cases` holds
+// Applies a set's rule to `other` against the full arm; null when the set has no rows. `cases` holds
 // each case's inputs and why it is left out, `points` / `cost` / `cacheCreate` the totals over the
 // counted cases by arm. verdict: "worth building", "not worth building" (`failed` names the half) or
 // "inconclusive".
@@ -847,32 +973,28 @@ const median = (values) => {
   return v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2;
 };
 
-export function shapeVerdict(rows) {
-  const R = SHAPE_RULE;
-  const [FULL, THIN, HIDDEN] = ["skills-full", "skills-thin", "skills-hidden"];
-  const shaped = rows.filter((r) => r.arm in SHAPE_ARMS);
+// `unfit(full, other)` (the valid rows of the two arms in a case) says why a case with enough runs is
+// still left out, or null.
+function compare(rows, set, other, unfit) {
+  const R = set.rule;
+  const [FULL, , HIDDEN] = set.arms;
+  const shaped = rows.filter((r) => set.arms.includes(r.arm));
   if (!shaped.length) return null;
   const by = sums(shaped, (r) => `${r.case}|${r.arm}`);
   const cases = [...new Set(shaped.map((r) => r.case))].map((id) => {
     const arm = (a) => by.get(`${id}|${a}`);
-    const mean = (of) =>
-      Object.fromEntries(Object.keys(SHAPE_ARMS).map((a) => [a, arm(a) ? of(arm(a)) / arm(a).n : null]));
+    const mean = (of) => Object.fromEntries(set.arms.map((a) => [a, arm(a) ? of(arm(a)) / arm(a).n : null]));
     const valid = (a) => shaped.filter((r) => r.case === id && r.arm === a && statusOf(r) === "valid");
-    const medians = (key) =>
-      Object.fromEntries(Object.keys(SHAPE_ARMS).map((a) => [a, median(valid(a).map((r) => r.m[key] || 0))]));
-    const control = valid(FULL);
-    const opened = control.filter(openedThinned).length;
-    const short = [FULL, THIN].filter((a) => (arm(a)?.n || 0) < R.minValid);
+    const medians = (key) => Object.fromEntries(set.arms.map((a) => [a, median(valid(a).map((r) => r.m[key] || 0))]));
+    const short = [FULL, other].filter((a) => (arm(a)?.n || 0) < R.minValid);
     const why = short.length
       ? `fewer than ${R.minValid} valid runs in ${short.join(" and ")}`
-      : opened * 2 < control.length
-        ? `a thinned skill was opened in ${opened} of ${control.length} ${FULL} runs, fewer than half`
-        : null;
+      : unfit(valid(FULL), valid(other));
     return {
       case: id,
       why,
       max: R.runs * shaped.find((r) => r.case === id).sc.of,
-      runs: Object.fromEntries(Object.keys(SHAPE_ARMS).map((a) => [a, arm(a)?.n || 0])), // valid runs
+      runs: Object.fromEntries(set.arms.map((a) => [a, arm(a)?.n || 0])), // valid runs
       points: mean((s) => R.runs * s.hits),
       // Medians: one cold prompt-cache write in a cell must not decide the saving.
       cost: medians("cost"),
@@ -884,7 +1006,7 @@ export function shapeVerdict(rows) {
 
   const total = (key) =>
     Object.fromEntries(
-      Object.keys(SHAPE_ARMS).map((a) => [
+      set.arms.map((a) => [
         a,
         counted.some((c) => c[key][a] == null) ? null : counted.reduce((n, c) => n + c[key][a], 0),
       ])
@@ -897,11 +1019,11 @@ export function shapeVerdict(rows) {
   const caseMargin = (c) => Math.floor(R.caseMargin * c.max + EPS);
   const failedCases = (a) => counted.filter((c) => c.points[FULL] - c.points[a] > caseMargin(c) + EPS);
   const within = (a) => points[FULL] - points[a] <= margin + EPS && !failedCases(a).length;
-  const ratio = (t) => (t[FULL] ? t[THIN] / t[FULL] : null);
+  const ratio = (t) => (t[FULL] ? t[other] / t[FULL] : null);
   const atMost = (x, limit) => x != null && x <= limit + EPS;
   const costRatio = ratio(cost);
   const cacheRatio = ratio(cacheCreate);
-  const keeps = within(THIN);
+  const keeps = within(other);
   const saves = atMost(costRatio, R.costRatio) || (atMost(cacheRatio, R.cacheRatio) && atMost(costRatio, 1));
   // The reference arm is judged only when it has enough runs on every counted case.
   const hiddenJudged = counted.every((c) => (c.runs[HIDDEN] || 0) >= R.minValid);
@@ -914,7 +1036,7 @@ export function shapeVerdict(rows) {
     max,
     margin,
     caseMargin: Object.fromEntries(counted.map((c) => [c.case, caseMargin(c)])),
-    failedCases: failedCases(THIN).map((c) => c.case),
+    failedCases: failedCases(other).map((c) => c.case),
     costRatio,
     cacheRatio,
     keeps,
@@ -924,61 +1046,145 @@ export function shapeVerdict(rows) {
   };
 }
 
-function verdictSection(v) {
-  const arms = Object.keys(SHAPE_ARMS);
+// Thin against full: a case also needs the control to have opened a thinned skill in half its runs.
+export function shapeVerdict(rows, set = SHAPE_SETS[0]) {
+  const [FULL, THIN] = set.arms;
+  return compare(rows, set, THIN, (full) => {
+    const opened = full.filter(openedThinned).length;
+    return opened * 2 < full.length
+      ? `a thinned skill was opened in ${opened} of ${full.length} ${FULL} runs, fewer than half`
+      : null;
+  });
+}
+
+// MCP against full (107), null without mcp rows: a case where fewer than half of the valid mcp runs
+// called a server tool says nothing about reading the skills through the server, and is left out.
+function serverVerdict(rows, set, arm) {
+  if (!arm || !rows.some((r) => r.arm === arm)) return null;
+  return compare(rows, set, arm, (_, served) => {
+    const called = served.filter((r) => (r.m.mcpCalls || []).length).length;
+    return called * 2 < served.length
+      ? `a server tool was called in ${called} of ${served.length} ${arm} runs, fewer than half`
+      : null;
+  });
+}
+export const mcpVerdict = (rows, set = SHAPE_SETS[1]) => serverVerdict(rows, set, set.arms[3]);
+// MCP thin against full (107, amendment 1): the same rule with the amended number of valid runs.
+export const mcpThinVerdict = (rows, set = SHAPE_SETS[1]) =>
+  serverVerdict(rows, { ...set, rule: set.amendedRule || set.rule }, set.arms[4]);
+
+// `other` is the arm judged against the full one; `name` is what the text calls it.
+function verdictSection(v, set, { other, name, title }) {
+  const { rule } = set;
+  const [FULL, , HIDDEN] = set.arms;
+  const MCP = set.arms[3];
+  const thin = other === set.arms[1];
+  // 104 prints its three arms; 107 prints the arms of this comparison, and hidden when it ran.
+  const hiddenRan = v.cases.some((c) => c.runs[HIDDEN]);
+  const arms = !MCP ? set.arms : [FULL, other, ...(thin && hiddenRan ? [HIDDEN] : [])];
   const pts = (x) => (x == null ? "n/a" : f(x, Number.isInteger(x) ? 0 : 2));
-  const L = ["", "## Ticket 104 verdict (decision rule in docs/evals.md)", ""];
+  const L = ["", `## Ticket ${set.ticket} ${title} (decision rule in docs/evals.md)`, ""];
   L.push(
-    `| case | counted | ${arms.map((a) => `${a} points`).join(" | ")} | max (8 runs) | thin under full | case margin |`,
-    "|---|---|---|---|---|---|---|---|"
+    `| case | counted | ${arms.map((a) => `${a} points`).join(" | ")} | max (${rule.runs} runs) | ${name} under full | case margin |`,
+    `|${"---|".repeat(arms.length + 5)}`
   );
-  const under = (p) =>
-    p["skills-full"] == null || p["skills-thin"] == null ? null : p["skills-full"] - p["skills-thin"];
+  const under = (p) => (p[FULL] == null || p[other] == null ? null : p[FULL] - p[other]);
   for (const c of v.cases)
     L.push(
       `| ${c.case} | ${c.why ? `no: ${c.why}` : "yes"} | ${arms.map((a) => pts(c.points[a])).join(" | ")} | ${c.max} | ${pts(under(c.points))} | ${v.caseMargin?.[c.case] ?? "-"} |`
     );
   if (v.keeps == null) {
-    L.push("", `**Verdict: inconclusive** (${v.counted} case(s) counted, at least ${SHAPE_RULE.minCases} needed).`);
+    L.push("", `**Verdict: inconclusive** (${v.counted} case(s) counted, at least ${rule.minCases} needed).`);
     return L;
   }
   L.push(
     `| all counted | ${v.counted} cases | ${arms.map((a) => pts(v.points[a])).join(" | ")} | ${v.max} | ${pts(under(v.points))} | ${v.margin} |`,
     "",
-    `- Pass rate: thin keeps it: **${v.keeps ? "yes" : "no"}** (overall margin ${v.margin} of ${v.max}; cases over their margin: ${v.failedCases.join(", ") || "none"}).`,
-    `- Cost, per-cell medians summed over counted cases: thin $${f(v.cost["skills-thin"], 4)}, full $${f(v.cost["skills-full"], 4)}, ratio ${f(v.costRatio, 3)} (limit ${SHAPE_RULE.costRatio}).`,
-    `- Cache create, same totals: thin ${f(v.cacheCreate["skills-thin"])}, full ${f(v.cacheCreate["skills-full"])}, ratio ${f(v.cacheRatio, 3)} (limit ${SHAPE_RULE.cacheRatio}, with cost not above full).`,
-    v.hiddenWithin == null
-      ? "- skills-hidden: not judged (fewer than 6 valid runs on a counted case)."
-      : v.hiddenWithin
-        ? "- skills-hidden is also within both pass margins: the skills did not add points on these cases, so a kept pass rate does not show that the map carries what is needed."
-        : "- skills-hidden is not within both pass margins of skills-full.",
+    `- Pass rate: ${name} keeps it: **${v.keeps ? "yes" : "no"}** (overall margin ${v.margin} of ${v.max}; cases over their margin: ${v.failedCases.join(", ") || "none"}).`,
+    `- Cost, per-cell medians summed over counted cases: ${name} $${f(v.cost[other], 4)}, full $${f(v.cost[FULL], 4)}, ratio ${f(v.costRatio, 3)} (limit ${rule.costRatio}).`,
+    `- Cache create, same totals: ${name} ${f(v.cacheCreate[other])}, full ${f(v.cacheCreate[FULL])}, ratio ${f(v.cacheRatio, 3)} (limit ${rule.cacheRatio}, with cost not above full).`,
+    ...(thin ? [hiddenLine(v, set, hiddenRan)] : []),
     "",
     `**Verdict: ${v.verdict}**${v.failed ? ` (failed: ${v.failed})` : ""}.`
   );
   return L;
 }
 
-// 104: per case, what each skill shape cost and scored, in how many runs a thinned skill (or one of its
-// files) was opened at all, and the rule's verdict.
+function hiddenLine(v, set, ran) {
+  const [FULL, , HIDDEN] = set.arms;
+  if (v.hiddenWithin == null) {
+    const none =
+      set.arms[3] && !ran ? " Not run: nothing here shows whether the concept skills add points on these cases." : "";
+    return `- ${HIDDEN}: not judged (fewer than ${set.rule.minValid} valid runs on a counted case).${none}`;
+  }
+  return v.hiddenWithin
+    ? `- ${HIDDEN} is also within both pass margins: the skills did not add points on these cases, so a kept pass rate does not show that the map carries what is needed.`
+    : `- ${HIDDEN} is not within both pass margins of ${FULL}.`;
+}
+
+// Per shape set with rows: per case, what each skill shape cost and scored, in how many runs a thinned
+// skill (or one of its files) was opened at all, and the rule's verdict.
 export function shapeSection(rows) {
-  const v = shapeVerdict(rows);
-  if (!v) return [];
-  const L = ["", "## Skill shape per case (104, valid runs only)", ""];
+  return SHAPE_SETS.flatMap((set) => {
+    const v = shapeVerdict(rows, set);
+    if (!v) return [];
+    const L = ["", `## Skill shape per case (${set.ticket}, valid runs only)`, ""];
+    L.push(
+      `| case | arm | valid runs | median cost $ per run | median cache create per run | mean cache read per run | pass | pass points (of ${set.rule.runs} runs) | runs opening a thinned skill |`,
+      "|---|---|---|---|---|---|---|---|---|"
+    );
+    for (const c of v.cases)
+      for (const a of set.arms) {
+        const rs = rows.filter((r) => r.case === c.case && r.arm === a && statusOf(r) === "valid");
+        const s = sums(rs, () => a).get(a);
+        if (!s) continue;
+        L.push(
+          `| ${c.case} | ${a} | ${s.n} | ${f(c.cost[a], 4)} | ${f(c.cacheCreate[a])} | ${f(s.cacheRead / s.n)} | ${s.hits}/${s.of} | ${f(c.points[a], 2)} / ${c.max} | ${rs.filter(openedThinned).length}/${s.n} |`
+        );
+      }
+    const mcp = mcpVerdict(rows, set);
+    const mcpThin = mcpThinVerdict(rows, set);
+    // The amended 107 run has no thin arm: no empty thin verdict next to the mcp-thin one.
+    const noThin = mcpThin && !rows.some((r) => r.arm === set.arms[1]);
+    return [
+      ...L,
+      ...(noThin ? [] : verdictSection(v, set, { other: set.arms[1], name: "thin", title: "verdict" })),
+      ...(mcp ? verdictSection(mcp, set, { other: set.arms[3], name: "mcp", title: "MCP verdict" }) : []),
+      ...(mcpThin
+        ? verdictSection(mcpThin, set, { other: set.arms[4], name: "mcp-thin", title: "MCP thin verdict" })
+        : []),
+    ];
+  });
+}
+
+// 107: what an mcp arm did with its server, and how often it read the skill files directly instead
+// (or as well: an edit of a SKILL.md needs a Read first).
+export function mcpSection(rows) {
+  const mcp = rows.filter((r) => isMcpBase(baseArm(r.arm)));
+  if (!mcp.length) return [];
+  const tally = (names) =>
+    MCP_TOOLS.map((t) => [t, names.filter((x) => x === t).length])
+      .filter(([, n]) => n)
+      .map(([t, n]) => `${t} ${n}`)
+      .join(", ") || "-";
+  const L = ["", "## MCP arm: server calls and direct skill-file reads (107)", ""];
   L.push(
-    "| case | arm | valid runs | median cost $ per run | median cache create per run | mean cache read per run | pass | pass points (of 8 runs) | runs opening a thinned skill |",
+    "| case | arm | run | valid | server calls | by tool | files read through the server | direct skill-file read calls | skill files read directly |",
     "|---|---|---|---|---|---|---|---|---|"
   );
-  for (const c of v.cases)
-    for (const a of Object.keys(SHAPE_ARMS)) {
-      const rs = rows.filter((r) => r.case === c.case && r.arm === a && statusOf(r) === "valid");
-      const s = sums(rs, () => a).get(a);
-      if (!s) continue;
-      L.push(
-        `| ${c.case} | ${a} | ${s.n} | ${f(c.cost[a], 4)} | ${f(c.cacheCreate[a])} | ${f(s.cacheRead / s.n)} | ${s.hits}/${s.of} | ${f(c.points[a], 2)} / ${c.max} | ${rs.filter(openedThinned).length}/${s.n} |`
-      );
-    }
-  return [...L, ...verdictSection(v)];
+  for (const r of mcp) {
+    const m = r.m;
+    L.push(
+      `| ${r.case} | ${r.arm} | ${r.run} | ${STATUS_CELL[statusOf(r)]} | ${(m.mcpCalls || []).length} | ${tally(m.mcpCalls || [])} | ${(m.mcpReads || []).join(" ") || "-"} | ${m.skillReadCalls || 0} | ${(m.skillFiles || []).join(" ") || "-"} |`
+    );
+  }
+  const valid = mcp.filter((r) => statusOf(r) === "valid");
+  const sum = (of) => valid.reduce((n, r) => n + of(r.m), 0);
+  L.push(
+    "",
+    `Valid runs: ${valid.length}; with a server call: ${valid.filter((r) => (r.m.mcpCalls || []).length).length}; server calls: ${sum((m) => (m.mcpCalls || []).length)}; direct skill-file read calls: ${sum((m) => m.skillReadCalls || 0)} (in ${valid.filter((r) => r.m.skillReadCalls).length} runs).`
+  );
+  return L;
 }
 
 // 044: what each edit run left behind (the score column above is its grade), its Edit/Write calls,

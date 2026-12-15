@@ -1954,7 +1954,7 @@ test("MODEL_ARMS: every entry has a nograph/graph base and its own model; --mode
 
 test("claudeArgs: every arm under one --model, with and without the edit options", () => {
   const val = (a, flag) => a[a.indexOf(flag) + 1];
-  const o = { model: "claude-opus-5-5", runBudget: 0.75, pluginDir: "/repo/plugin" };
+  const o = { model: "claude-opus-5-5", runBudget: 0.75, pluginDir: "/repo/plugin", ws: "/w" };
   for (const arm of ARMS) {
     const a = claudeArgs(arm, "q", o);
     assert.equal(val(a, FLAGS.model), modelFor(arm, o.model), `${arm}: model`);
@@ -1977,7 +1977,7 @@ test("claudeArgs: every arm under one --model, with and without the edit options
   assert.equal(val(s, FLAGS.print), "the handoff");
   assert.equal(val(s, FLAGS.model), "claude-sonnet-5-5");
   // the options object is not mutated (run.mjs reuses it across arms)
-  assert.deepEqual(o, { model: "claude-opus-5-5", runBudget: 0.75, pluginDir: "/repo/plugin" });
+  assert.deepEqual(o, { model: "claude-opus-5-5", runBudget: 0.75, pluginDir: "/repo/plugin", ws: "/w" });
 });
 
 test("parseStream: edit denials only from Edit/Write errors; Bash permission errors are Bash exits; exits are 60-char, whitespace-collapsed", () => {
