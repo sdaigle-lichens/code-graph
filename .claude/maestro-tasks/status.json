@@ -731,7 +731,7 @@
     }
   },
   "105-keep-concept-skill-skill-md-files-to-a-3-000-token-map-that-stays-searchable-with-its-sub-concepts.md": {
-    "status": "blocked",
+    "status": "ready",
     "blockedBy": [
       "104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md",
       "106-keep-concept-skill-descriptions-at-300-characters-or-less.md",
@@ -755,7 +755,11 @@
       "104-measure-whether-thin-concept-skills-keep-haiku-s-pass-rate-at-a-lower-cost-than-full-ones.md"
     ],
     "epic": "haiku-subagents-with-graph",
-    "unmerged": true
+    "landing": {
+      "result": "merged",
+      "sha": "ac8f62944b7783334c33508692857fc4f60b179c",
+      "at": "2026-12-15T02:07:33.942Z"
+    }
   },
   "108-bring-the-scribe-skill-md-back-under-its-9-kb-limit.md": {
     "status": "done",
