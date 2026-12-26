@@ -84,6 +84,7 @@ describe("checkConceptSkills", () => {
       docsOnly: [],
       badStamps: [],
       longDescriptions: [],
+      oversized: [],
     });
   });
 

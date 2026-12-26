@@ -18,8 +18,10 @@ import {
   nextVersion,
   planStamp,
   resolveSkillPath,
+  type MetadataPlan,
   type StampPlan,
 } from "./concept-skills.js";
+import { describeOversized, planCleanedSize } from "./skill-size.js";
 import { formatUnextracted } from "../scribe/unextracted.js";
 import {
   blindStampWarning,
@@ -387,10 +389,37 @@ export function registerSkillsCommands(program: Command): void {
     });
 
   skills
+    .command("cleaned <skill>")
+    .description(
+      "record a concept skill's current size as its size after a cleanup (metadata cleaned-size, cleaned-sub-size); " +
+        "version and last-update are untouched"
+    )
+    .option(rootOption, rootHelp)
+    .action(async (target: string, opts: RootOpts) => {
+      const projectRoot = resolveProjectRoot(opts.root);
+      const skill = await findConceptSkill(projectRoot, target);
+      if (!skill) die(`no concept skill "${target}" found under ${projectRoot}`);
+      let plan: MetadataPlan;
+      try {
+        plan = planCleanedSize(skill.skillPath);
+        if (plan.changed) writeFileSync(skill.skillPath, plan.content);
+      } catch (err) {
+        if (!isWriteBlocked(err)) die((err as Error).message);
+        out(`size computed, not written: ${skill.skillPath}`);
+        out(`reason: ${err.message}`);
+        out("set exactly these lines in its metadata block:");
+        for (const l of plan!.lines) out(l);
+        process.exit(EXIT_STAMP_NOT_WRITTEN);
+      }
+      json({ recorded: skill.skillPath, written: plan.changed });
+    });
+
+  skills
     .command("check")
     .description(
       "concepts without a SKILL.md, path mismatches, unmarked skills, docs-only skills, stamps whose " +
-        `last-update names no commit, and descriptions over ${MAX_DESCRIPTION_LENGTH} characters (warning)`
+        `last-update names no commit, and as warnings: descriptions over ${MAX_DESCRIPTION_LENGTH} characters ` +
+        "and skills due for a cleanup"
     )
     .option("--json", "machine-readable output")
     .option("--strict", "exit 1 when a concept is missing its skill, has a path mismatch or a bad stamp")
@@ -412,7 +441,12 @@ export function registerSkillsCommands(program: Command): void {
           const key = b.concept === null ? "the repo-level skills.last_update" : "its last-update";
           out(`  bad-stamp ${b.concept ?? "(repo-level)"}: ${b.path}: ${key} ${what} (${b.reason})`);
         }
-        for (const d of report.docsOnly) out(`  docs-only ${d.id}: ${d.path}`);
+        for (const d of report.docsOnly) {
+          out(`  docs-only ${d.id}: ${d.path} is not in scribe.config.json, so no unattended run updates or cleans it`);
+        }
+        for (const o of report.oversized) {
+          out(`  oversized ${o.concept}: ${o.path}: ${o.parts.map(describeOversized).join("; ")} (warning)`);
+        }
         for (const l of report.longDescriptions) {
           out(
             `  long-description ${l.concept}: ${l.path}: description is ${l.length} characters, ` +

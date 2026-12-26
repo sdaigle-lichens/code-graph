@@ -54,6 +54,7 @@ import {
 } from "./update-staging.js";
 import {
   AUTO_COMMIT_ENV,
+  CLEANUP_SUBJECT,
   COMMIT_SUBJECT,
   commitRun,
   restoreFailedArtifacts,
@@ -66,7 +67,8 @@ import {
   type RunSnapshot,
 } from "./update-commit.js";
 import { ensureStateIgnore, STATE_IGNORE_FILE, trackedStateFiles, untrackCommand } from "./state-ignore.js";
-import { takeLoginNotice, takeUntrackNotice } from "./hook-notice.js";
+import { takeLoginNotice, takeUndeclaredNotice, takeUntrackNotice } from "./hook-notice.js";
+import { type CleanupResult, type CleanupSession, dueCleanups, runCleanup } from "./update-cleanup.js";
 import { AST_STAGING_ENV } from "./ast-path.js";
 import { UNATTENDED_ROOT_ENV } from "./unattended-guard.js";
 import {
@@ -228,17 +230,20 @@ function cliRules(cliScript: string): string[] {
  * path stays refused. No bare `node` rule, so no `node -e`. File edits are limited to
  * `writable.stagingDir` (the staged SKILL.md files, the manifest, enrichment partials) and the
  * project's `scribe.config.json` (a concept the run adds), as absolute `Edit(//...)` rules, which also
- * cover the Write tool. Without `writable` no file may be edited.
+ * cover the Write tool. Without `writable` no file may be edited; without its `configRoot` (a cleanup
+ * session) the config may not.
  */
 export function unattendedAllowedTools(
   cliScript: string,
-  writable?: { stagingDir: string; configRoot: string }
+  writable?: { stagingDir: string; configRoot?: string }
 ): string[] {
   // An absolute path starts with "/", so "/" + path is the documented `//` absolute form.
   const editRules = writable
     ? [
         ...bothPaths(writable.stagingDir).map((d) => `Edit(/${d}/**)`),
-        ...bothPaths(join(writable.configRoot, "scribe.config.json")).map((f) => `Edit(/${f})`),
+        ...(writable.configRoot
+          ? bothPaths(join(writable.configRoot, "scribe.config.json")).map((f) => `Edit(/${f})`)
+          : []),
       ]
     : [];
   return [
@@ -286,6 +291,10 @@ export type UpdateState = {
   announced?: boolean;
   /** Hook runs: the run was skipped, not incomplete: `claude -p` reported that it is not logged in. */
   skipped?: "not-logged-in";
+  /** Hook runs: no concept was behind HEAD, the run only cleans up one skill (`cleanup-run.ts`). */
+  cleanupOnly?: true;
+  /** Hook runs: what the run's skill cleanup did, one sentence for the hook's message. */
+  cleanup?: string;
 };
 
 /** The hook's one line for a skipped run: the cause and the three fixes. */
@@ -313,10 +322,16 @@ export type UpdateLaunch = {
   lockToken: string;
   concepts: string[];
   cliScript: string;
+  /** Start `runCleanupOnly` instead of the update run. */
+  cleanupOnly?: true;
 };
 
 export type UpdateTrigger = {
   started: boolean;
+  /** The started run only cleans up a skill (`concepts[0]`). */
+  cleanupOnly?: true;
+  /** Concept skills scribe.config.json does not declare: no run ever updates them. Each is told once. */
+  undeclared?: { id: string; path: string }[];
   /** A local install (task 092): the started run commits nothing. */
   local?: true;
   /** Why nothing started (silent for the hook). */
@@ -325,7 +340,10 @@ export type UpdateTrigger = {
   /** Relative to the project root. */
   reportPath?: string;
   /** A hook-started run that finished since the last stop, announced once. */
-  finished?: { exitCode: number | null; reportPath: string; complete?: boolean; commit?: string; uncommitted?: string };
+  finished?: { exitCode: number | null; reportPath: string } & Pick<
+    UpdateState,
+    "complete" | "commit" | "uncommitted" | "cleanup" | "cleanupOnly"
+  >;
   /** A hook-started run that was skipped (claude not logged in), told once per HEAD. */
   skipped?: "not-logged-in";
   /** Git tracks state files: the command (and where to run it) that untracks them. Told once per HEAD. */
@@ -415,6 +433,7 @@ export function claimUpdateRun(
     now: number;
     interval: number;
     keepLock: boolean;
+    cleanupOnly?: true;
   }
 ): ClaimResult {
   mkdirSync(stateDir, { recursive: true });
@@ -433,6 +452,7 @@ export function claimUpdateRun(
       startedAt: o.now,
       by: o.by,
       concepts: o.concepts,
+      ...(o.cleanupOnly ? { cleanupOnly: true as const } : {}),
     };
     writeUpdateState(stateDir, state);
     if (!o.keepLock) releaseLock(lockPath, token);
@@ -451,7 +471,8 @@ export function finishUpdateRun(
   complete?: boolean,
   refused?: string,
   commit?: CommitOutcome,
-  skipped?: UpdateState["skipped"]
+  skipped?: UpdateState["skipped"],
+  cleanup?: string
 ): boolean {
   const state = readUpdateState(stateDir);
   if (!state || state.finishedAt !== undefined) return false;
@@ -462,6 +483,7 @@ export function finishUpdateRun(
     ...(skipped ? { skipped } : {}),
     ...(complete !== undefined ? { complete } : {}),
     ...(refused ? { refused } : {}),
+    ...(cleanup ? { cleanup } : {}),
     ...(commit ? ("sha" in commit ? { commit: commit.sha } : { uncommitted: commit.reason }) : {}),
   });
   return true;
@@ -536,7 +558,7 @@ export async function conceptsBehindHead(root: string): Promise<string[]> {
   const behind = report.concepts
     .filter((c) => c.concept !== null && ((c.commitsSince ?? 0) > 0 || badStamp(c)))
     .map((c) => c.concept as string);
-  const own = await behindOnlyBySubject(root, behind, [COMMIT_SUBJECT, REFRESH_SUBJECT]);
+  const own = await behindOnlyBySubject(root, behind, [COMMIT_SUBJECT, REFRESH_SUBJECT, CLEANUP_SUBJECT]);
   return behind.filter((c) => !own.has(c));
 }
 
@@ -566,6 +588,7 @@ export function spawnDetachedRunner(launch: UpdateLaunch): void {
     "--run-update",
     launch.lockToken,
     ...(launch.concepts.length > 0 ? ["--concepts", launch.concepts.join(",")] : []),
+    ...(launch.cleanupOnly ? ["--cleanup-only"] : []),
   ];
   const child = spawn(process.execPath, args, {
     cwd: launch.root,
@@ -603,6 +626,8 @@ function takeFinishedAnnouncement(
         ...(fresh.complete !== undefined ? { complete: fresh.complete } : {}),
         ...(fresh.commit ? { commit: fresh.commit } : {}),
         ...(fresh.uncommitted ? { uncommitted: fresh.uncommitted } : {}),
+        ...(fresh.cleanup ? { cleanup: fresh.cleanup } : {}),
+        ...(fresh.cleanupOnly ? { cleanupOnly: true as const } : {}),
       },
     };
   } finally {
@@ -610,10 +635,28 @@ function takeFinishedAnnouncement(
   }
 }
 
+/** `undeclaredSkills`, or [] when the skills cannot be read: neither the hook nor a report is lost to it. */
+async function undeclaredIn(root: string): Promise<{ id: string; path: string }[]> {
+  try {
+    const { undeclaredSkills } = await import("../skills/report.js");
+    return await undeclaredSkills(root);
+  } catch {
+    return [];
+  }
+}
+
+/** The report's line naming the concept skills scribe.config.json does not declare, or none. */
+export async function undeclaredReportLines(root: string): Promise<string[]> {
+  const skills = await undeclaredIn(root);
+  return skills.length > 0
+    ? [`- never updated or cleaned up (not declared in scribe.config.json): ${skills.map((s) => s.path).join(", ")}`]
+    : [];
+}
+
 /**
- * The hook trigger. When some concept skill is behind HEAD, no run is unfinished or within the
- * interval, the lock is free and a `claude` CLI exists, claims a run (keeping the lock) and hands it to
- * `deps.spawn`. Never throws for an expected condition; every refusal is a `reason`.
+ * The hook trigger. When some concept skill is behind HEAD, or none is but one is due for a cleanup, no
+ * run is unfinished or within the interval, the lock is free and a `claude` CLI exists, claims a run
+ * (keeping the lock) and hands it to `deps.spawn`. Never throws for an expected condition; every refusal is a `reason`.
  */
 export async function maybeStartUpdate(cwd: string, deps: TriggerDeps = {}): Promise<UpdateTrigger> {
   const env = deps.env ?? process.env;
@@ -644,9 +687,14 @@ export async function maybeStartUpdate(cwd: string, deps: TriggerDeps = {}): Pro
     stateDirs(root, stateDir),
     basename(dbPathFor(config))
   );
+  const undeclared =
+    (deps.noticesAllowed ?? true)
+      ? takeUndeclaredNotice(await undeclaredIn(root), stateDir, basename(dbPathFor(config)))
+      : [];
   const extra = {
     ...(finished ? { finished } : {}),
     ...(skipped ? { skipped } : {}),
+    ...(undeclared.length > 0 ? { undeclared } : {}),
     ...(command ? { untrack: { command, root } } : {}),
   };
 
@@ -660,28 +708,32 @@ export async function maybeStartUpdate(cwd: string, deps: TriggerDeps = {}): Pro
   const head = await (deps.head ?? gitHead)(root);
   if (!head) return none("not a git repository", extra);
   const headFile = join(stateDir, UPDATE_HEAD_FILE);
-  if (existsSync(headFile) && readFileSync(headFile, "utf-8").trim() === head) {
-    return none("no concept behind HEAD", extra);
-  }
-  const behind = await (deps.behind ?? conceptsBehindHead)(root);
-  if (behind.length === 0) {
-    if (existsSync(stateDir)) {
+  const knownCurrent = existsSync(headFile) && readFileSync(headFile, "utf-8").trim() === head;
+  let concepts = knownCurrent ? [] : await (deps.behind ?? conceptsBehindHead)(root);
+  let mode: { cleanupOnly?: true } = {};
+  if (concepts.length === 0) {
+    if (!knownCurrent && existsSync(stateDir)) {
       ensureStateIgnore(stateDir);
       writeFileSync(headFile, head + "\n");
     }
-    return none("no concept behind HEAD", extra);
+    // Nothing to update: a skill that has grown too long is cleaned up instead, one per run.
+    const next = (await dueCleanups(config, stateDir, env, now)).due[0];
+    if (!next) return none("no concept behind HEAD", extra);
+    concepts = [next.concept];
+    mode = { cleanupOnly: true };
   }
   if (!(deps.claudeAvailable ?? (() => onPath("claude", env)))()) return none("no claude CLI on PATH", extra);
 
-  const claim = claimUpdateRun(stateDir, { by: "hook", concepts: behind, now, interval, keepLock: true });
+  const claim = claimUpdateRun(stateDir, { by: "hook", concepts, now, interval, keepLock: true, ...mode });
   if (!claim.claimed) return none(claim.reason, extra);
   try {
     (deps.spawn ?? spawnDetachedRunner)({
       root,
       stateDir,
       lockToken: claim.token,
-      concepts: behind,
+      concepts,
       cliScript: deps.cliScript ?? process.argv[1] ?? "",
+      ...mode,
     });
   } catch (err) {
     finishUpdateRun(stateDir, null, now);
@@ -690,7 +742,8 @@ export async function maybeStartUpdate(cwd: string, deps: TriggerDeps = {}): Pro
   }
   return {
     started: true,
-    concepts: behind,
+    ...mode,
+    concepts,
     reportPath: relative(root, join(stateDir, UPDATE_REPORT_FILE)),
     ...(readInstallMode(root) === "local" ? { local: true as const } : {}),
     ...extra,
@@ -700,8 +753,13 @@ export async function maybeStartUpdate(cwd: string, deps: TriggerDeps = {}): Pro
 /** The hook's line(s) for the trigger, or null (a refusal is silent). */
 export function updateHookMessage(t: UpdateTrigger, env: NodeJS.ProcessEnv = process.env): string | null {
   const lines: string[] = [];
-  if (t.finished) {
-    const { commit, uncommitted } = t.finished;
+  if (t.finished?.cleanupOnly) {
+    lines.push(
+      `code-graph: the unattended skill cleanup finished. ` +
+        `${t.finished.cleanup ?? "Nothing was changed."} Report in ${t.finished.reportPath}.`
+    );
+  } else if (t.finished) {
+    const { commit, uncommitted, cleanup } = t.finished;
     const result = commit
       ? `Its changes are committed as ${commit}.`
       : uncommitted === LOCAL_NO_COMMIT_REASON
@@ -712,11 +770,18 @@ export function updateHookMessage(t: UpdateTrigger, env: NodeJS.ProcessEnv = pro
     lines.push(
       `code-graph: the unattended update-concept-skills run finished (exit ${t.finished.exitCode ?? "unknown"}` +
         `${t.finished.complete === false ? ", incomplete: some concept skills were not updated" : ""}); ` +
-        `report in ${t.finished.reportPath}. ${result}`
+        `report in ${t.finished.reportPath}. ${result}${cleanup ? ` ${cleanup}` : ""}`
     );
   }
   if (t.skipped) lines.push(NOT_LOGGED_IN_LINE);
-  if (t.started) {
+  if (t.started && t.cleanupOnly) {
+    lines.push(
+      `code-graph: the ${t.concepts.join(", ")} concept skill has grown too long; started an unattended cleanup ` +
+        `of it in the background. It is committed on its own when it ends (undo it with git revert); ` +
+        `report in ${t.reportPath}. Model: ${updateModelLabel(env)}; "skills": { "cleanup": false } in ` +
+        `scribe.config.json turns cleanups off.`
+    );
+  } else if (t.started) {
     lines.push(
       `code-graph: ${t.concepts.length} concept skill(s) behind HEAD (${t.concepts.join(", ")}); ` +
         `started an unattended update-concept-skills run in the background. ` +
@@ -725,6 +790,13 @@ export function updateHookMessage(t: UpdateTrigger, env: NodeJS.ProcessEnv = pro
           : `The run commits the files of the concepts it finishes (${AUTO_COMMIT_ENV}=0 leaves them uncommitted); `) +
         `report in ${t.reportPath} when it ends. ` +
         `Model: ${updateModelLabel(env)}; ${AUTO_UPDATE_OFF_HINT}.`
+    );
+  }
+  if (t.undeclared && t.undeclared.length > 0) {
+    lines.push(
+      `code-graph: ${t.undeclared.length} concept skill(s) not declared in scribe.config.json, so never updated or ` +
+        `cleaned up: ${t.undeclared.map((s) => s.path).join(", ")}. Declare each with /code-graph:add-concept, ` +
+        `or leave it out on purpose (this is said once per skill).`
     );
   }
   if (t.untrack) {
@@ -796,12 +868,75 @@ const runClaude: ClaudeRun = (args, o) =>
  * The runner's failure line for an error it could not report in the report file: a refused write
  * (EPERM, EROFS, EACCES) names its path and says the hook runner was sandboxed.
  */
-function refusedText(err: unknown, fallbackPath: string): string {
+export function refusedText(err: unknown, fallbackPath: string): string {
   const e = err as NodeJS.ErrnoException;
   if (isWriteBlocked(err)) {
     return `${e.code ?? "EPERM"} on ${e.path ?? fallbackPath}: the hook runner was sandboxed (or the tree is read-only)`;
   }
   return e?.message ?? String(err);
+}
+
+/** Keeps the runner's lock fresh until the returned function is called. */
+export function startHeartbeat(lockPath: string, lockToken: string): () => void {
+  const heartbeat = setInterval(() => {
+    try {
+      if (parseLock(readFileSync(lockPath, "utf-8")).token === lockToken) {
+        const t = new Date();
+        utimesSync(lockPath, t, t);
+      }
+    } catch {
+      // lock gone or replaced: nothing to keep alive
+    }
+  }, HEARTBEAT_MS);
+  return () => clearInterval(heartbeat);
+}
+
+/** The flags of every headless session, after its prompt. */
+function sessionFlags(env: NodeJS.ProcessEnv, allowedTools: string[]): string[] {
+  return [
+    "--permission-mode",
+    UNATTENDED_PERMISSION_MODE,
+    ...(env[MODEL_ENV] ? ["--model", env[MODEL_ENV] as string] : []),
+    ...(env[PLUGIN_DIR_ENV] ? ["--plugin-dir", env[PLUGIN_DIR_ENV] as string] : []),
+    "--allowedTools",
+    ...allowedTools,
+  ];
+}
+
+/**
+ * The run's skill cleanup (`runCleanup`) with a real headless session, which gets no code-graph command and
+ * may edit only the staged copy. `exclude`: concepts that must keep their SKILL.md as it is.
+ */
+export function cleanupStep(o: {
+  root: string;
+  stateDir: string;
+  env: NodeJS.ProcessEnv;
+  cliScript: string;
+  claude?: ClaudeRun | undefined;
+  cli?: CliRun | undefined;
+  exclude?: string[];
+}): Promise<CleanupResult> {
+  const config = tryLoadConfig(o.root);
+  if (!config) return Promise.resolve({ status: "none", summary: "", lines: [], exitCode: null });
+  const env = { ...o.env, [UNATTENDED_ENV]: "1", [UNATTENDED_ROOT_ENV]: config.configRoot };
+  const session: CleanupSession = async ({ prompt, stagingDir, timeoutMs }) => {
+    const args = ["-p", prompt, ...sessionFlags(env, unattendedAllowedTools("", { stagingDir }))];
+    try {
+      return await (o.claude ?? runClaude)(args, { cwd: o.root, env, timeoutMs });
+    } catch (err) {
+      return { code: null, stdout: "", stderr: (err as Error).message };
+    }
+  };
+  return runCleanup({
+    config,
+    stateDir: o.stateDir,
+    env,
+    cli: o.cli ?? nodeCli(o.cliScript, config.configRoot),
+    session,
+    notLoggedIn: claudeNotLoggedIn,
+    deadline: (readUpdateState(o.stateDir)?.startedAt ?? Date.now()) + MAX_UPDATE_RUN_MINUTES * 60_000,
+    exclude: o.exclude ?? [],
+  });
 }
 
 /**
@@ -900,16 +1035,8 @@ export async function runUpdate(
   let artifacts: RunArtifacts = { declared: new Set(), files: null };
   let configBefore: { text: string; concepts: string[] } | undefined;
   adoptLock(lockPath, lockToken);
-  const heartbeat = setInterval(() => {
-    try {
-      if (parseLock(readFileSync(lockPath, "utf-8")).token === lockToken) {
-        const t = new Date();
-        utimesSync(lockPath, t, t);
-      }
-    } catch {
-      // lock gone or replaced: nothing to keep alive
-    }
-  }, HEARTBEAT_MS);
+  const stopHeartbeat = startHeartbeat(lockPath, lockToken);
+  let cleanup: CleanupResult | null = null;
   // Everything that can fail is inside this try: whatever throws, the run is finished and the lock released.
   try {
     try {
@@ -960,12 +1087,7 @@ export async function runUpdate(
         const args = [
           "-p",
           unattendedPrompt(concepts, stagingDir, cliScript, commandContext),
-          "--permission-mode",
-          UNATTENDED_PERMISSION_MODE,
-          ...(env[MODEL_ENV] ? ["--model", env[MODEL_ENV] as string] : []),
-          ...(env[PLUGIN_DIR_ENV] ? ["--plugin-dir", env[PLUGIN_DIR_ENV] as string] : []),
-          "--allowedTools",
-          ...unattendedAllowedTools(cliScript, { stagingDir, configRoot }),
+          ...sessionFlags(env, unattendedAllowedTools(cliScript, { stagingDir, configRoot })),
         ];
         try {
           // The session's extracts go to staging, so the checkout's .ast.json files stay as committed meanwhile.
@@ -1101,6 +1223,11 @@ export async function runUpdate(
         const left = await changedDuringRun(snapshot, env);
         install = { ...install, lines: [...install.lines, ...left.map((n) => `- ${n}`)] };
       }
+      // After the update's own commit, so the cleanup is a commit of its own. A concept left unfinished keeps
+      // its SKILL.md: its staged draft was written against it.
+      if (result.code === 0) {
+        cleanup = await cleanupStep({ root, stateDir, env, cliScript, claude: o.claude, cli: o.cli, exclude: failed });
+      }
     }
     const lines = [
       `# update-concept-skills (unattended)`,
@@ -1138,6 +1265,7 @@ export async function runUpdate(
                 : `- changes are left uncommitted (review with git diff) because ${committed.reason}`,
           ]),
       ...untrackReportLines(configRoot, stateDir, config ? basename(dbPathFor(config)) : undefined),
+      ...(await undeclaredReportLines(configRoot)),
       ``,
       ...install.lines,
       ``,
@@ -1146,6 +1274,7 @@ export async function runUpdate(
     if (!skipped && result.code !== 0 && result.stderr.trim()) {
       lines.push("", "## stderr (last lines)", "", ...result.stderr.trim().split("\n").slice(-20));
     }
+    if (cleanup && cleanup.lines.length > 0) lines.push("", ...cleanup.lines);
     const reportPath = join(stateDir, UPDATE_REPORT_FILE);
     try {
       const pending = pendingRenamesLines(stateDir, configRoot, command);
@@ -1180,7 +1309,7 @@ export async function runUpdate(
     const failure = refusedText(err, stateDir);
     runFailure = runFailure ? `${runFailure}; ${failure}` : failure;
   } finally {
-    clearInterval(heartbeat);
+    stopHeartbeat();
     try {
       finishUpdateRun(
         stateDir,
@@ -1189,7 +1318,8 @@ export async function runUpdate(
         skipped && !runFailure ? undefined : isComplete(),
         runFailure ?? undefined,
         skipped ? undefined : committed,
-        skipped
+        skipped,
+        cleanup?.summary
       );
     } catch (err) {
       const stateFailure = refusedText(err, join(stateDir, UPDATE_STATE_FILE));

@@ -326,6 +326,35 @@ most once per HEAD (record `.update-skills.login`, never at a SubagentStop). The
 counts from the skipped run's start. A missing `claude` CLI, a linked worktree and a session's own run
 behave as before.
 
+**Cleanup of a skill that grew too long.** Updates add text and rarely remove any, so the background run also
+shortens concept skills, at most **one per run**, the one furthest over its limit first. It does so after the
+update's own commit, or in a run of its own when no concept is behind HEAD (same minimum interval, same
+`CODE_GRAPH_AUTO_UPDATE=0` switch; it is a `claude -p` session, so it spends tokens). A skill is due when:
+
+- its SKILL.md body is over 20 KB and it was never cleaned;
+- or it is at least 25% bigger than after its last cleanup, and at least 10 KB;
+- or its `sub-concepts/` files together pass 60 KB (once cleaned: 25% growth, from 30 KB up).
+
+The check compares file sizes, so growth from any commit counts. The size after a cleanup is kept in the
+skill's `metadata:` (`cleaned-size`, `cleaned-sub-size`). Change the limits in `scribe.config.json`, or set
+`"cleanup": false` to turn cleanups off:
+
+```json
+"skills": { "cleanup": { "max_kb": 20, "min_kb": 10, "growth_percent": 25, "sub_concepts_max_kb": 60 } }
+```
+
+The session edits a copy in `scribe-output/cleanup-staging/`. The runner installs it only when the name and
+`metadata:` are unchanged, a description remains, at least 30% of the size is left and every `sub-concepts/`
+link resolves; then it runs `extract` + `apply` and makes one commit, `docs(skills): unattended cleanup
+(<concept> <before> KB -> <after> KB)`. A copy that is not smaller is dropped and only the size is recorded. When
+any step fails, every file is put back, the report's "Skill cleanup" section says why, and that skill is not
+tried again for 24 hours. A skill is not cleaned while it has uncommitted changes, nor where the run could not
+commit (`CODE_GRAPH_AUTO_COMMIT=0`, a local install, a detached HEAD, a rebase or merge in progress).
+
+**Concept skills missing from the config.** A SKILL.md marked `type: concept-skill` that no concept in
+`scribe.config.json` declares is never updated or refreshed. The hook names each such skill once (record
+`.update-skills.undeclared`), at a stop a person can answer. Declare it with `/code-graph:add-concept`.
+
 Before it starts `claude`, the runner checks each concept in its scope with plain git (no model): the concepts
 it was given, or those behind HEAD when it was given none. When every commit since its `last-update` that
 touched the concept's mapped files made a real update of its SKILL.md (beyond the stamp lines), and the mapped
@@ -703,7 +732,8 @@ the `skills` block of `scribe.config.json`. They work in any repo — no store, 
 | `code-graph skills list [--json]`          | Every concept skill under every nested `.claude/skills`                     |
 | `code-graph skills state`                  | Repo-level list record (`{"present": false}` when none yet)                 |
 | `code-graph skills stamp [skill...] [--bump minor\|major\|initial] [--sha <sha>] [--reviewed] [--print] [--json]` | Stamp skill markers (several share `--bump`/`--sha`); with no skill, the repo-level `skills` block. Warns on a blind stamp (see below); exits 16 when no commit resolves (see exit codes) |
-| `code-graph skills check [--json] [--strict]` | Concepts missing a SKILL.md, path mismatches, unmarked and docs-only skills, `badStamps` (a `last-update` that is empty or names no commit; `ok` false, `--strict` exits 1) and `longDescriptions` (see "Description length" below; a warning only) |
+| `code-graph skills check [--json] [--strict]` | Concepts missing a SKILL.md, path mismatches, unmarked and docs-only skills, `badStamps` (a `last-update` that is empty or names no commit; `ok` false, `--strict` exits 1), `longDescriptions` (see "Description length" below; a warning only) and `oversized` (skills due for a cleanup, see "Cleanup of a skill that grew too long" above; a warning only) |
+| `code-graph skills cleaned <skill>` | Record the skill's current size as its size after a cleanup, in its `metadata:`; version and last-update stay. `cleanup-skill` runs it. Exits 9 and prints the lines when the file cannot be written |
 | `code-graph skills status [skill] [--json\|--summary]` | Per-concept version, last-update and commits since, over its globs, leaving out the commits that updated the concept's own SKILL.md (see "The count" below); with a skill, that concept only, naming each changed file with its commit count and the files only such commits touched (`covered`) |
 | `code-graph skills agents`                 | The agents list agent notes may be written for (JSON array)                 |
 | `code-graph skills agents-discover`        | Agents the project has (`.claude/agents` + maestro.json), read-only         |

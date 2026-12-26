@@ -364,6 +364,7 @@ program
   )
   .option("--print", "with --install-staged: print the paths and the follow-up commands, write nothing (exit 0)")
   .option("--run-update <token>", "internal: the detached runner the hook starts (holds the lock with <token>)")
+  .option("--cleanup-only", "internal: with --run-update, only clean up the concept skill furthest over its size limit")
   .option("--concepts <list>", "with --claim-update / --run-update: comma-separated concepts the run covers")
   .option("--update-interval <minutes>", "minimum minutes between update runs (default 60)", Number)
   .action(
@@ -373,6 +374,7 @@ program
       claimUpdate?: boolean;
       finishUpdate?: boolean;
       runUpdate?: string;
+      cleanupOnly?: boolean;
       installStaged?: string;
       print?: boolean;
       concepts?: string;
@@ -427,8 +429,11 @@ program
       }
       if (opts.runUpdate) {
         const { runUpdate } = await import("./scribe/update-run.js");
+        const { runCleanupOnly } = await import("./scribe/cleanup-run.js");
         try {
-          const code = await runUpdate(process.cwd(), opts.runUpdate, concepts);
+          const code = opts.cleanupOnly
+            ? await runCleanupOnly(process.cwd(), opts.runUpdate)
+            : await runUpdate(process.cwd(), opts.runUpdate, concepts);
           if (code !== 0) process.exitCode = 1;
         } catch (err) {
           // runUpdate ends its own failures INCOMPLETE; this is the last net for a detached runner.

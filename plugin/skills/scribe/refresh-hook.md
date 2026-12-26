@@ -70,6 +70,18 @@ its environment, so the prompt line is the only signal). A session's own update 
 interval (`refresh-skills --claim-update`), so a scribe run followed by its SubagentStop does the work
 once.
 
+**The hook's run also cleans up a skill that grew too long.** After its update, or alone when no concept is
+behind HEAD, the run shortens at most one concept skill with `cleanup-skill` in its unattended mode, the one
+furthest over its limit first, and commits it apart (`docs(skills): unattended cleanup (...)`). A skill is due
+when its SKILL.md body is over 20 KB and was never cleaned, or grew 25% since its last cleanup and is at
+least 10 KB; `sub-concepts/` counts apart, against 60 KB. The project sets the limits, or turns this off, in
+`skills.cleanup` of `scribe.config.json`. A result that fails the runner's checks is dropped, the skill stays
+as it was, and the hook tries it again after 24 hours at the earliest. The report's "Skill cleanup" section says why.
+
+**The hook names a concept skill missing from `scribe.config.json`.** Such a skill has the
+`type: concept-skill` marker but no concept, so no update or refresh ever covers it. It is named once.
+Offer the user to declare it with `add-concept`; do not edit the config unasked.
+
 **At the end of a task, update the concepts it touched.** Run
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/code-graph.cjs" skills status --summary`. When a concept the task
 touched (its globs cover a file the task changed, or its SKILL.md was the subject) shows `commits > 0`

@@ -736,6 +736,7 @@ for (const cli of CLIS) {
         docsOnly: [{ id: "tf", path: "infra/.claude/skills/tf/SKILL.md" }],
         badStamps: [],
         longDescriptions: [],
+        oversized: [],
       });
       assert.equal(run(cli.path, ["skills", "check", "--strict", "--root", tmp]).code, 1);
 

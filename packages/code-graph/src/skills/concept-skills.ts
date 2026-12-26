@@ -104,7 +104,8 @@ export function nextVersion(current: string | null | undefined, bump: string | n
 // Discovery
 // ---------------------------------------------------------------------------
 
-function listDir(dir: string): string[] {
+/** The `.md` filenames directly under `dir`, sorted; empty when it cannot be read. */
+export function listMarkdown(dir: string): string[] {
   try {
     return readdirSync(dir)
       .filter((f) => f.endsWith(".md"))
@@ -131,8 +132,8 @@ export async function discoverConceptSkills(root: string): Promise<ConceptSkill[
         description: entry.frontmatter.description ?? "",
         version: formatVersion(parseVersion(entry.metadata[VERSION_KEY])),
         lastUpdate: entry.metadata[LAST_UPDATE_KEY] ?? "",
-        subConcepts: listDir(join(entry.dir, SUB_CONCEPTS_DIR)),
-        agentNotes: listDir(join(entry.dir, AGENT_NOTES_DIR)),
+        subConcepts: listMarkdown(join(entry.dir, SUB_CONCEPTS_DIR)),
+        agentNotes: listMarkdown(join(entry.dir, AGENT_NOTES_DIR)),
       });
     }
   }
@@ -323,6 +324,36 @@ export function planStamp(skillPath: string, next: { version: string; lastUpdate
     lastUpdate: next.lastUpdate,
     metadata,
     lines: applyLines,
+    content,
+    changed: content !== raw,
+  };
+}
+
+/** `metadata:` keys computed but not yet written. */
+export interface MetadataPlan {
+  /** The lines to set by hand when the write is refused. */
+  lines: string[];
+  content: string;
+  changed: boolean;
+}
+
+/**
+ * Sets keys of an existing `metadata:` block, every other byte kept. Unlike `planStamp` it never creates the
+ * block: these keys only mean anything on a skill that already carries the concept-skill marker.
+ */
+export function planMetadata(raw: string, skillPath: string, values: Record<string, string>): MetadataPlan {
+  const match = FRONTMATTER_RE.exec(raw);
+  if (!match) throw new Error(`no frontmatter block in ${skillPath}`);
+  const eol = match[1].endsWith("\r\n") ? "\r\n" : "\n";
+  const lines = match[2].split(/\r?\n/);
+  const found = locateMetadata(lines);
+  if (!found) throw new Error(`no metadata block in ${skillPath}`);
+  let body = lines.slice(found.start + 1, found.end);
+  for (const [key, value] of Object.entries(values)) body = setIn(body, found.indent, key, value);
+  const rebuilt = [...lines.slice(0, found.start + 1), ...body, ...lines.slice(found.end)].join(eol);
+  const content = raw.slice(0, match.index) + match[1] + rebuilt + match[3] + raw.slice(match.index + match[0].length);
+  return {
+    lines: Object.entries(values).map(([k, v]) => `${found.indent}${k}: ${v}`),
     content,
     changed: content !== raw,
   };

@@ -14,6 +14,17 @@ on token efficiency and agent readability, not human readability. The same goes 
 
 `$ARGUMENTS` is the skill's directory path. If it's missing, ask the caller (or the user) which skill.
 
+**Unattended mode**: the arguments say `unattended`. The directory is a copy of a concept skill that
+the code-graph Stop hook found too long; a runner checks your result, installs it and commits it.
+
+- Ask nothing. Edit only files under that directory. Run no code-graph command and commit nothing.
+- Steps 1 to 4 apply, as an explainer skill. Read the project's code to check what you cut or reword.
+- Keep the frontmatter `name` and the whole `metadata:` block exactly as they are.
+- To remove a sub-concept file, write it empty (you cannot delete). Drop its link as well.
+- Link every sub-concept file from the `SKILL.md`, and link no file that does not exist.
+- The runner refuses a copy that lost more than 70% of its size. Cut what repeats; do not summarise.
+- A skill that is long because the concept is big stays long: leave it and say so in the report.
+
 ## 1. Which kind of skill this is
 
 Check the `SKILL.md` frontmatter for a `metadata.type` marking it as a project-internal explainer
@@ -75,6 +86,18 @@ Read the trimmed `SKILL.md` as the agent that will load it cold would: does it s
 this is and when it applies? Does every remaining section earn its place? A section that now reads
 thin is the point of this pass; a section that now reads incomplete means you cut something that
 should have stayed — put it back.
+
+## 5. Record the size (concept skills, not in unattended mode)
+
+For a skill marked `type: concept-skill`, run:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/code-graph.cjs" skills cleaned <skill>
+```
+
+It writes the size after this cleanup into the skill's `metadata:`, so the Stop hook knows when the
+skill has grown enough to need another one. Version and last-update stay as they are. Exit 9 means the
+file could not be written: set the printed lines by hand.
 
 ## Report
 

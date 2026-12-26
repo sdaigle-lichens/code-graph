@@ -14,6 +14,7 @@ import { basename, relative, resolve } from "node:path";
 import { gitRead } from "../git-run.js";
 import { discoverConceptSkills, type ConceptSkill } from "./concept-skills.js";
 import { frontmatterDescription } from "./frontmatter.js";
+import { measureSkill, overBy, oversizedParts, readCleanupLimits, type OversizedPart } from "./skill-size.js";
 import { readConcepts, readConceptSkillsState, type SkillsConcept } from "./state.js";
 // Graph-free on purpose (fs + hashing + minimatch): see the header and the layer-1 import guard test.
 import { unextractedChanges, type UnextractedChanges } from "../scribe/unextracted.js";
@@ -71,10 +72,52 @@ export interface CheckReport {
    * concept key, or a docs-only skill's id.
    */
   longDescriptions: { concept: string; path: string; length: number }[];
+  /**
+   * Marked skills due for a cleanup (`skills/skill-size.ts`): over the size cap, or grown since their last
+   * cleanup. A warning: it does not clear `ok`. Empty when `skills.cleanup` is `false`.
+   */
+  oversized: { concept: string; path: string; parts: OversizedPart[] }[];
 }
 
 /** A concept skill's description is loaded into every agent's skill listing: longer than this is reported. */
 export const MAX_DESCRIPTION_LENGTH = 300;
+
+/**
+ * The marked skills no concept of scribe.config.json covers. Nothing unattended ever updates or cleans one:
+ * the hook works from the declared concepts.
+ */
+export async function undeclaredSkills(projectRoot: string): Promise<{ id: string; path: string }[]> {
+  const skills = await discoverConceptSkills(projectRoot);
+  const claimed = new Set(
+    matchConcepts(projectRoot, skills).flatMap((m) => [m.byPath?.skillPath, m.byName?.skillPath])
+  );
+  return skills
+    .filter((s) => !claimed.has(s.skillPath))
+    .map((s) => ({ id: s.id, path: rel(projectRoot, s.skillPath) }));
+}
+
+/** The marked skills of declared concepts due for a cleanup, the one furthest over its limit first. */
+export async function oversizedConceptSkills(
+  projectRoot: string
+): Promise<{ concept: string; skillPath: string; parts: OversizedPart[] }[]> {
+  const limits = readCleanupLimits(projectRoot);
+  if (!limits) return [];
+  return matchConcepts(projectRoot, await discoverConceptSkills(projectRoot))
+    .flatMap((m) => {
+      const skill = m.byPath ?? m.byName;
+      // A declared path that disagrees with the skill found by name is a mismatch to settle first.
+      if (!skill || (m.declared && m.declared !== skill.skillPath)) return [];
+      return [
+        {
+          concept: m.concept,
+          skillPath: skill.skillPath,
+          parts: oversizedParts(measureSkill(skill.skillPath), limits),
+        },
+      ];
+    })
+    .filter((c) => c.parts.length > 0)
+    .sort((a, b) => overBy(b.parts[0] as OversizedPart) - overBy(a.parts[0] as OversizedPart));
+}
 
 export async function checkConceptSkills(projectRoot: string): Promise<CheckReport> {
   const skills = await discoverConceptSkills(projectRoot);
@@ -87,6 +130,7 @@ export async function checkConceptSkills(projectRoot: string): Promise<CheckRepo
     docsOnly: [],
     badStamps: [],
     longDescriptions: [],
+    oversized: [],
   };
   const badStamp = (concept: string | null, path: string, lastUpdate: string) => {
     const reason = stampProblem(projectRoot, lastUpdate);
@@ -123,9 +167,14 @@ export async function checkConceptSkills(projectRoot: string): Promise<CheckRepo
     const length = [...frontmatterDescription(content)].length;
     if (length > MAX_DESCRIPTION_LENGTH) report.longDescriptions.push({ concept, path, length });
   };
+  const limits = readCleanupLimits(projectRoot);
   for (const s of skills) {
     const owner = matched.find((m) => (m.byPath ?? m.byName)?.skillPath === s.skillPath);
-    measure(owner?.concept ?? s.id, rel(projectRoot, s.skillPath), readFileSync(s.skillPath, "utf8"));
+    const concept = owner?.concept ?? s.id;
+    const path = rel(projectRoot, s.skillPath);
+    measure(concept, path, readFileSync(s.skillPath, "utf8"));
+    const parts = limits ? oversizedParts(measureSkill(s.skillPath), limits) : [];
+    if (parts.length > 0) report.oversized.push({ concept, path, parts });
   }
   for (const u of report.unmarked) {
     const file = resolve(projectRoot, u.path);
@@ -493,7 +542,7 @@ export function mappedFiles(projectRoot: string, globs: string[]): string[] {
   return (out ?? "").split("\n").filter(Boolean);
 }
 
-/** A SKILL.md without its frontmatter `metadata:` marker lines (`version`, `last-update`), line endings normalised. */
+/** A SKILL.md without its frontmatter `metadata:` marker lines (version, last-update, cleaned sizes), line endings normalised. */
 function stripMarkerLines(text: string): string {
   const lines = text.replace(/\r\n/g, "\n").split("\n");
   if (lines[0] !== "---") return lines.join("\n");
@@ -504,7 +553,7 @@ function stripMarkerLines(text: string): string {
     .filter((l, i) => {
       if (i === 0 || i >= end) return true;
       if (/^\S/.test(l)) inMetadata = /^metadata:\s*$/.test(l);
-      return !(inMetadata && /^\s+(version|last-update):/.test(l));
+      return !(inMetadata && /^\s+(version|last-update|cleaned-size|cleaned-sub-size):/.test(l));
     })
     .join("\n");
 }

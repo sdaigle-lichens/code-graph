@@ -13,6 +13,7 @@ import {
   LOGIN_NOTICE_FILE,
   RENAME_NOTICE_FILE,
   trackedStateFiles,
+  UNDECLARED_NOTICE_FILE,
   UNTRACK_NOTICE_FILE,
   untrackCommand,
 } from "./state-ignore.js";
@@ -70,6 +71,33 @@ export function takeRenameNotice(allowed: boolean, root: string, stateDir: strin
 /** Whether this stop may say that the unattended update was skipped for a claude that is not logged in. */
 export function takeLoginNotice(allowed: boolean, root: string, stateDir: string, dbName?: string): boolean {
   return allowed && takeOncePerHead(root, stateDir, LOGIN_NOTICE_FILE, dbName);
+}
+
+/**
+ * `skills` (the concept skills scribe.config.json does not declare) when one of them was never named to a
+ * person, else []. Recorded by path, not by HEAD: a skill left undeclared on purpose is named once.
+ */
+export function takeUndeclaredNotice(
+  skills: { id: string; path: string }[],
+  stateDir: string,
+  dbName?: string
+): { id: string; path: string }[] {
+  const file = join(stateDir, UNDECLARED_NOTICE_FILE);
+  let told: string[] = [];
+  try {
+    told = readFileSync(file, "utf-8").split("\n").filter(Boolean);
+  } catch {
+    // nothing named yet
+  }
+  if (skills.every((s) => told.includes(s.path))) return [];
+  try {
+    mkdirSync(stateDir, { recursive: true });
+    ensureStateIgnore(stateDir, dbName);
+    writeFileSync(file, skills.map((s) => s.path + "\n").join(""));
+  } catch {
+    return []; // not recorded: it would be repeated at every stop
+  }
+  return skills;
 }
 
 /**

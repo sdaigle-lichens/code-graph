@@ -31,6 +31,13 @@ export const REFRESH_MEMO_FILE = ".refresh-skills.deferred.json";
 /** The SKILL.md files the staged drafts of an update run were written against (`update-staging.ts`). */
 export const BASELINE_FILE = ".update-skills.baseline.json";
 
+/** The concept skills not declared in scribe.config.json that the hook last named. */
+export const UNDECLARED_NOTICE_FILE = ".update-skills.undeclared";
+/** The unattended cleanups that failed, and when (`update-cleanup.ts`). */
+export const CLEANUP_FAILURES_FILE = ".update-skills.cleanup.json";
+/** The copy of a skill an unattended cleanup session works on, next to graph.db. */
+export const CLEANUP_STAGING_DIR = "cleanup-staging";
+
 /** A git read on the hook path that takes longer than this counts as failed. */
 
 /**
@@ -47,8 +54,11 @@ export function stateIgnorePatterns(dbName: string = "graph.db"): string[] {
     `/${RENAME_NOTICE_FILE}`,
     `/${LOGIN_NOTICE_FILE}`,
     `/${REFRESH_MEMO_FILE}`,
+    `/${UNDECLARED_NOTICE_FILE}`,
+    `/${CLEANUP_FAILURES_FILE}`,
     "/.refresh-skills.lock*",
     "/update-staging/",
+    `/${CLEANUP_STAGING_DIR}/`,
     "/update-skills-report.md",
     "/ambiguous-renames.json",
     "/deleted/",
@@ -65,6 +75,8 @@ const ROOT_STATE_PATTERNS = [
   `/${RENAME_NOTICE_FILE}`,
   `/${LOGIN_NOTICE_FILE}`,
   `/${REFRESH_MEMO_FILE}`,
+  `/${UNDECLARED_NOTICE_FILE}`,
+  `/${CLEANUP_FAILURES_FILE}`,
   "/.refresh-skills.lock",
   "/ambiguous-renames.json",
   "/update-skills-report.md",

@@ -28,6 +28,8 @@ import { isStateFile, keepAsideCopy, patternsFor, realish, STATE_IGNORE_HEADER }
 /** `0`, `false`, `off` or `no` leave a run's files uncommitted. */
 export const AUTO_COMMIT_ENV = "CODE_GRAPH_AUTO_COMMIT";
 export const COMMIT_SUBJECT = "docs(skills): unattended update";
+/** The subject of a skill cleanup's commit: `<CLEANUP_SUBJECT> (<concept> <size> -> <size>)`. */
+export const CLEANUP_SUBJECT = "docs(skills): unattended cleanup";
 /** The subject of the hook's commit: `<REFRESH_SUBJECT> <concepts> after merge`. */
 export const REFRESH_SUBJECT = "chore(skills): re-extract";
 /** The hook's commit must end, and be reported, within the Stop hook's own timeout (120 s). */
@@ -231,6 +233,23 @@ export async function snapshotBeforeRun(config: ScribeConfig | null, env: NodeJS
   }
 }
 
+/**
+ * Why the files of concept `id` could not be rewritten and committed now, or null: the commit is off or
+ * blocked, a git operation is in progress, HEAD is detached, or one of them (its `sub-concepts/` included)
+ * already has an uncommitted change.
+ */
+export function commitBlocker(snapshot: RunSnapshot, id: string): string | null {
+  if ("blocked" in snapshot) return snapshot.blocked;
+  if (snapshot.operation) return `a ${snapshot.operation} was in progress`;
+  if (!snapshot.branch) return "HEAD is detached";
+  const paths = snapshot.concepts.get(id);
+  if (!paths) return `${id} is not in scribe.config.json`;
+  const files = new Set(paths.files.map((f) => repoPath(snapshot.top, f)));
+  const dirs = paths.dirs.map((d) => `${repoPath(snapshot.top, d)}/`);
+  const dirty = snapshot.dirty.filter((p) => files.has(p) || dirs.some((d) => p.startsWith(d)));
+  return dirty.length > 0 ? `these files have uncommitted changes: ${named(dirty)}` : null;
+}
+
 /** Whether a changed `.gitignore` differs from HEAD only by lines code-graph appended. */
 async function onlyStateLinesAdded(
   top: string,
@@ -417,6 +436,10 @@ export async function commitRun(o: {
    * scribe.config.json only when `config` says every change in it is theirs.
    */
   finished?: { ids: string[]; config: boolean };
+  /** More files the caller wrote itself, absolute (a cleanup's `sub-concepts/` files): committed by name too. */
+  extraFiles?: string[];
+  /** The commit's subject, instead of the update run's. */
+  subject?: string;
   ignoreFiles: string[];
   dbName: string;
   /** The commit message body: the run's summary. */
@@ -454,6 +477,7 @@ export async function commitRun(o: {
     if (o.finished?.config !== false) {
       matcher("", { files: [join(config.configRoot, "scribe.config.json")], dirs: [], generated: [] });
     }
+    if (o.extraFiles) matcher("", { files: o.extraFiles, dirs: [], generated: [] });
     // Config order, then the removed ones.
     const ordered = [...new Set([...Object.keys(config.concepts), ...snapshot.concepts.keys(), ...ids])];
     for (const id of ordered.filter((c) => ids.has(c))) {
@@ -479,7 +503,7 @@ export async function commitRun(o: {
     if (files.length === 0) return { reason: "the run changed none of its files (nothing to commit)" };
 
     const touched = [...new Set(owners.filter((w) => w.id && files.some(w.owns)).map((w) => w.id))];
-    const subject = await commitSubject(config, touched);
+    const subject = o.subject ?? (await commitSubject(config, touched));
     // A pathspec commit only knows tracked files: new ones are added first, and taken out again on failure.
     const added = files.filter((p) => now.get(p) === "??");
     if (added.length > 0) {

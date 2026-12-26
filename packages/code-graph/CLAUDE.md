@@ -256,6 +256,11 @@ write to stdout, which would crash a host process) and `extract.ts` / `catalog.t
   the refresh lock and before the update trigger; a change to its ordering or lock must keep that.
 - **An incomplete run commits by name only**: `commitRun` gets `finished` and passes no directories, so `sub-concepts/` is never
   committed; `scribe.config.json` goes in only when `declarationOwnership` (`update-staging.ts`) says every difference is a finished concept's.
+- **Unattended skill cleanup** (`scribe/update-cleanup.ts`; limits and size rules in `skills/skill-size.ts`): one skill per run, on
+  a copy in `scribe-output/cleanup-staging/`, own commit (`CLEANUP_SUBJECT`, which `conceptsBehindHead` ignores). `cleanupStep`
+  (`update-run.ts`) serves both callers: `runUpdate` after its own commit, and `runCleanupOnly` (`cleanup-run.ts`) when nothing is
+  behind. A failure restores every byte and goes in `.update-skills.cleanup.json` for 24 h; without that record a refused draft would
+  be paid for again every interval. `skills stamp` must keep the `cleaned-size` keys. Tests: `scribe/update-cleanup.test.ts`.
 - **Behind count**: a commit whose own SKILL.md change is a real update is not counted (`conceptWindow`, `skills/report.ts`).
   Every consumer reads that one count; do not count commits again elsewhere.
 - Edits to `extract.ts` change `contentHash`; drift shows "changed" until `apply` runs.
