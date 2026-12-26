@@ -7,6 +7,7 @@ import {
   addConceptToProject,
   closeAllStores,
   conceptGraph,
+  conceptOverview,
   deleteConceptFromProject,
   graphStatus,
   initProject,
@@ -80,6 +81,9 @@ export function registerIpc(): void {
   );
   handle(IPC.conceptGraph, (input: { projectRoot?: unknown }) =>
     conceptGraph(rootFor(input?.projectRoot), input as never)
+  );
+  handle(IPC.conceptOverview, (input: { projectRoot?: unknown }) =>
+    conceptOverview(rootFor(input?.projectRoot), input as never)
   );
 }
 

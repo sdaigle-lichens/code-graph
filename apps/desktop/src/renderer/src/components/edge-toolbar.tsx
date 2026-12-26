@@ -8,7 +8,7 @@ interface Props {
 
 export default function EdgeToolbar({ counts, enabled, onToggle }: Props) {
   return (
-    <div role="group" aria-label="Edge types" className="flex flex-wrap items-center gap-2">
+    <div role="group" aria-label="Edge types" className="flex flex-wrap items-center gap-1">
       {counts.map(({ type, count }) => {
         const on = enabled.has(type);
         const s = edgeStyle(type);
@@ -18,27 +18,25 @@ export default function EdgeToolbar({ counts, enabled, onToggle }: Props) {
             type="button"
             aria-pressed={on}
             data-edge-toggle={type}
+            title={on ? `Hide ${type} edges` : `Show ${type} edges`}
             onClick={() => onToggle(type)}
-            className={`flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1 text-xs ${
-              on ? "border-(--line-2) bg-(--bg-elev) text-(--ink)" : "border-(--line) bg-transparent text-(--ink-3)"
+            className={`flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-xs transition-colors ${
+              on
+                ? "border-(--line) bg-(--bg-elev) text-(--ink) hover:bg-(--bg-2)"
+                : "border-transparent bg-transparent text-(--ink-3) hover:bg-(--bg-2) hover:text-(--ink)"
             }`}
           >
-            <svg width="22" height="8" aria-hidden="true">
+            <svg width="16" height="8" aria-hidden="true">
               <line
                 x1="0"
                 y1="4"
-                x2="22"
+                x2="16"
                 y2="4"
-                style={{
-                  stroke: s.stroke,
-                  strokeWidth: 2,
-                  strokeDasharray: s.dash,
-                  opacity: on ? 1 : 0.4,
-                }}
+                style={{ stroke: s.stroke, strokeWidth: 2, strokeDasharray: s.dash, opacity: on ? 1 : 0.4 }}
               />
             </svg>
             <span>{type}</span>
-            <span className="font-mono text-(--ink-3)" data-count>
+            <span className="text-(--ink-3) tabular-nums" data-count>
               {count}
             </span>
           </button>

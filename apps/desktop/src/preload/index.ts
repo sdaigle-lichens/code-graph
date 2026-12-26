@@ -30,6 +30,7 @@ const api: CodeGraphApi = {
     add: (input) => ipcRenderer.invoke(IPC.conceptAdd, input),
     delete: (input) => ipcRenderer.invoke(IPC.conceptDelete, input),
     graph: (input) => ipcRenderer.invoke(IPC.conceptGraph, input),
+    overview: (input) => ipcRenderer.invoke(IPC.conceptOverview, input),
   },
 };
 

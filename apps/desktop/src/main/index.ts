@@ -5,6 +5,12 @@ import { registerIpc, disposeIpc } from "./ipc.js";
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
 
+// The name in the menu items ("Quit code-graph"); the Dock and menu-bar name come from the bundle
+// (scripts/run-app.mjs). userData is pinned first because it follows the name, and the recent
+// projects are already stored under the old one.
+app.setPath("userData", app.getPath("userData"));
+app.setName("code-graph");
+
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
     width: 1280,

@@ -16,6 +16,7 @@ export const IPC = {
   conceptAdd: "concept:add",
   conceptDelete: "concept:delete",
   conceptGraph: "graph:concept",
+  conceptOverview: "concept:overview",
 } as const;
 export const IPC_EVENTS = { projectChanged: "project:changed" } as const;
 
@@ -212,6 +213,43 @@ export interface ConceptGraphInput {
   concept: string;
 }
 
+// ─── Concept overview (the human page, docs/concepts/<concept>.md) ────────────
+
+export interface OverviewBox {
+  /** Label of a numbered box of the diagram, e.g. `3 · Orchestrator`. */
+  box: string;
+  /** Files or directories (trailing `/`), relative to the git root. */
+  paths: string[];
+}
+
+export type OverviewFreshness =
+  | { state: "current"; since: string }
+  /** `files`: what changed, or no longer exists, among the listed paths since commit `since`. */
+  | { state: "outdated"; since: string; files: string[] }
+  | { state: "unknown"; reason: string };
+
+export interface ConceptOverview {
+  concept: string;
+  /** Where the page is, or would be, relative to the config root. */
+  path: string;
+  /** The Claude Code command that writes or updates the page. */
+  writeCommand: string;
+  /** Null when no page has been written yet. */
+  page: {
+    /** Markdown without the frontmatter. */
+    body: string;
+    commit: string | null;
+    updated: string | null;
+    boxes: OverviewBox[];
+    freshness: OverviewFreshness;
+  } | null;
+}
+
+export interface ConceptOverviewInput {
+  projectRoot?: string;
+  concept: string;
+}
+
 // ─── The renderer API ─────────────────────────────────────────────────────────
 
 /**
@@ -240,5 +278,6 @@ export interface CodeGraphApi {
     add(input: ConceptAddInput): Promise<Result<ConceptListResult>>;
     delete(input: ConceptDeleteInput): Promise<Result<ConceptDeleteResult>>;
     graph(input: ConceptGraphInput): Promise<Result<ConceptGraph>>;
+    overview(input: ConceptOverviewInput): Promise<Result<ConceptOverview>>;
   };
 }

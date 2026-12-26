@@ -59,6 +59,7 @@ describe("the channel contract", () => {
       conceptAdd: "concept:add",
       conceptDelete: "concept:delete",
       conceptGraph: "graph:concept",
+      conceptOverview: "concept:overview",
     });
     expect(IPC_EVENTS).toEqual({ projectChanged: "project:changed" });
   });

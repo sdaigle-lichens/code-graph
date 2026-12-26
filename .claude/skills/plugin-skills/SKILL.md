@@ -25,6 +25,7 @@ developer-facing under `plugin/`): `.claude/rules/plugin-skills.md`. Do not copy
 | `add-concept` | adds one concept to an existing config, then extract + apply | |
 | `update-concept-skills` | reconciles the list with what changed since its last update (added, removed, outdated); repo-level stamp `--bump minor` | `update-single-concept-skill`, `scribe` (enrich) |
 | `update-single-concept-skill` | deepens one skill from skeleton to useful; `--bump major` | `cleanup-skill` |
+| `write-concept-overview` | writes or updates a concept's human page, `docs/concepts/<concept>.md`; its frontmatter, box numbers and box-to-files table are a format the desktop app will parse; no stamp, no extract | |
 | `code-graph-update` | user-run: checks the setup is current after a plugin update | `update-concept-skills` |
 | `code-graph-uninstall` | user-run: turns the plugin off, one consent per artefact | |
 | `scribe` | where docs go, extract + apply after a SKILL.md edit, the skill-gap channel (an `enrich only:` gap is handed to `update-single-concept-skill`), enrichment (`enrichment.md`, `refresh-hook.md`) | |

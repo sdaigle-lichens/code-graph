@@ -617,6 +617,8 @@ Everything a user can invoke from the plugin. `/graph` is the only slash command
 - Concept skills: `create-concept-skills`, `update-concept-skills`, `update-single-concept-skill`,
   `add-concept`, `scribe` (incl. enrichment), `cleanup-skill`, `load-concept-skills`,
   `explore-concept-skills`
+- Human docs (user-run: `/code-graph:write-concept-overview <concept>`; Claude does not load it by itself): writes or updates `docs/concepts/<concept>.md` (diagram, worked
+  example, box-to-files table); never referenced from a concept skill, not in the graph
 - Design: `code-architecture-design`, `use-code-architecture-design-check`
 - Retrieval (on demand, user-run: `/code-graph:code-graph-retrieval` or `/graph`; Claude does not load it by itself): `code-graph-retrieval`
 - Advisory scan: `refactor-scout <scope-file>` — spawns its own read-only Haiku agents (`code-graph:refactor-scout`) over a list of files and prints a `PROPOSALS:` block for a person to triage; changes no code (see [`scout`](#scout-refactor-scout))

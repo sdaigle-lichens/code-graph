@@ -1,9 +1,12 @@
 import { useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { FolderOpenIcon, XIcon } from "@phosphor-icons/react";
 import Button from "@repo/ui/button";
 import { toast } from "@repo/ui/toast";
 import { api, message, unwrap } from "../lib/api";
+import { timeAgo } from "../lib/time-ago";
 import { useAsync } from "../lib/use-async";
+import AppIcon from "../components/app-icon";
 
 export const Route = createFileRoute("/")({ component: ProjectPicker });
 
@@ -44,33 +47,60 @@ function ProjectPicker() {
 
   const recent = state.data?.recent ?? [];
   return (
-    <main className="mx-auto max-w-2xl p-8">
-      <div className="flex items-center gap-3">
-        <h1 className="m-0 flex-1 text-xl font-bold text-(--ink)">code-graph</h1>
-        <Button variant="primary" onClick={pick} loading={busy}>
+    <main className="mx-auto max-w-xl px-8 pt-20 pb-12">
+      <header className="flex flex-col items-center text-center">
+        <AppIcon />
+        <h1 className="mt-5 mb-0 text-2xl font-bold tracking-tight text-(--ink)">code-graph</h1>
+        <p className="mt-2 mb-6 text-sm text-(--ink-3)">See how a codebase fits together, one concept at a time.</p>
+        <Button variant="primary" onClick={pick} loading={busy} icon={<FolderOpenIcon size={16} />}>
           Open project…
         </Button>
-      </div>
-      <h2 className="mb-2 mt-8 text-sm font-semibold text-(--ink-2)">Recent projects</h2>
-      {state.error && <p className="text-[13px] text-(--red)">{state.error}</p>}
+      </header>
+
+      {state.error && <p className="mt-10 text-center text-[13px] text-(--red)">{state.error}</p>}
       {!state.loading && !state.error && recent.length === 0 && (
-        <p className="text-[13px] text-(--ink-3)">No projects yet. Choose a directory to get started.</p>
+        <p className="mt-12 rounded-xl border border-dashed border-(--line-2) px-6 py-8 text-center text-[13px] text-(--ink-3)">
+          No projects yet. Open a project folder to get started.
+        </p>
       )}
-      <ul className="m-0 list-none space-y-2 p-0">
-        {recent.map((p) => (
-          <li key={p.root} className="flex items-center gap-2 rounded-xl border border-(--line) bg-(--bg-elev) p-3">
-            <button
-              type="button"
-              onClick={() => open(p.root)}
-              className="min-w-0 flex-1 cursor-pointer bg-transparent p-0 text-left"
-            >
-              <div className="text-sm font-semibold text-(--ink)">{p.name}</div>
-              <div className="truncate font-mono text-xs text-(--ink-3)">{p.root}</div>
-            </button>
-            <Button onClick={() => forget(p.root)}>Remove</Button>
-          </li>
-        ))}
-      </ul>
+      {recent.length > 0 && (
+        <section aria-label="Recent projects" className="mt-12">
+          <h2 className="mt-0 mb-2 px-1 text-xs font-semibold text-(--ink-3)">Recent projects</h2>
+          <ul className="m-0 list-none divide-y divide-(--line) overflow-hidden rounded-xl border border-(--line) bg-(--bg-elev) p-0 shadow-(--shadow-2)">
+            {recent.map((p) => (
+              <li key={p.root} className="group flex items-center transition-colors hover:bg-(--bg-2)">
+                <button
+                  type="button"
+                  onClick={() => open(p.root)}
+                  title={p.root}
+                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 border-0 bg-transparent py-3 pl-4 text-left"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-(--primary-dim) text-sm font-bold text-(--primary) uppercase"
+                  >
+                    {p.name.charAt(0)}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold text-(--ink)">{p.name}</span>
+                    <span className="block truncate font-mono text-[11px] text-(--ink-3)">{p.root}</span>
+                  </span>
+                  <span className="shrink-0 text-xs text-(--ink-3)">{timeAgo(p.lastOpened)}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => forget(p.root)}
+                  aria-label={`Remove ${p.name} from recent projects`}
+                  title="Remove from this list"
+                  className="mx-2 flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-base text-(--ink-3) opacity-0 transition-opacity group-hover:opacity-100 hover:bg-(--bg-3) hover:text-(--ink) focus-visible:opacity-100"
+                >
+                  <XIcon size={14} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </main>
   );
 }

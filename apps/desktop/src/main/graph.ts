@@ -43,6 +43,7 @@ import {
   validateSkillPath,
   type RawConfig,
 } from "./config-edit.js";
+import { readOverview } from "./overview.js";
 import type {
   ConceptAddInput,
   ConceptDeleteInput,
@@ -50,6 +51,8 @@ import type {
   ConceptGraph,
   ConceptGraphInput,
   ConceptListResult,
+  ConceptOverview,
+  ConceptOverviewInput,
   ConceptSummary,
   DanglingRefInfo,
   GraphInitInput,
@@ -397,6 +400,15 @@ export async function conceptGraph(root: string, input: ConceptGraphInput): Prom
   if (opened.kind !== "ok") throw new Error("There is no usable graph store for this project.");
   const { vertices, edges, doc } = await queryConcept(opened.store, concept);
   return { concept, vertices, edges: edges.map(withEndpointKeys), doc };
+}
+
+/** The concept's human page. Needs the config only, never the store, so a docs-only concept works too. */
+export async function conceptOverview(root: string, input: ConceptOverviewInput): Promise<ConceptOverview> {
+  const config = requireConfig(root);
+  const asked = input?.concept;
+  // A hand-written config may nest names (`web/gantt`), which validateConceptName refuses.
+  const declared = typeof asked === "string" && Object.hasOwn(config.concepts ?? {}, asked);
+  return readOverview(config.configRoot, declared ? asked : validateConceptName(asked));
 }
 
 /** Additive: `_from`/`_to` stay as stored; the renderer reads the resolved keys and never splits a handle. */

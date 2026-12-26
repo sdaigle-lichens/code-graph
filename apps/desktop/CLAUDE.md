@@ -11,5 +11,9 @@ Electron + React graph viewer consuming the `code-graph` library in-process.
 - Edge endpoints are resolved with `keyOf` in main only (`withEndpointKeys` adds `fromKey`/`toKey`
   to `graph:concept` edges); the renderer never splits a handle. The canvas skips and counts edges
   whose endpoint is outside the concept. Layout: `@dagrejs/dagre`; `documented-by` edges start off.
+- `concept:overview` (`src/main/overview.ts`) reads `docs/concepts/<concept>.md`, the human page written
+  by the plugin's `write-concept-overview` skill, and flags it outdated when git shows a change in a file
+  of its "Where each box lives" table. The page format is fixed by that skill: change both together. The
+  page is untrusted: Mermaid runs with `securityLevel: "stricter"`, raw HTML is not rendered.
 - `graph:init` writes `scribe.config.json` only — never creates the store or extracts; the store
   appears on `apply`.

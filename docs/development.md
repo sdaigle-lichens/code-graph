@@ -103,6 +103,7 @@ code-graph/                 private workspace root — turbo.json, pnpm-workspac
     skills/                 each <name>/SKILL.md; every one calls only the bundled CLI
       create-concept-skills, update-concept-skills, update-single-concept-skill   the concept-skill flows
       scribe                placement rule, extract+apply rule, gap channel, enrichment procedure
+      write-concept-overview                                                        human page per concept (docs/concepts/<concept>.md), outside the graph
       cleanup-skill, load-concept-skills, explore-concept-skills                    building blocks
       code-architecture-design, use-code-architecture-design-check                  design gate + brief
       refactor-scout                                                                advisory Haiku scan of a scope file (src/scout/, `code-graph scout`; spawns plugin/agents/refactor-scout.md)
@@ -159,6 +160,9 @@ changes silently stop reaching the plugin.
 `apps/desktop` (Electron + React, built with electron-vite; output in `out/`) reads the graph
 in-process through the library surface above.
 
+- **Name and icon** — on macOS `dev` and `start` go through `scripts/run-app.mjs`, which launches a renamed
+  copy of Electron.app (in `apps/desktop/node_modules/.cache/electron-app`, rebuilt when Electron or the icon
+  changes). `scripts/make-icon.mjs` draws the committed `resources/icon.icns`.
 - **Isolation** — only `src/main/graph.ts` imports `code-graph`; main, preload and renderer share
   types through `src/shared/ipc.ts`, which is type-only apart from the channel tables. The renderer
   never sees the library or node. `test/isolation.test.ts` guards this.
