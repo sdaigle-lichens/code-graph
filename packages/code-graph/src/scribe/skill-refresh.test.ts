@@ -285,7 +285,7 @@ describe("refresh-skills: clean case", () => {
     assert.equal(lines.length, 1, r.stdout);
     const msg = JSON.parse(lines[0]);
     assert.deepEqual(Object.keys(msg), ["systemMessage"]);
-    assert.equal(msg.systemMessage, "code-graph: SKILL.md changed, graph refreshed for guide.");
+    assert.equal(msg.systemMessage, "code-graph\n\nDone\n  • Skill text changed, graph refreshed for guide.");
     assert.equal(bodyHash("guide"), sha(GUIDE_SKILL));
 
     const silent = hook();
@@ -320,8 +320,8 @@ describe("refresh-skills: deferred rename", () => {
     assert.equal(lines.length, 1);
     const msg: string = JSON.parse(lines[0]).systemMessage;
     assert.match(msg, /graph refreshed for guide\./);
-    assert.match(msg, /code-graph: code NOT applied, 1 rename candidate\(s\) need a decision\./);
-    assert.match(msg, /Run `code-graph apply code` in a terminal/);
+    assert.match(msg, /The graph of code waits for your answer on 1 possible rename\. Run this in a terminal/);
+    assert.match(msg, /^ {4}→ code-graph apply code$/m);
     assert.match(msg, /do not use --approve-drift/);
     assert.doesNotMatch(msg, /refreshed for [^\n]*code/);
 
@@ -345,7 +345,7 @@ describe("refresh-skills: deferred rename", () => {
 });
 
 describe("refresh-skills: the rename question at most once per HEAD", () => {
-  const NOT_APPLIED = /code-graph: code NOT applied, 1 rename candidate\(s\) need a decision\./;
+  const NOT_APPLIED = /The graph of code waits for your answer on 1 possible rename\./;
 
   /** git in the temp project, with a fixed identity; a failure fails the test. */
   function gitT(...args: string[]): void {
@@ -394,7 +394,7 @@ describe("refresh-skills: the rename question at most once per HEAD", () => {
     write(GUIDE_SKILL, skillBody("guide", " Edited."));
     const sub = hookWith({ hook_event_name: "SubagentStop" });
     assert.equal(sub.code, 0);
-    assert.doesNotMatch(sub.stdout, /NOT applied|need a decision/);
+    assert.doesNotMatch(sub.stdout, /waits for your answer|Needs you/);
     assert.match(sub.stdout, /graph refreshed for guide\./, "the refreshed line is not gated by the question");
     assert.equal(bodyHash("guide"), sha(GUIDE_SKILL), "the refresh of the other concept ran");
     assert.match(hookWith().stdout, NOT_APPLIED, "the next interactive stop at that HEAD is still told");
@@ -478,8 +478,8 @@ describe("refresh-skills: failure", () => {
     const h = hook();
     assert.equal(h.code, 0, h.stderr);
     const msg: string = JSON.parse(h.stdout.trim()).systemMessage;
-    assert.match(msg, /code-graph: refresh of code failed at extract: /);
-    assert.match(msg, /Run `code-graph extract code && code-graph apply code` to see the full error\./);
+    assert.match(msg, /The graph refresh of code failed at extract: .* To see the full error:/);
+    assert.match(msg, /^ {4}→ code-graph extract code && code-graph apply code$/m);
 
     const t = run(["refresh-skills"]);
     assert.equal(t.code, 1, t.stdout + t.stderr);
@@ -804,7 +804,7 @@ describe("refreshSkipReason / hookMessage / hookCwd", () => {
     assert.equal(refreshSkipReason({ ...base, tsconfig: "t.json" }), null);
   });
 
-  it("hookMessage is null when skipped or nothing changed, one line per outcome otherwise", () => {
+  it("hookMessage is null when skipped or nothing changed, one item per outcome otherwise, what needs the person first", () => {
     assert.equal(hookMessage({ skipped: "no tsconfig", changed: [], results: [], ms: 1 }), null);
     assert.equal(hookMessage({ changed: [], results: [], ms: 1 }), null);
     assert.equal(
@@ -821,14 +821,18 @@ describe("refreshSkipReason / hookMessage / hookCwd", () => {
       ],
       ms: 1,
     })!;
-    const lines = msg.split("\n");
-    assert.equal(lines.length, 3);
-    assert.equal(lines[0], "code-graph: SKILL.md changed, graph refreshed for a, b.");
-    assert.match(
-      lines[1],
-      /^code-graph: c NOT applied, 2 rename candidate\(s\) need a decision\. Run `code-graph apply c`/
-    );
-    assert.match(lines[2], /^code-graph: refresh of d failed at apply: boom\. Run /);
+    assert.deepEqual(msg.split("\n"), [
+      "code-graph",
+      "",
+      "Needs you",
+      "  • The graph of c waits for your answer on 2 possible renames. Run this in a terminal (do not use --approve-drift).",
+      "    → code-graph apply c",
+      "  • The graph refresh of d failed at apply: boom. To see the full error:",
+      "    → code-graph extract d && code-graph apply d",
+      "",
+      "Done",
+      "  • Skill text changed, graph refreshed for a, b.",
+    ]);
     const empty = hookMessage({
       changed: ["e"],
       results: [{ concept: "e", status: "failed", step: "extract", detail: "" }],
@@ -872,7 +876,7 @@ describe("refreshSkipReason / hookMessage / hookCwd", () => {
       }
     );
     assert.equal(r.status, 0, r.stderr);
-    assert.equal(JSON.parse(r.stdout.trim()).systemMessage, "code-graph: SKILL.md changed, graph refreshed for guide.");
+    assert.match(JSON.parse(r.stdout.trim()).systemMessage, /Skill text changed, graph refreshed for guide\./);
     assert.equal(bodyHash("guide"), sha(GUIDE_SKILL));
   });
 

@@ -132,7 +132,7 @@ describe("a local install's hook-started update run", () => {
     assert.equal(trigger.started, true, trigger.reason);
     assert.equal(trigger.local, true, "the trigger knows the project is local");
     assert.deepEqual(trigger.concepts, ["a"]);
-    assert.match(message ?? "", /local install: the run commits nothing/);
+    assert.match(message ?? "", /local install, nothing will be committed/);
     assert.equal(launches.length, 1);
     const [launch] = launches as [UpdateLaunch];
 

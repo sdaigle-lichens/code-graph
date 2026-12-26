@@ -67,7 +67,8 @@ import {
   type RunSnapshot,
 } from "./update-commit.js";
 import { ensureStateIgnore, STATE_IGNORE_FILE, trackedStateFiles, untrackCommand } from "./state-ignore.js";
-import { takeLoginNotice, takeUndeclaredNotice, takeUntrackNotice } from "./hook-notice.js";
+import { count, type HookItem, renderHookMessage } from "./hook-message.js";
+import { takeLoginNotice, takeSettingsNotice, takeUndeclaredNotice, takeUntrackNotice } from "./hook-notice.js";
 import { type CleanupResult, type CleanupSession, dueCleanups, runCleanup } from "./update-cleanup.js";
 import { AST_STAGING_ENV } from "./ast-path.js";
 import { UNATTENDED_ROOT_ENV } from "./unattended-guard.js";
@@ -269,6 +270,9 @@ export function updateModelLabel(env: NodeJS.ProcessEnv = process.env): string {
 /** How to turn the trigger off, quoted in the hook message, the report and docs/usage.md. */
 export const AUTO_UPDATE_OFF_HINT = `${AUTO_UPDATE_ENV}=0 turns the trigger off`;
 
+/** How to turn only the skill cleanups off. */
+export const CLEANUP_OFF_HINT = `"skills": { "cleanup": false } in scribe.config.json turns cleanups off`;
+
 export type UpdateState = {
   startedAt: number;
   by: "hook" | "session";
@@ -295,12 +299,14 @@ export type UpdateState = {
   cleanupOnly?: true;
   /** Hook runs: what the run's skill cleanup did, one sentence for the hook's message. */
   cleanup?: string;
+  /** Hook runs: that cleanup failed (its concept is tried again after a day). */
+  cleanupFailed?: true;
 };
 
 /** The hook's one line for a skipped run: the cause and the three fixes. */
 export const NOT_LOGGED_IN_LINE =
-  `code-graph: the unattended update-concept-skills run was skipped because claude is not logged in ` +
-  `(nothing was changed). Log in, run \`claude setup-token\` for a container, or set ${AUTO_UPDATE_ENV}=0.`;
+  `The skill update was skipped because claude is not logged in; nothing was changed. ` +
+  `Log in, run claude setup-token for a container, or set ${AUTO_UPDATE_ENV}=0.`;
 
 /**
  * Whether a finished `claude -p` is the not-logged-in refusal: a failed exit whose short output says so.
@@ -340,10 +346,12 @@ export type UpdateTrigger = {
   /** Relative to the project root. */
   reportPath?: string;
   /** A hook-started run that finished since the last stop, announced once. */
-  finished?: { exitCode: number | null; reportPath: string } & Pick<
+  finished?: { exitCode: number | null; reportPath: string; concepts?: string[] } & Pick<
     UpdateState,
-    "complete" | "commit" | "uncommitted" | "cleanup" | "cleanupOnly"
+    "complete" | "commit" | "uncommitted" | "cleanup" | "cleanupFailed" | "cleanupOnly"
   >;
+  /** No message named the settings of background runs here yet: this one does. */
+  firstRun?: true;
   /** A hook-started run that was skipped (claude not logged in), told once per HEAD. */
   skipped?: "not-logged-in";
   /** Git tracks state files: the command (and where to run it) that untracks them. Told once per HEAD. */
@@ -472,7 +480,7 @@ export function finishUpdateRun(
   refused?: string,
   commit?: CommitOutcome,
   skipped?: UpdateState["skipped"],
-  cleanup?: string
+  cleanup?: Pick<CleanupResult, "status" | "summary">
 ): boolean {
   const state = readUpdateState(stateDir);
   if (!state || state.finishedAt !== undefined) return false;
@@ -483,7 +491,8 @@ export function finishUpdateRun(
     ...(skipped ? { skipped } : {}),
     ...(complete !== undefined ? { complete } : {}),
     ...(refused ? { refused } : {}),
-    ...(cleanup ? { cleanup } : {}),
+    ...(cleanup?.summary ? { cleanup: cleanup.summary } : {}),
+    ...(cleanup?.status === "failed" ? { cleanupFailed: true as const } : {}),
     ...(commit ? ("sha" in commit ? { commit: commit.sha } : { uncommitted: commit.reason }) : {}),
   });
   return true;
@@ -626,7 +635,9 @@ function takeFinishedAnnouncement(
         ...(fresh.complete !== undefined ? { complete: fresh.complete } : {}),
         ...(fresh.commit ? { commit: fresh.commit } : {}),
         ...(fresh.uncommitted ? { uncommitted: fresh.uncommitted } : {}),
+        ...(fresh.concepts.length > 0 ? { concepts: fresh.concepts } : {}),
         ...(fresh.cleanup ? { cleanup: fresh.cleanup } : {}),
+        ...(fresh.cleanupFailed ? { cleanupFailed: true as const } : {}),
         ...(fresh.cleanupOnly ? { cleanupOnly: true as const } : {}),
       },
     };
@@ -726,6 +737,8 @@ export async function maybeStartUpdate(cwd: string, deps: TriggerDeps = {}): Pro
 
   const claim = claimUpdateRun(stateDir, { by: "hook", concepts, now, interval, keepLock: true, ...mode });
   if (!claim.claimed) return none(claim.reason, extra);
+  // Before the runner starts, which snapshots the checkout: nothing is written here after that.
+  const firstRun = takeSettingsNotice(deps.noticesAllowed ?? true, stateDir, basename(dbPathFor(config)));
   try {
     (deps.spawn ?? spawnDetachedRunner)({
       root,
@@ -746,67 +759,99 @@ export async function maybeStartUpdate(cwd: string, deps: TriggerDeps = {}): Pro
     concepts,
     reportPath: relative(root, join(stateDir, UPDATE_REPORT_FILE)),
     ...(readInstallMode(root) === "local" ? { local: true as const } : {}),
+    ...(firstRun ? { firstRun: true as const } : {}),
     ...extra,
   };
 }
 
-/** The hook's line(s) for the trigger, or null (a refusal is silent). */
-export function updateHookMessage(t: UpdateTrigger, env: NodeJS.ProcessEnv = process.env): string | null {
-  const lines: string[] = [];
-  if (t.finished?.cleanupOnly) {
-    lines.push(
-      `code-graph: the unattended skill cleanup finished. ` +
-        `${t.finished.cleanup ?? "Nothing was changed."} Report in ${t.finished.reportPath}.`
-    );
-  } else if (t.finished) {
-    const { commit, uncommitted, cleanup } = t.finished;
-    const result = commit
-      ? `Its changes are committed as ${commit}.`
+/** What the hook tells of a finished run. */
+function finishedItems(run: NonNullable<UpdateTrigger["finished"]>): HookItem[] {
+  const items: HookItem[] = [];
+  const { commit, uncommitted, concepts = [], exitCode, reportPath: report } = run;
+  const failed = run.complete === false || (run.complete === undefined && exitCode !== 0);
+  if (!run.cleanupOnly) {
+    const saved = commit
+      ? `Committed as ${commit}.`
       : uncommitted === LOCAL_NO_COMMIT_REASON
         ? `Nothing was committed because ${uncommitted}.`
-        : uncommitted
-          ? `Its changes are left uncommitted (review them with git diff) because ${uncommitted}.`
-          : "Its changes are uncommitted: review them with git diff.";
-    lines.push(
-      `code-graph: the unattended update-concept-skills run finished (exit ${t.finished.exitCode ?? "unknown"}` +
-        `${t.finished.complete === false ? ", incomplete: some concept skills were not updated" : ""}); ` +
-        `report in ${t.finished.reportPath}. ${result}${cleanup ? ` ${cleanup}` : ""}`
+        : `Left uncommitted${uncommitted ? ` because ${uncommitted}` : ""}; review with git diff.`;
+    items.push(
+      failed
+        ? {
+            section: "needs-you",
+            text:
+              `The skill update is incomplete (claude exit ${exitCode ?? "unknown"}). ` +
+              `The report lists what is left under "To finish". ${saved}`,
+            report,
+          }
+        : {
+            section: "done",
+            text:
+              (concepts.length > 0
+                ? `Updated ${count(concepts.length, "skill")}: ${concepts.join(", ")}.`
+                : `The skill update finished.`) + ` ${saved}`,
+            report,
+          }
     );
   }
-  if (t.skipped) lines.push(NOT_LOGGED_IN_LINE);
-  if (t.started && t.cleanupOnly) {
-    lines.push(
-      `code-graph: the ${t.concepts.join(", ")} concept skill has grown too long; started an unattended cleanup ` +
-        `of it in the background. It is committed on its own when it ends (undo it with git revert); ` +
-        `report in ${t.reportPath}. Model: ${updateModelLabel(env)}; "skills": { "cleanup": false } in ` +
-        `scribe.config.json turns cleanups off.`
-    );
-  } else if (t.started) {
-    lines.push(
-      `code-graph: ${t.concepts.length} concept skill(s) behind HEAD (${t.concepts.join(", ")}); ` +
-        `started an unattended update-concept-skills run in the background. ` +
-        (t.local
-          ? "This is a local install: the run commits nothing and writes no tracked file; "
-          : `The run commits the files of the concepts it finishes (${AUTO_COMMIT_ENV}=0 leaves them uncommitted); `) +
-        `report in ${t.reportPath} when it ends. ` +
-        `Model: ${updateModelLabel(env)}; ${AUTO_UPDATE_OFF_HINT}.`
-    );
+  if (run.cleanup || run.cleanupOnly) {
+    const cleanupFailed = run.cleanupFailed || (run.cleanupOnly && failed);
+    items.push({
+      section: cleanupFailed ? "not-finished" : "done",
+      text: run.cleanup ?? (cleanupFailed ? "The skill cleanup failed." : "The skill cleanup had nothing left to do."),
+      report,
+    });
   }
-  if (t.undeclared && t.undeclared.length > 0) {
-    lines.push(
-      `code-graph: ${t.undeclared.length} concept skill(s) not declared in scribe.config.json, so never updated or ` +
-        `cleaned up: ${t.undeclared.map((s) => s.path).join(", ")}. Declare each with /code-graph:add-concept, ` +
-        `or leave it out on purpose (this is said once per skill).`
-    );
+  return items;
+}
+
+/** What the hook tells of a run it just started; the settings only the first time, since runs use tokens. */
+function startedItem(t: UpdateTrigger, env: NodeJS.ProcessEnv): HookItem {
+  const names = t.concepts.join(", ");
+  const local = t.local ? " (local install, nothing will be committed)" : "";
+  return {
+    section: "running",
+    text: t.cleanupOnly
+      ? `Cleaning up the ${names} skill, which has grown too long.`
+      : `Updating ${count(t.concepts.length, "skill")} whose code changed: ${names}${local}.`,
+    ...(t.firstRun
+      ? {
+          notes: [
+            `Background runs use tokens. Model: ${updateModelLabel(env)}.`,
+            `To turn them off: ${AUTO_UPDATE_OFF_HINT}; ${CLEANUP_OFF_HINT}.`,
+            ...(t.local ? [] : [`Each run commits its own files; ${AUTO_COMMIT_ENV}=0 leaves them uncommitted.`]),
+          ],
+        }
+      : {}),
+    report: `${t.reportPath} (written when the run ends)`,
+  };
+}
+
+/** What the hook tells of the trigger; [] when there is nothing to say (a refusal is silent). */
+export function updateItems(t: UpdateTrigger, env: NodeJS.ProcessEnv = process.env): HookItem[] {
+  const items = t.finished ? finishedItems(t.finished) : [];
+  if (t.skipped) items.push({ section: "needs-you", text: NOT_LOGGED_IN_LINE });
+  if (t.started) items.push(startedItem(t, env));
+  for (const { id } of t.undeclared ?? []) {
+    items.push({
+      section: "needs-you",
+      text: `${id} is not in scribe.config.json, so it is never updated. Add it, or ignore this if it is on purpose:`,
+      command: `/code-graph:add-concept ${id}`,
+    });
   }
   if (t.untrack) {
-    lines.push(
-      `code-graph: git tracks runner state files, so every run leaves them modified (no run commits them). ` +
-        `To untrack them (they stay on disk), run in ${t.untrack.root}: ${t.untrack.command}`
-    );
+    items.push({
+      section: "needs-you",
+      text: `Git tracks code-graph's own state files, so every run leaves them modified. To untrack them (they stay on disk), run in ${t.untrack.root}:`,
+      command: t.untrack.command,
+    });
   }
-  return lines.length > 0 ? lines.join("\n") : null;
+  return items;
 }
+
+/** `updateItems` as a message of its own, or null. */
+export const updateHookMessage = (t: UpdateTrigger, env: NodeJS.ProcessEnv = process.env): string | null =>
+  renderHookMessage(updateItems(t, env));
 
 /** Prompt marker for a run the runner already claimed (the skill keys on it, never on an env var). */
 export const CLAIMED_BY_RUNNER = "claimed: by the runner; do not run --claim-update or --finish-update";
@@ -1319,7 +1364,7 @@ export async function runUpdate(
         runFailure ?? undefined,
         skipped ? undefined : committed,
         skipped,
-        cleanup?.summary
+        cleanup ?? undefined
       );
     } catch (err) {
       const stateFailure = refusedText(err, join(stateDir, UPDATE_STATE_FILE));

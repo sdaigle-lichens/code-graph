@@ -12,6 +12,7 @@ import {
   gitText,
   LOGIN_NOTICE_FILE,
   RENAME_NOTICE_FILE,
+  SETTINGS_NOTICE_FILE,
   trackedStateFiles,
   UNDECLARED_NOTICE_FILE,
   UNTRACK_NOTICE_FILE,
@@ -71,6 +72,18 @@ export function takeRenameNotice(allowed: boolean, root: string, stateDir: strin
 /** Whether this stop may say that the unattended update was skipped for a claude that is not logged in. */
 export function takeLoginNotice(allowed: boolean, root: string, stateDir: string, dbName?: string): boolean {
   return allowed && takeOncePerHead(root, stateDir, LOGIN_NOTICE_FILE, dbName);
+}
+
+/** Whether this message names the settings of background runs: once per project, to a person. */
+export function takeSettingsNotice(allowed: boolean, stateDir: string, dbName?: string): boolean {
+  if (!allowed) return false;
+  try {
+    ensureStateIgnore(stateDir, dbName);
+    writeFileSync(join(stateDir, SETTINGS_NOTICE_FILE), "told\n", { flag: "wx" });
+    return true;
+  } catch {
+    return false; // told before, or not recorded: it would be repeated at every run
+  }
 }
 
 /**

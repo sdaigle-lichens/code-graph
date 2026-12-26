@@ -120,7 +120,8 @@ describe("a hook-started run whose claude is not logged in", () => {
     await runLaunch(NOT_LOGGED_IN); // the SubagentStop's own run (it still starts one)
 
     const first = await stop();
-    assert.ok((first.message ?? "").split("\n").includes(NOT_LOGGED_IN_LINE), first.message ?? "no message");
+    const item = `  • ${NOT_LOGGED_IN_LINE}`;
+    assert.ok((first.message ?? "").split("\n").includes(item), first.message ?? "no message");
     assert.match(NOT_LOGGED_IN_LINE, /setup-token/);
     assert.match(NOT_LOGGED_IN_LINE, /CODE_GRAPH_AUTO_UPDATE=0/);
     await runLaunch(NOT_LOGGED_IN);
@@ -133,7 +134,7 @@ describe("a hook-started run whose claude is not logged in", () => {
     git(root, "add", "-A");
     git(root, "commit", "-q", "-m", "move HEAD");
     const third = await stop();
-    assert.ok((third.message ?? "").split("\n").includes(NOT_LOGGED_IN_LINE), "a new HEAD says it again");
+    assert.ok((third.message ?? "").split("\n").includes(item), "a new HEAD says it again");
   });
 });
 

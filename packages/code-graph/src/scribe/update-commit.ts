@@ -23,6 +23,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import type { ScribeConfig } from "../config.js";
 import { findConceptSkill, resolveConceptSkillPath, SUB_CONCEPTS_DIR } from "../skills/concept-skills.js";
 import { LOCAL_NO_COMMIT_REASON, readInstallMode } from "../install-mode.js";
+import type { HookItem } from "./hook-message.js";
 import { isStateFile, keepAsideCopy, patternsFor, realish, STATE_IGNORE_HEADER } from "./state-ignore.js";
 
 /** `0`, `false`, `off` or `no` leave a run's files uncommitted. */
@@ -710,21 +711,22 @@ export async function commitRefresh(o: {
   }
 }
 
-/** The hook's line(s) for its own commit, or null when there is nothing to tell. */
-export function refreshCommitMessage(r: RefreshCommit): string | null {
-  const lines = [
-    ...(r.committed
-      ? [
-          `code-graph: committed the re-extracted .ast.json of ${r.committed.concepts.join(", ")} as ` +
-            `${r.committed.sha} (${r.committed.subject})` +
-            (r.committed.trouble ? `; the commit was made, but ${r.committed.trouble.replace(/\.+$/, "")}.` : "."),
-        ]
-      : []),
-    ...r.skipped.map(
-      (s) =>
-        `code-graph: the re-extracted .ast.json of ${s.concepts.join(", ")} is left uncommitted ` +
-        `because ${s.reason.replace(/\.+$/, "")}.`
-    ),
-  ];
-  return lines.length > 0 ? lines.join("\n") : null;
+/** What the hook's message says about its own commit; [] when there is nothing to tell. */
+export function refreshCommitItems(r: RefreshCommit): HookItem[] {
+  const items: HookItem[] = r.skipped.map((s) => ({
+    section: "done",
+    text:
+      `The refreshed graph file of ${s.concepts.join(", ")} is left uncommitted ` +
+      `because ${s.reason.replace(/\.+$/, "")}.`,
+  }));
+  if (r.committed) {
+    const { concepts, sha, trouble } = r.committed;
+    items.unshift({
+      section: "done",
+      text:
+        `Committed the refreshed graph file of ${concepts.join(", ")} as ${sha}` +
+        (trouble ? `; the commit was made, but ${trouble.replace(/\.+$/, "")}.` : "."),
+    });
+  }
+  return items;
 }

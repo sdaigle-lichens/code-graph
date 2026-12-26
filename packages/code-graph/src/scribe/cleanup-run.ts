@@ -12,7 +12,9 @@ import { ensureStateIgnore } from "./state-ignore.js";
 import type { CleanupResult } from "./update-cleanup.js";
 import {
   AUTO_UPDATE_ENV,
+  AUTO_UPDATE_OFF_HINT,
   type ClaudeRun,
+  CLEANUP_OFF_HINT,
   cleanupStep,
   finishUpdateRun,
   refusedText,
@@ -59,6 +61,7 @@ export async function runCleanupOnly(
       `- started by: the code-graph Stop/SubagentStop hook; no concept was behind HEAD`,
       `- finished: ${new Date().toISOString()}`,
       `- model: ${updateModelLabel(env)}`,
+      `- turn off: ${CLEANUP_OFF_HINT}; ${AUTO_UPDATE_OFF_HINT}`,
       ...(await undeclaredReportLines(root)),
       ``,
       ...body,
@@ -78,7 +81,7 @@ export async function runCleanupOnly(
         failure,
         result.commit,
         skipped,
-        result.summary
+        result
       );
     } catch (err) {
       failure ??= refusedText(err, stateDir);

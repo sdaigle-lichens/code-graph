@@ -97,7 +97,7 @@ describe("unattended skill cleanup: the trigger", () => {
     assert.equal(t.started, true, t.reason);
     assert.equal(launches[0]?.cleanupOnly, true);
     assert.deepEqual(launches[0]?.concepts, ["beta"]);
-    assert.match(updateHookMessage(t, {}) ?? "", /beta concept skill has grown too long/);
+    assert.match(updateHookMessage(t, {}) ?? "", /Cleaning up the beta skill, which has grown too long/);
   });
 
   it("starts nothing for small skills, uncommitted edits, a recent failure, or cleanups turned off", async () => {
@@ -126,7 +126,9 @@ describe("unattended skill cleanup: the trigger", () => {
     assert.equal((await trigger({ noticesAllowed: false })).t.undeclared, undefined);
     const { t } = await trigger();
     assert.deepEqual(t.undeclared, [{ id: "rail", path: ".claude/skills/rail/SKILL.md" }]);
-    assert.match(updateHookMessage(t, {}) ?? "", /not declared in scribe\.config\.json.*rail/);
+    const message = updateHookMessage(t, {}) ?? "";
+    assert.match(message, /rail is not in scribe\.config\.json/);
+    assert.match(message, /^ {4}→ \/code-graph:add-concept rail$/m);
     assert.equal((await trigger()).t.undeclared, undefined);
   });
 });
@@ -149,7 +151,7 @@ describe("unattended skill cleanup: the run", () => {
     assert.deepEqual(status(), []);
     assert.match(readRel(root, BETA), /cleaned-size: /);
     assert.equal(state.complete, true);
-    assert.match(String(state.cleanup), /beta skill was cleaned up/);
+    assert.match(String(state.cleanup), /^Cleaned up beta: .*undo: git revert /);
     assert.ok(!fs.existsSync(path.join(root, "scribe-output/cleanup-staging")));
     assert.equal((await trigger({ intervalMinutes: 0 })).t.started, false, "not due again");
     assert.ok(!(await conceptsBehindHead(root)).includes("beta"));
@@ -174,7 +176,7 @@ describe("unattended skill cleanup: the run", () => {
   it("records the size and keeps the text when the session cut nothing", async () => {
     growBeta();
     const { state } = await cleanup(cleaning((text) => text));
-    assert.match(String(state.cleanup), /left as it is/);
+    assert.match(String(state.cleanup), /left it as it is/);
     assert.ok(readRel(root, BETA).includes(FILLER.repeat(300)));
     assert.equal((await trigger({ intervalMinutes: 0 })).t.started, false);
   });

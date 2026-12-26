@@ -30,7 +30,7 @@ const SRC =
   "export function computeTotalAmount(price: number, qty: number): number {\n  return price * qty;\n}\n" +
   'export function formatLabel(s: string): string {\n  return "[" + s + "]";\n}\n';
 const RENAMED = SRC.replace("computeTotalAmount(", "computeTotalAmounts(");
-const NOT_APPLIED = /code-graph: code NOT applied, 1 rename candidate\(s\) need a decision\./;
+const NOT_APPLIED = /The graph of code waits for your answer on 1 possible rename\./;
 const DEFERRED_RUNS = ["extract code", "apply code --defer-renames"];
 
 let tmp: string;

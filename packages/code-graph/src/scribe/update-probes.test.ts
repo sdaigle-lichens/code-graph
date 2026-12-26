@@ -145,7 +145,7 @@ describe("probe: a refused report write with a writable state file", () => {
       spawn: () => assert.fail("nothing to start"),
     });
     const message = updateHookMessage(next) ?? "";
-    assert.match(message, /finished \(exit 0, incomplete/, "the hook announces the incomplete run");
+    assert.match(message, /skill update is incomplete \(claude exit 0\)/, "the hook announces the incomplete run");
   });
 });
 
@@ -221,12 +221,15 @@ describe("probe: a created SKILL.md is removed when the graph refresh fails", ()
 });
 
 describe("probe: a scribe session's claim and the SubagentStop hook, through the real CLI", () => {
+  // One pattern for the control and the "nothing starts" checks, so a rewording cannot make those pass on their own.
+  const STARTED = /Running in the background/;
+
   it("control: the hook alone, with a concept behind HEAD, starts one run (a fake claude is called once)", async () => {
     const log = path.join(base, "claude.log");
     const env = cleanEnv(fakeClaudeOnPath(base, log, 0));
     const r = cg(root, ["refresh-skills", "--hook"], env);
     assert.equal(r.code, 0);
-    assert.match(r.stdout, /started an unattended update-concept-skills run/);
+    assert.match(r.stdout, STARTED);
     await waitFor(() => typeof (stateOf(root) as Record<string, unknown> | null)?.finishedAt === "number");
     assert.equal(fs.readFileSync(log, "utf8").split("\n").filter(Boolean).length, 1, "claude was called once");
   });
@@ -238,20 +241,12 @@ describe("probe: a scribe session's claim and the SubagentStop hook, through the
     assert.equal(claim.code, 0, claim.stderr);
     const hook1 = cg(root, ["refresh-skills", "--hook"], env);
     assert.equal(hook1.code, 0);
-    assert.doesNotMatch(
-      hook1.stdout,
-      /started an unattended/,
-      "the hook starts nothing while the session holds the run"
-    );
+    assert.doesNotMatch(hook1.stdout, STARTED, "the hook starts nothing while the session holds the run");
     assert.equal(fs.existsSync(log), false, "claude was not called");
     const fin = cg(root, ["refresh-skills", "--finish-update"], env);
     assert.equal(fin.code, 0, fin.stderr);
     const hook2 = cg(root, ["refresh-skills", "--hook"], env);
-    assert.doesNotMatch(
-      hook2.stdout,
-      /started an unattended/,
-      "within the interval after the session run, nothing starts"
-    );
+    assert.doesNotMatch(hook2.stdout, STARTED, "within the interval after the session run, nothing starts");
     assert.equal(fs.existsSync(log), false);
   });
 
@@ -261,7 +256,7 @@ describe("probe: a scribe session's claim and the SubagentStop hook, through the
     fs.writeFileSync(path.join(stateDir, ".refresh-skills.lock"), "someone-else\n");
     const hook = cg(root, ["refresh-skills", "--hook"], env);
     assert.equal(hook.code, 0);
-    assert.doesNotMatch(hook.stdout, /started an unattended/);
+    assert.doesNotMatch(hook.stdout, STARTED);
     assert.equal(fs.existsSync(log), false);
   });
 });

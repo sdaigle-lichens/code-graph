@@ -185,7 +185,7 @@ An older lock file holding only a token is still read, taken over when stale and
 
 The plugin runs `refresh-skills --hook` on **Stop** and **SubagentStop** (`plugin/hooks/hooks.json`,
 timeout 120 s), so the "extract + apply after a SKILL.md" rule no longer depends on an agent
-remembering it. The hook reports through a `systemMessage` (refreshed, deferred or failed concepts, or a newer store) and
+remembering it. The hook reports through a `systemMessage` (see **The hook's message**) and
 always exits 0. It is silent when there is no `scribe.config.json`, no concepts, no tsconfig, no store,
 no `node:sqlite`, or no changed SKILL.md. It is also silent, and starts no refresh and no unattended
 update run, when the session works in a **linked git worktree** (the working directory of the stdin
@@ -196,6 +196,32 @@ main checkout; on the main checkout the hook behaves as described here. A deferr
 someone applies it, but the hook asks only once per HEAD, and only a stop somebody can answer (see
 **Notices for a person**); `refresh-skills` run by hand names it every time. Measured on a copy of a 16-concept repo (0.3.30): 0.07 s with no change,
 about 15 s to refresh 11 concepts (about 1.4 s per concept).
+
+**The hook's message.** One short list per stop, by section, with what needs you first. A section with nothing in
+it is left out, and a stop with nothing to say prints nothing. A line that starts with `→` is what to run:
+
+```
+code-graph
+
+Needs you
+  • The graph of billing waits for your answer on 1 possible rename. Run this in a terminal (do not use --approve-drift).
+    → code-graph apply billing
+
+Running in the background
+  • Updating 2 skills whose code changed: api, auth.
+
+Done
+  • Skill text changed, graph refreshed for guide.
+
+Details: scribe-output/update-skills-report.md (written when the run ends)
+```
+
+| Section | What can be in it |
+| --- | --- |
+| Needs you | a rename to decide, a refresh or update that failed or ended incomplete, a pause for an unmerged worktree, a concept skill missing from the config, tracked state files, `claude` not logged in |
+| Running in the background | an update of skills whose code changed, or a cleanup of one that grew too long |
+| Not finished | a refresh stopped for time or a cleanup that failed; both are tried again without you |
+| Done | refreshed graphs, commits, finished updates and cleanups |
 
 **A deferred concept is not redone (0.3.68).** An apply left waiting on a rename decision writes nothing, so its SKILL.md still
 counts as changed at every stop. The hook remembers such a concept, with what the result depended on, in
@@ -209,16 +235,20 @@ SKILL.md edit is refreshed by the hook as usual. A concept whose `extract` or `a
 **Time limit (0.3.68).** The hook ends its own work within 105 s of its start (the timeout is 120 s) and keeps 15 s of that for its
 `.ast.json` commit. It starts no concept with under 10 s left, stops a child that would overrun (the store write is one transaction and
 `.ast.json` / `.enriched.json` are written by rename, so a stopped child leaves both usable), and always releases the lock. It names a stopped
-or unstarted concept ("not finished") and tries it at a later stop; a concept that failed or was stopped for time goes last the next time,
+or unstarted concept (under "Not finished") and tries it at a later stop; a concept that failed or was stopped for time goes last the next time,
 so one that uses up the time at every stop does not keep the others from being refreshed. A refresh by hand has no limit.
 
 **Paused while a task branch is unmerged (0.3.62).** When the checkout the hook runs in has another
 worktree whose branch is not merged into the current HEAD, the hook starts neither the refresh nor the
-unattended update and writes nothing (no SKILL.md, `.ast.json`, store, state record or commit). It prints
-one line at every such stop, SubagentStop included:
+unattended update and writes nothing (no SKILL.md, `.ast.json`, store, state record or commit). It says so
+at every such stop, SubagentStop included, with one item per worktree:
 
 ```
-code-graph: automatic skill refresh and update paused, nothing written: unmerged worktree branch(es) task-094 (/path/to/repo-task-094). Merge the branch or remove its worktree (git worktree remove <path>) to resume.
+code-graph
+
+Needs you
+  • Skill updates are paused until task-094 (/path/to/repo-task-094) is merged. Merge it, or if you no longer need it:
+    → git worktree remove /path/to/repo-task-094
 ```
 
 A worktree whose branch is already merged (or has no commit of its own) does not pause, nor does a
@@ -242,7 +272,7 @@ and when less than 5 s of the hook's budget is left (105 s of its 120 s timeout;
 A refused commit is reported, not retried, and hooks are never bypassed. No other file goes into it. The pause
 above stops it too.
 
-**Notices for a person (0.3.52).** Three hook messages are meant for you: the rename question above, the
+**Notices for a person (0.3.52).** Three items under "Needs you" are limited further: the rename question above, the
 command that untracks state files, and the skip of a run whose claude is not logged in (all below). Each is shown at most **once per HEAD** (a later stop at a new commit may show it again;
 the records are `.refresh-skills.renames`, `.update-skills.tracked` and `.update-skills.login` beside the
 lock) and never at a stop nobody can answer: a **SubagentStop**; a hook input with an `agent_id` (a
@@ -270,7 +300,7 @@ The runner sets `CODE_GRAPH_UNATTENDED=1` and `CODE_GRAPH_UNATTENDED_ROOT` (the 
 `enrich prune --yes`, `delete-concept --yes` (without `--keep-enriched`), `refresh-skills --install-staged`
 (without `--print`) and a `--root` outside that project exit 1
 with one stderr line and change no file; the same commands work in a normal session.
-The hook returns at once; the message says so.
+The hook returns at once; the message lists the run under "Running in the background".
 
 **The command (0.3.49, plain `node` since 0.3.53).** A Bash rule matches the command text as the session types it, so the quoted
 form the skills give, `node "${CLAUDE_PLUGIN_ROOT}/scripts/code-graph.cjs"`, fails a `node <script>` rule.
@@ -296,9 +326,10 @@ form:` says which one was picked and why (`plain node: ...`, `absolute path: no 
 
 **It spends tokens.** Once concept skills are behind HEAD, a stop in any session in the project can
 start one, at most one per interval. The model is the `claude` CLI's default (your configured model)
-unless `CODE_GRAPH_UPDATE_MODEL` names one (e.g. `haiku`); the hook message and the report header give
-it. Turn the trigger off with `CODE_GRAPH_AUTO_UPDATE=0` in the environment Claude Code starts from.
-The report header repeats both.
+unless `CODE_GRAPH_UPDATE_MODEL` names one (e.g. `haiku`). Turn the trigger off with
+`CODE_GRAPH_AUTO_UPDATE=0` in the environment Claude Code starts from. The hook message gives the model and the
+off switches the first time a run starts in a project (record `.update-skills.settings`); the header of every
+report repeats them.
 
 The run writes its report to `scribe-output/update-skills-report.md` (next to
 `graph.db`); the next stop after it ends announces it once, naming the commit the run made or why its result

@@ -1,15 +1,18 @@
 # The refresh-skills hook
 
-Loaded from the scribe skill when the hook's `code-graph:` system message names a concept it left
-unapplied or an update run, and at the end of a task (the scribe flows' step 4).
+Loaded from the scribe skill when the hook's `code-graph` system message has an item under "Needs you" or
+names an update run, and at the end of a task (the scribe flows' step 4).
+
+The message is one list by section: "Needs you" (each item with the command to run after `→`), "Running in
+the background", "Not finished" (tried again without the user) and "Done".
 
 **The plugin's Stop/SubagentStop hook enforces the extract + apply rule** (`refresh-skills --hook`):
 when a session or subagent stops, every already-applied concept whose SKILL.md changed is extracted and
 applied. Running the two commands yourself still works and makes the doc searchable before the stop.
 
 **The hook pauses while a task branch is unmerged.** When another worktree of the checkout has a branch
-not merged into HEAD, the hook refreshes and starts nothing and writes nothing; its one line names the
-worktree paths and branches. Merging the branch or removing the worktree resumes it. Commands you run
+not merged into HEAD, the hook refreshes and starts nothing and writes nothing; its message names each
+worktree path and branch. Merging the branch or removing the worktree resumes it. Commands you run
 yourself are not paused.
 
 **The hook commits the `.ast.json` files its refresh left different (0.3.63).** When the refresh leaves a
@@ -24,8 +27,8 @@ not track the file yet; or when less than 5 s of the hook's budget is left. The 
 hook's 120 s timeout, and the commit gets at most 60 s. A refused commit is reported, not retried, and
 hooks are never bypassed (no `--no-verify`). No other file goes into it.
 
-**The hook never decides a rename.** A concept with rename candidates is left unapplied and named in a
-`code-graph:` system message. Have the user run `code-graph apply <concept>` in a terminal to answer
+**The hook never decides a rename.** A concept with rename candidates is left unapplied and named under
+"Needs you". Have the user run `code-graph apply <concept>` in a terminal to answer
 the rename prompts; never `--approve-drift` (it records a rename as an insert plus an archive and loses
 enrichment). The concept stays unapplied until then, but the hook asks once per HEAD, and never at a
 SubagentStop, in a subagent or in a non-interactive session: hooks never block and always exit 0.

@@ -88,7 +88,7 @@ function snapshot(): Record<string, string> {
 /** The unpaused hook: refresh, then one update run; waits for the detached runner to end. */
 async function assertRuns(message: string): Promise<void> {
   assert.match(message, /graph refreshed for alpha/);
-  assert.match(message, /started an unattended update-concept-skills run/);
+  assert.match(message, /Running in the background\n {2}• Updating 1 skill whose code changed: alpha/);
   assert.doesNotMatch(message, /paused/);
   await waitFor(() => stateOf(root)?.finishedAt !== undefined);
   assert.equal(fs.readFileSync(log, "utf8"), "call\n", "one claude run");
@@ -96,13 +96,14 @@ async function assertRuns(message: string): Promise<void> {
 
 describe("the hook pauses while a worktree branch is unmerged", () => {
   for (const event of ["Stop", "SubagentStop"] as const) {
-    it(`${event}: writes nothing, starts no claude and names the worktree and branch in one line`, () => {
+    it(`${event}: writes nothing, starts no claude and names the worktree, its branch and how to remove it`, () => {
       commitInTask(addWorktree());
       const before = snapshot();
       const message = hook(event);
-      assert.equal(message.split("\n").length, 1, message);
-      assert.match(message, /paused/);
+      assert.match(message, /^code-graph\n\nNeeds you\n {2}• Skill updates are paused until /, message);
+      assert.equal(message.split("\n").length, 5, "one item and its command, nothing else: " + message);
       assert.ok(message.includes(`task-1 (${worktree()})`), message);
+      assert.ok(message.endsWith(`\n    → git worktree remove ${worktree()}`), message);
       assert.deepEqual(snapshot(), before);
       assert.equal(fs.existsSync(log), false);
     });

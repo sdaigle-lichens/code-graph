@@ -22,7 +22,7 @@ import {
   writeRel,
 } from "./update-fixture.js";
 import { ALPHA_PATH, commitHelpers, REVISED, RUN_FILES, session } from "./update-commit-fixture.js";
-import { commitRefresh, refreshCommitMessage, snapshotBeforeRefresh } from "./update-commit.js";
+import { commitRefresh, refreshCommitItems, snapshotBeforeRefresh } from "./update-commit.js";
 
 let base: string;
 let root: string;
@@ -231,7 +231,7 @@ describe("a commit git made before it was killed", () => {
     assert.notEqual(head(), before);
     assert.equal(outcome.committed?.sha, head().slice(0, 12), JSON.stringify(outcome));
     assert.deepEqual(outcome.skipped, []);
-    assert.match(refreshCommitMessage(outcome) ?? "", /the commit was made, but git commit did not finish/);
+    assert.match(refreshCommitItems(outcome)[0]?.text ?? "", /the commit was made, but git commit did not finish/);
   });
 
   it("of an unattended run is reported as made, with its files", async () => {

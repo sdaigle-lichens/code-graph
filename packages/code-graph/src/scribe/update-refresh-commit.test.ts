@@ -104,12 +104,7 @@ describe("the hook's commit of the re-extracted .ast.json", () => {
     assert.notEqual(head(), merged, message);
     assert.equal(git(root, "log", "-1", "--format=%s").trim(), "chore(skills): re-extract beta after merge");
     assert.deepEqual(committedFiles(), [BETA_AST]);
-    assert.match(
-      message,
-      new RegExp(
-        `committed the re-extracted \\.ast\\.json of beta as ${short} \\(chore\\(skills\\): re-extract beta after merge\\)`
-      )
-    );
+    assert.ok(message.includes(`Committed the refreshed graph file of beta as ${short}.`), message);
     assert.deepEqual(status(), [" M notes.txt"], "the unrelated edit is still there, uncommitted");
   });
 
@@ -152,7 +147,7 @@ describe("the hook's commit of the re-extracted .ast.json", () => {
         const message = hook();
 
         assert.equal(head(), before, "HEAD did not move");
-        assert.match(message, /the re-extracted \.ast\.json of beta is left uncommitted because /, message);
+        assert.match(message, /The refreshed graph file of beta is left uncommitted because /, message);
         assert.match(message, reason, message);
         assert.ok(
           status().some((l) => l.endsWith(BETA_AST)),

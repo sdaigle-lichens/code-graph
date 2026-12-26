@@ -377,8 +377,8 @@ export async function runCleanup(o: {
       status: smaller ? "cleaned" : "unchanged",
       concept: id,
       summary: smaller
-        ? `The ${id} skill was cleaned up (${sizes}), committed as ${commit.sha}; undo it with git revert.`
-        : `The ${id} skill was reviewed for a cleanup and left as it is (${sizes}).`,
+        ? `Cleaned up ${id}: ${sizes} (undo: git revert ${commit.sha}).`
+        : `Reviewed ${id} for a cleanup and left it as it is: ${sizes}.`,
       lines: [
         ...heading,
         `- result: ${sizes}`,

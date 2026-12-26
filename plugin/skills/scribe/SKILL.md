@@ -73,7 +73,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/code-graph.cjs" apply <concept>
 Run each alone in its own Bash call. `apply` reports drift; enrichment (`enrichment.md`) is a separate,
 token-spending step, run only when asked or called for by `update-concept-skills`.
 
-A Stop/SubagentStop hook also runs both at each stop; if its message names a concept left unapplied or
+A Stop/SubagentStop hook also runs both at each stop; if its message has an item under "Needs you" or names
 an update run, Read `${CLAUDE_PLUGIN_ROOT}/skills/scribe/refresh-hook.md`.
 
 **No tsconfig, or no `concepts` in `scribe.config.json`** (Terraform, docs-only repos): there is no

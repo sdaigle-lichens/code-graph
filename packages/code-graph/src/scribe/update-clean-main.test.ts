@@ -97,7 +97,7 @@ describe("a stop that refreshes the graph and starts an update", () => {
     const r = cg(root, ["refresh-skills", "--hook"], cleanEnv(fakeClaudeOnPath(base, log, 1)));
 
     const message = (JSON.parse(r.stdout) as { systemMessage: string }).systemMessage;
-    assert.match(message, /committed the re-extracted \.ast\.json of beta as /);
+    assert.match(message, /Committed the refreshed graph file of beta as /);
     const report = path.join(root, "scribe-output", UPDATE_REPORT_FILE);
     const lock = path.join(root, "scribe-output/.refresh-skills.lock");
     await waitFor(() => fs.existsSync(report) && !fs.existsSync(lock));

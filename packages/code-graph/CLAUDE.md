@@ -235,6 +235,9 @@ write to stdout, which would crash a host process) and `extract.ts` / `catalog.t
   rename; `releaseLock` removes only its own. The lock file is JSON `{ token, kind, concepts, startedAt, pid }`
   (`parseLock`; a bare pre-0.3.62 token is still read); every held-lock message names that holder (`lockHeldReason`). `EXIT_RENAMES_DEFERRED` lives in `scribe/exit-codes.ts`
   so `apply.ts` never imports `skill-refresh.ts`.
+- **The hook's message has one layout**, `renderHookMessage` (`scribe/hook-message.ts`): each module returns `HookItem`s
+  (section, text, optional command), never its own `code-graph: ...` line. Plain words, one sentence per item, the exact
+  command on anything the person must do.
 - **The hook skips a deferred refresh and keeps its time (task 099, 0.3.68).** A deferred apply writes nothing, so the stored
   SKILL.md hash never catches up; `refreshSkills(..., "hook refresh")` therefore records each concept it ends deferred in
   `.refresh-skills.deferred.json` (`scribe/refresh-memo.ts`, `REFRESH_MEMO_FILE` in both state-ignore pattern lists) with

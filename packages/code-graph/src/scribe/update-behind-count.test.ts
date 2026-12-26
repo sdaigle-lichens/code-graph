@@ -79,7 +79,7 @@ describe("the hook's update trigger", () => {
 
     assert.equal(r.code, 0, r.stderr);
     const message = (JSON.parse(r.stdout || "{}") as { systemMessage?: string }).systemMessage ?? "";
-    assert.match(message, /committed the re-extracted \.ast\.json of alpha as /, message);
+    assert.match(message, /Committed the refreshed graph file of alpha as /, message);
     // The trigger decides before the hook returns: a started run has already written its state file.
     assert.equal(fs.existsSync(log), false, "claude was not run");
     assert.equal(fs.existsSync(path.join(root, "scribe-output/.update-skills.json")), false);

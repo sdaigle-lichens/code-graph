@@ -33,6 +33,8 @@ export const BASELINE_FILE = ".update-skills.baseline.json";
 
 /** The concept skills not declared in scribe.config.json that the hook last named. */
 export const UNDECLARED_NOTICE_FILE = ".update-skills.undeclared";
+/** Written once the hook has named the settings of its background runs. */
+export const SETTINGS_NOTICE_FILE = ".update-skills.settings";
 /** The unattended cleanups that failed, and when (`update-cleanup.ts`). */
 export const CLEANUP_FAILURES_FILE = ".update-skills.cleanup.json";
 /** The copy of a skill an unattended cleanup session works on, next to graph.db. */
@@ -55,6 +57,7 @@ export function stateIgnorePatterns(dbName: string = "graph.db"): string[] {
     `/${LOGIN_NOTICE_FILE}`,
     `/${REFRESH_MEMO_FILE}`,
     `/${UNDECLARED_NOTICE_FILE}`,
+    `/${SETTINGS_NOTICE_FILE}`,
     `/${CLEANUP_FAILURES_FILE}`,
     "/.refresh-skills.lock*",
     "/update-staging/",
@@ -76,6 +79,7 @@ const ROOT_STATE_PATTERNS = [
   `/${LOGIN_NOTICE_FILE}`,
   `/${REFRESH_MEMO_FILE}`,
   `/${UNDECLARED_NOTICE_FILE}`,
+  `/${SETTINGS_NOTICE_FILE}`,
   `/${CLEANUP_FAILURES_FILE}`,
   "/.refresh-skills.lock",
   "/ambiguous-renames.json",
@@ -191,7 +195,7 @@ export function trackedStateFiles(root: string, dirs: string[], dbName?: string)
   return [...found].sort();
 }
 
-const shellWord = (s: string): string => (/^[\w./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
+export const shellWord = (s: string): string => (/^[\w./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
 
 /** The command (run in the project root) that stops git tracking `files`, or null when there are none. */
 export function untrackCommand(files: string[]): string | null {

@@ -272,7 +272,7 @@ describe("interval and the session claim", () => {
 
     const hook = cg(root, ["refresh-skills", "--hook"], env);
     assert.equal(hook.code, 0);
-    assert.doesNotMatch(hook.stdout, /started an unattended/);
+    assert.doesNotMatch(hook.stdout, /Running in the background/);
     assert.deepEqual(stateOf(root), before, "the hook recorded no new claim");
 
     const second = cg(root, ["refresh-skills", "--claim-update", "--concepts", "alpha"], env);
@@ -283,7 +283,11 @@ describe("interval and the session claim", () => {
     assert.equal(fin.code, 0);
     assert.match(fin.stdout, /update run finished/);
     const afterFinish = cg(root, ["refresh-skills", "--hook"], env);
-    assert.doesNotMatch(afterFinish.stdout, /started an unattended/, "the interval still blocks after --finish-update");
+    assert.doesNotMatch(
+      afterFinish.stdout,
+      /Running in the background/,
+      "the interval still blocks after --finish-update"
+    );
     const thirdClaim = cg(root, ["refresh-skills", "--claim-update", "--concepts", "alpha"], env);
     assert.equal(thirdClaim.code, EXIT_UPDATE_NOT_CLAIMED);
     assert.match(thirdClaim.stdout, /minimum interval/);
@@ -468,14 +472,18 @@ describe("the runner: the -p prompt, the claimed line and the headless permissio
     assert.match(report, /^- model: the claude CLI's default model/m);
   });
 
-  it("the hook message names the model and the off switch when a run starts", async () => {
+  it("the hook message names the model and the off switch at the first run only", async () => {
     const t = await maybeStartUpdate(root, deps());
+    assert.equal(t.firstRun, true);
     const msg = updateHookMessage(t, cleanEnv({ CODE_GRAPH_UPDATE_MODEL: "haiku" })) ?? "";
     assert.match(msg, /Model: haiku/);
     assert.ok(msg.includes("CODE_GRAPH_AUTO_UPDATE=0"));
-    assert.match(msg, /started an unattended update-concept-skills run/);
+    assert.match(msg, /Running in the background\n {2}• Updating 1 skill whose code changed: alpha/);
     const dflt = updateHookMessage(t, cleanEnv()) ?? "";
     assert.match(dflt, /Model: the claude CLI's default model/);
+    const later = updateHookMessage({ ...t, firstRun: false }, cleanEnv()) ?? "";
+    assert.match(later, /Updating 1 skill/);
+    assert.doesNotMatch(later, /Model:|CODE_GRAPH_AUTO_UPDATE/);
   });
 
   it("a run that finished incomplete is announced once by the next stop, as incomplete", async () => {
@@ -490,7 +498,7 @@ describe("the runner: the -p prompt, the claimed line and the headless permissio
     assert.equal(announce.started, false, "still within the interval");
     assert.equal(announce.finished?.complete, false);
     const msg = updateHookMessage(announce) ?? "";
-    assert.match(msg, /finished \(exit 0, incomplete/);
+    assert.match(msg, /Needs you\n {2}• The skill update is incomplete \(claude exit 0\)/);
     const once = await maybeStartUpdate(root, deps({ now: () => clock + 6 * MIN }));
     assert.equal(once.finished, undefined, "announced only once");
   });
@@ -507,8 +515,7 @@ describe("the real Stop hook through the CLI (real git repo, real store, fake cl
 
     const first = cg(project, ["refresh-skills", "--hook"], env);
     assert.equal(first.code, 0, first.stderr);
-    assert.match(first.stdout, /started an unattended update-concept-skills run/);
-    assert.match(first.stdout, /behind HEAD \(alpha\)/);
+    assert.match(first.stdout, /Updating 1 skill whose code changed: alpha\./);
 
     // The runner marks the run finished, then releases the lock; wait for both before the next stop.
     const lock = path.join(project, "scribe-output", LOCK_FILE);
@@ -516,8 +523,8 @@ describe("the real Stop hook through the CLI (real git repo, real store, fake cl
     assert.equal(fs.readFileSync(log, "utf8").trim().split("\n").length, 1, "claude ran exactly once");
 
     const second = cg(project, ["refresh-skills", "--hook"], env);
-    assert.doesNotMatch(second.stdout, /started an unattended/);
-    assert.match(second.stdout, /finished \(exit 0, incomplete/, "the finished run is announced once");
+    assert.doesNotMatch(second.stdout, /Running in the background/);
+    assert.match(second.stdout, /skill update is incomplete \(claude exit 0\)/, "the finished run is announced once");
     assert.equal(fs.readFileSync(log, "utf8").trim().split("\n").length, 1, "no second run");
     // The runner wrote its report next to graph.db, gitignored.
     assert.match(

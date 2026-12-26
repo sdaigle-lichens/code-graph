@@ -21,6 +21,7 @@ import { dbPathFor, tryLoadConfig, type ScribeConfig } from "../config.js";
 import { checkoutOf } from "../skills/state.js";
 import { readConceptSkill } from "./ast-output.js";
 import { EXIT_RENAMES_DEFERRED } from "./exit-codes.js";
+import { count, type HookItem, renderHookMessage } from "./hook-message.js";
 import { takeRenameNotice } from "./hook-notice.js";
 import { removeTempFilesOf } from "./atomic-write.js";
 import { astWritePath } from "./ast-path.js";
@@ -515,36 +516,51 @@ async function rememberRun(
 }
 
 /**
- * The message the hook shows the session (Claude Code `systemMessage`), or null for a silent stop:
- * nothing changed, or the run was skipped.
+ * What a refresh did, for the hook's message and for `refresh-skills` run by hand; [] when nothing changed
+ * or the run was skipped.
  */
-export function hookMessage(report: RefreshReport): string | null {
-  const lines: string[] = [];
+export function refreshItems(report: RefreshReport): HookItem[] {
+  const items: HookItem[] = [];
   const refreshed = report.results.filter((r) => r.status === "refreshed");
   if (refreshed.length > 0) {
-    lines.push(`code-graph: SKILL.md changed, graph refreshed for ${refreshed.map((r) => r.concept).join(", ")}.`);
+    items.push({
+      section: "done",
+      text: `Skill text changed, graph refreshed for ${refreshed.map((r) => r.concept).join(", ")}.`,
+    });
   }
   for (const r of report.results) {
     if (r.status === "deferred") {
-      lines.push(
-        `code-graph: ${r.concept} NOT applied, ${r.detail} need a decision. ` +
-          `Run \`code-graph apply ${r.concept}\` in a terminal and answer the rename prompts ` +
-          `(do not use --approve-drift).`
-      );
+      const renames = Number.parseInt(r.detail, 10);
+      items.push({
+        section: "needs-you",
+        text:
+          `The graph of ${r.concept} waits for your answer on ` +
+          `${Number.isNaN(renames) ? "possible renames" : count(renames, "possible rename")}. ` +
+          `Run this in a terminal (do not use --approve-drift).`,
+        command: `code-graph apply ${r.concept}`,
+      });
     } else if (r.status === "unfinished") {
-      lines.push(
-        `code-graph: refresh of ${r.concept} not finished${r.step ? ` (stopped at ${r.step})` : ""}: ${r.detail}. ` +
-          `It is tried again at a later stop, or run \`code-graph extract ${r.concept} && code-graph apply ${r.concept}\`.`
-      );
+      items.push({
+        section: "not-finished",
+        text:
+          `The graph refresh of ${r.concept}${r.step ? ` (stopped at ${r.step})` : ""}: ${r.detail}. ` +
+          `It is tried again at a later stop.`,
+      });
     } else if (r.status === "failed") {
-      lines.push(
-        `code-graph: refresh of ${r.concept} failed at ${r.step}: ${r.detail.replace(/\.+$/, "") || "no output"}. ` +
-          `Run \`code-graph extract ${r.concept} && code-graph apply ${r.concept}\` to see the full error.`
-      );
+      items.push({
+        section: "needs-you",
+        text:
+          `The graph refresh of ${r.concept} failed at ${r.step}: ` +
+          `${r.detail.replace(/\.+$/, "") || "no output"}. To see the full error:`,
+        command: `code-graph extract ${r.concept} && code-graph apply ${r.concept}`,
+      });
     }
   }
-  return lines.length > 0 ? lines.join("\n") : null;
+  return items;
 }
+
+/** `refreshItems` as a message of its own (a manual `refresh-skills` prints it), or null. */
+export const hookMessage = (report: RefreshReport): string | null => renderHookMessage(refreshItems(report));
 
 /**
  * The report as this stop may show it: the deferred concepts (the rename question) stay only when the

@@ -88,7 +88,7 @@ describe("a complete run whose files were clean", () => {
     assert.match(r.report, new RegExp(`^- commit: ${sha} docs\\(skills\\): unattended update \\(alpha 1\\.1\\)`, "m"));
 
     const trigger = await maybeStartUpdate(root, { env: cleanEnv(), claudeAvailable: () => false });
-    assert.ok(updateHookMessage(trigger)?.includes(`committed as ${sha}`), updateHookMessage(trigger) ?? "no message");
+    assert.ok(updateHookMessage(trigger)?.includes(`Committed as ${sha}.`), updateHookMessage(trigger) ?? "no message");
   });
 
   it("does not leave a concept whose globs match its own SKILL.md behind its own commit", async () => {

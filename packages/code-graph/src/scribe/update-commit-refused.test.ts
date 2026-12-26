@@ -133,7 +133,7 @@ describe("a run that must not commit", () => {
     assert.equal(r.state.complete, true, r.report);
     assertUncommitted(r, before, /CODE_GRAPH_AUTO_COMMIT=0/);
     const trigger = await maybeStartUpdate(root, { env: cleanEnv(), claudeAvailable: () => false });
-    assert.match(updateHookMessage(trigger) ?? "", /left uncommitted.*CODE_GRAPH_AUTO_COMMIT=0/);
+    assert.match(updateHookMessage(trigger) ?? "", /Left uncommitted because .*CODE_GRAPH_AUTO_COMMIT=0/);
   });
 
   it("when a hook refuses the commit: it ran once, nothing stays staged, the report has its words", async () => {

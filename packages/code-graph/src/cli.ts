@@ -19,6 +19,7 @@ import {
 } from "./concept-batch.js";
 import { dbPathFor, resolveStartDir, tryLoadConfig } from "./config.js";
 import { EXIT_AST_WRITTEN_BY_NEWER } from "./scribe/exit-codes.js";
+import type { HookItem } from "./scribe/hook-message.js";
 import { refuseUnattended, unattendedRefusal } from "./scribe/unattended-guard.js";
 import { EXIT_STAMP_NOT_WRITTEN, registerSkillsCommands } from "./skills/commands.js";
 import { ensureSqlite, STORE_COMMANDS } from "./sqlite-guard.js";
@@ -382,6 +383,7 @@ program
     }) => {
       const {
         refreshSkills,
+        refreshItems,
         hookMessage,
         gateRenameNotice,
         hookCwd,
@@ -484,19 +486,20 @@ program
         // catches up after the merge. No refresh, no update run, no output, nothing written anywhere.
         if (inLinkedWorktree(cwd)) return;
         // Task worktrees with unmerged branches: a run here would collide with their merge. Say so, write nothing.
-        const { pausedHookLine } = await import("./scribe/worktree-pause.js");
-        const paused = pausedHookLine(cwd);
+        const { renderHookMessage } = await import("./scribe/hook-message.js");
+        const { pausedItems } = await import("./scribe/worktree-pause.js");
+        const paused = renderHookMessage(pausedItems(cwd));
         if (paused) {
           console.log(JSON.stringify({ systemMessage: paused }));
           return;
         }
         const { noticesAllowed } = await import("./scribe/hook-notice.js");
         const allowed = noticesAllowed(stdin);
-        const lines: string[] = [];
-        const { commitRefresh, HOOK_BUDGET_MS, HOOK_REFRESH_RESERVE_MS, refreshCommitMessage, snapshotBeforeRefresh } =
+        const items: HookItem[] = [];
+        const { commitRefresh, HOOK_BUDGET_MS, HOOK_REFRESH_RESERVE_MS, refreshCommitItems, snapshotBeforeRefresh } =
           await import("./scribe/update-commit.js");
         let before: Awaited<ReturnType<typeof snapshotBeforeRefresh>> = null;
-        let committed: string | null = null;
+        const committed: HookItem[] = [];
         try {
           // The commit is made under the refresh lock and before the trigger: the refresh's .ast.json files are
           // committed whether or not an update starts, and no run or other refresh writes them meanwhile.
@@ -512,8 +515,8 @@ program
                 if (!before) return;
                 const refreshed = results.filter((r) => r.status === "refreshed").map((r) => r.concept);
                 const timeLeftMs = HOOK_BUDGET_MS - process.uptime() * 1000;
-                committed = refreshCommitMessage(
-                  await commitRefresh({ before, refreshed, env: process.env, timeLeftMs })
+                committed.push(
+                  ...refreshCommitItems(await commitRefresh({ before, refreshed, env: process.env, timeLeftMs }))
                 );
               },
             },
@@ -523,25 +526,24 @@ program
               reserveMs: HOOK_REFRESH_RESERVE_MS,
             }
           );
-          const message = hookMessage(gateRenameNotice(report, cwd, allowed));
-          if (message) lines.push(message);
+          items.push(...refreshItems(gateRenameNotice(report, cwd, allowed)));
         } catch (err) {
-          lines.push(`code-graph: refresh-skills failed: ${(err as Error).message}`);
+          items.push({ section: "needs-you", text: `The graph refresh failed: ${(err as Error).message}` });
         }
-        if (committed) lines.push(committed);
+        items.push(...committed);
         // After the refresh, so the lock it took is released; the trigger never blocks the stop.
         try {
-          const { maybeStartUpdate, updateHookMessage } = await import("./scribe/update-run.js");
+          const { maybeStartUpdate, updateItems } = await import("./scribe/update-run.js");
           const trigger = await maybeStartUpdate(cwd, {
             intervalMinutes: opts.updateInterval,
             noticesAllowed: allowed,
           });
-          const message = updateHookMessage(trigger);
-          if (message) lines.push(message);
+          items.push(...updateItems(trigger));
         } catch (err) {
-          lines.push(`code-graph: update-concept-skills trigger failed: ${(err as Error).message}`);
+          items.push({ section: "needs-you", text: `The skill update could not start: ${(err as Error).message}` });
         }
-        if (lines.length > 0) console.log(JSON.stringify({ systemMessage: lines.join("\n") }));
+        const message = renderHookMessage(items);
+        if (message) console.log(JSON.stringify({ systemMessage: message }));
         return;
       }
       try {

@@ -77,7 +77,7 @@ function hook(extra: NodeJS.ProcessEnv = {}, withTrigger = false): { pid: number
   return { pid: r.pid as number, message };
 }
 
-const isPaused = (message: string) => /automatic skill refresh and update paused/.test(message);
+const isPaused = (message: string) => /Skill updates are paused until /.test(message);
 const refreshed = (message: string) => /graph refreshed for alpha/.test(message);
 
 /** A preload that copies the lock file as seen by each extract/apply child, into the directory in LOCK_SNAP. */
@@ -225,7 +225,7 @@ describe("pause: the cases the deleted hold-back tests covered, now judged by th
     git(root, "worktree", "remove", dir);
     const after = hook({}, true);
     assert.doesNotMatch(after.message, /paused/, after.message);
-    assert.match(after.message, /report in scribe-output\/update-skills-report\.md/, after.message);
+    assert.match(after.message, /Details: scribe-output\/update-skills-report\.md/, after.message);
     assert.equal(stateOf(root)?.announced, true);
   });
 });

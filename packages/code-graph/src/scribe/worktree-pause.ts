@@ -8,6 +8,8 @@ import { readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tryLoadConfig } from "../config.js";
 import { gitEnv } from "../git-run.js";
+import type { HookItem } from "./hook-message.js";
+import { shellWord } from "./state-ignore.js";
 
 /** A git call that takes longer than this counts as failed. */
 const GIT_TIMEOUT_MS = 10_000;
@@ -89,18 +91,16 @@ export function unmergedWorktrees(root: string): { path: string; branch: string 
 }
 
 /**
- * The hook's one line when it must not run at `cwd`, or null. Null too where the hook would do nothing
- * anyway (no readable config, no concepts), so an unrelated project with worktrees stays silent. Writes
- * nothing and records nothing: the line repeats at every stop while a branch stays unmerged.
+ * One item per unmerged worktree branch when the hook must not run at `cwd`, else []. Empty too where the
+ * hook would do nothing anyway (no readable config, no concepts), so an unrelated project with worktrees
+ * stays silent. Writes nothing and records nothing: it repeats at every stop while a branch stays unmerged.
  */
-export function pausedHookLine(cwd: string): string | null {
+export function pausedItems(cwd: string): HookItem[] {
   const config = tryLoadConfig(cwd);
-  if (!config || Object.keys(config.concepts).length === 0) return null;
-  const blocking = unmergedWorktrees(config.configRoot);
-  if (blocking.length === 0) return null;
-  const named = blocking.map((w) => `${w.branch} (${w.path})`).join(", ");
-  return (
-    `code-graph: automatic skill refresh and update paused, nothing written: unmerged worktree branch(es) ${named}. ` +
-    `Merge the branch or remove its worktree (git worktree remove <path>) to resume.`
-  );
+  if (!config || Object.keys(config.concepts).length === 0) return [];
+  return unmergedWorktrees(config.configRoot).map((w) => ({
+    section: "needs-you",
+    text: `Skill updates are paused until ${w.branch} (${w.path}) is merged. Merge it, or if you no longer need it:`,
+    command: `git worktree remove ${shellWord(w.path)}`,
+  }));
 }

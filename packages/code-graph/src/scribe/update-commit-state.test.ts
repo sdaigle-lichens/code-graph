@@ -62,7 +62,7 @@ describe("state files git already tracks", () => {
   it("are named by the hook once per HEAD, until the user runs the command", async () => {
     await runOnce();
     const first = updateHookMessage(await stop()) ?? "";
-    assert.ok(first.includes(`run in ${root}: ${COMMAND}`), first);
+    assert.ok(first.includes(`run in ${root}:\n    → ${COMMAND}`), first);
     for (let again = 0; again < 2; again++) {
       assert.doesNotMatch(updateHookMessage(await stop()) ?? "", /git rm/);
     }
@@ -224,7 +224,7 @@ describe("state in the project root (dbPath)", () => {
     const message =
       updateHookMessage(await maybeStartUpdate(root, { env: cleanEnv(), claudeAvailable: () => false })) ?? "";
 
-    assert.ok(message.includes(`run in ${root}: git rm --cached .update-skills.head && git commit`), message);
+    assert.ok(message.includes(`run in ${root}:\n    → git rm --cached .update-skills.head && git commit`), message);
     for (const f of users) assert.ok(!message.includes(f), f);
     const ignore = lines(readRel(root, ".gitignore"));
     assert.ok(ignore.includes("/.update-skills.tracked"), ignore.join(" "));

@@ -51,9 +51,11 @@ describe("a hook-started run in a local install", () => {
   });
 
   it("the hook message announces a local run without promising a commit", () => {
-    const msg = updateHookMessage({ started: true, local: true, concepts: ["alpha"], reportPath: "r.md" }) ?? "";
-    assert.match(msg, /local install: the run commits nothing/);
+    const t = { started: true, local: true, firstRun: true, concepts: ["alpha"], reportPath: "r.md" };
+    const msg = updateHookMessage(t) ?? "";
+    assert.match(msg, /local install, nothing will be committed/);
     assert.doesNotMatch(msg, /commits its own files/);
+    assert.match(updateHookMessage({ ...t, local: false }) ?? "", /commits its own files/, "a shared install does");
   });
 
   it("the finished announcement names the reason, not git diff", () => {
