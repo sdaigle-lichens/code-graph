@@ -3,8 +3,8 @@ name: concept-skills-layer
 description: How the code-graph skills command group (layer 1) stamps versioned concept-skill markers, tracks git freshness, and resolves a concept's SKILL.md. Read before changing packages/code-graph/src/skills.
 metadata:
   type: concept-skill
-  version: "1.9"
-  last-update: cbd57a0986b107e492e9b7ee37c24d4ebf531016
+  version: "1.10"
+  last-update: 9239100011ad96034345b4d70b302abc2b7a4493
 ---
 
 # Concept skills layer
@@ -13,7 +13,7 @@ Layer 1 is the `code-graph skills` command group. It needs no graph, no TypeScri
 
 ## Markers
 
-A concept skill is `.claude/skills/<id>/SKILL.md` whose `metadata:` map carries `type: concept-skill`, a `major.minor` version and the `last-update` commit sha. Stamping rewrites those lines in place and keeps the file's line endings.
+A concept skill is `.claude/skills/<id>/SKILL.md` whose `metadata:` map carries `type: concept-skill`, a `major.minor` version and the `last-update` commit sha. Stamping rewrites those lines in place and keeps the file's line endings and the other keys (`cleaned-size`, `cleaned-sub-size`, see "Skill size").
 
 - **Blocked write** (EROFS/EPERM/EACCES): `skills stamp` exits 9 and prints the lines to set by hand (`planStamp`, `isWriteBlocked`). `--print` prints them on demand.
 - **Several targets** (`skills stamp a b c`, `stampBatch`): every target is planned first (any failure exits 1, nothing written), then written in turn. A blocked write does not stop the rest; output is `{ stamped, blocked, failed }` with JSON. Exit 9 if any was blocked, 1 on another write error, 0 with `--print`.
@@ -34,9 +34,19 @@ A concept skill is `.claude/skills/<id>/SKILL.md` whose `metadata:` map carries 
 
 **Behind HEAD.** `conceptsBehindHead` (`scribe/update-run.ts`) counts a marked skill with an empty or unknown `last-update` as behind, but only where HEAD resolves (outside git, an unborn HEAD, or no marked skill → nothing is behind). Every consumer reads the commit count from `conceptWindow` below.
 
-**The counted window (`conceptWindow`, `skills/report.ts`).** It splits the commits in `<sha>..HEAD` that touched the globs into counted and covered. A commit is covered when its own SKILL.md change is a real update: `isRealUpdate` compares the SKILL.md after `stripMarkerLines` drops the `metadata.version` and `metadata.last-update` lines. A delete is never real; an add may be a pure move. Covered commits are left out of `commits`, `files` and `filesChangedCounts`; `filesCovered` lists files touched only by covered commits. Merges: `mergeOwnFiles` (`git show --cc`) skips a merge with no change of its own under the globs, and `mergeUpdatedSkill` decides coverage. A local install (`trackedByGit` false) counts every commit.
+**The counted window (`conceptWindow`, `skills/report.ts`).** It splits the commits in `<sha>..HEAD` that touched the globs into counted and covered. A commit is covered when its own SKILL.md change is a real update: `isRealUpdate` compares the SKILL.md after `stripMarkerLines` drops the `metadata:` lines `version`, `last-update`, `cleaned-size` and `cleaned-sub-size` (a new machine-written key must be added there). A delete is never real; an add may be a pure move. Covered commits are left out of `commits`, `files` and `filesChangedCounts`; `filesCovered` lists files touched only by covered commits. Merges: `mergeOwnFiles` (`git show --cc`) skips a merge with no change of its own under the globs, and `mergeUpdatedSkill` decides coverage. A local install (`trackedByGit` false) counts every commit.
 
 **Untracked SKILL.md (local install).** `skillUntracked: true` marks a row whose SKILL.md git does not track (`git ls-files --error-unmatch`). The window is unaffected, but the blind-stamp and stamp-without-session checks need the SKILL.md's history and are skipped. The text view prints `UNTRACKED_NOTE`; `skills stamp` prints it on stderr unless `--reviewed`. Never read such a row as stale or fresh.
+
+## Skill size (`skills/skill-size.ts`)
+
+Decides when a concept skill is due for a cleanup. The unattended cleanup that acts on it belongs to `scribe-pipeline`.
+
+- `oversizedParts` checks two parts apart, so moving text to `sub-concepts/` does not look like removing it. The SKILL.md body (no frontmatter): never cleaned → over 20 KB; cleaned before → at least 25% bigger than its recorded size, and at least 10 KB. All `sub-concepts/*.md` together: cap 60 KB, floor half the cap, same growth rule.
+- Limits come from `skills.cleanup` in `scribe.config.json` (`max_kb`, `min_kb`, `growth_percent`, `sub_concepts_max_kb`); a value that is not a positive number is ignored, `false` turns the rule off (`readCleanupLimits` returns null).
+- `skills cleaned <skill>` records the current sizes as `cleaned-size` and `cleaned-sub-size` (`planCleanedSize`), leaving version and `last-update` alone; exit 9 on a blocked write. It uses `planMetadata`, which, unlike `planStamp`, never creates a `metadata:` block.
+- `skills check` lists `oversized: [{ concept, path, parts }]` for every marked skill; a warning, `ok` stays true. `oversizedConceptSkills` (what the hook reads) covers declared concepts only, skips a path mismatch, and sorts the one furthest over its limit first.
+- `undeclaredSkills`: marked skills no concept declares (`docsOnly` in `check`). No unattended run updates or cleans them.
 
 ## Install mode (local install)
 
@@ -54,7 +64,7 @@ The mode lives in that record, not in `scribe.config.json`. The runner and the h
 - `skills status --summary` (implies JSON) is the compact form the update flows read: `summarizeStatus` keeps `head`, `list {v, at, commits}` and per concept `id, v, at, commits, files, graph?`. `commits: null` means the window is not countable.
 - **Blind stamp warning.** `skills stamp <skill>` runs `blindStampWarning` first: mapped files changed since the previous `last-update` while the SKILL.md did not, in that window or in the working tree. It warns on stderr (`warning` in JSON), still writes, never refuses, and rides with exit 9. `--reviewed` suppresses it. Skipped for unstamped, glob-less or malformed-sha skills.
 - **`selfStampable(projectRoot, concepts)`** (the opposite check): a concept qualifies when it is behind HEAD, every counted commit touching a mapped file was a real SKILL.md update, and the mapped files have no uncommitted change. Undecidable concepts are left out. The update runner stamps qualifying concepts itself, with no `claude -p` session.
-- **`behindOnlyBySubject(projectRoot, concepts, prefixes)`** returns concepts whose every counted commit has a subject starting with one of `prefixes`. `conceptsBehindHead` drops those for the runner's own commit prefixes, so the run's own commits do not start the next run. `skills status` still counts them.
+- **`behindOnlyBySubject(projectRoot, concepts, prefixes)`** returns concepts whose every counted commit has a subject starting with one of `prefixes`. `conceptsBehindHead` drops those for the runner's own commit prefixes (update, re-extract, cleanup), so the run's own commits do not start the next run. `skills status` still counts them.
 - **`globPathspecs(globs)`** turns globs into git `:(glob)` pathspecs. Every git-side match of files to a concept goes through it: `gitWindow`, `conceptWindow`, `mappedFiles`, `selfStampable`, `snapshotBeforeRefresh`.
 
 ## Skill resolution

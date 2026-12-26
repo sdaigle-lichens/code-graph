@@ -3,8 +3,8 @@ name: scribe-pipeline
 description: The code-graph write path — extract a concept to .ast.json, apply it to the SQLite store with drift detection, enrichment, the refresh hook and the unattended update run. Use when changing packages/code-graph/src/scribe.
 metadata:
   type: concept-skill
-  version: "1.33"
-  last-update: cbd57a0986b107e492e9b7ee37c24d4ebf531016
+  version: "1.34"
+  last-update: 9239100011ad96034345b4d70b302abc2b7a4493
   cleaned-size: 12020
   cleaned-sub-size: 14447
 ---
@@ -37,10 +37,21 @@ Two parts have their own file; read it before touching their code:
 | `scribe/unextracted.ts` | `unextractedChanges`: rescans the globs, sha256s the code files, diffs against `meta.files` |
 | `scribe/delete-concept.ts` | archives a concept and reports dangling cross-concept refs. `--yes` deletes its `.ast.json` and `.enriched.json`; `--keep-enriched` moves the enriched file to `scribe-output/deleted/` |
 | `scribe/rows.ts` | row shaping, `nameIndexText`, `toMatchExpr` (quotes and ORs `queryTokens`; stopwords stripped in JS) |
+| `scribe/update-cleanup.ts`, `scribe/cleanup-run.ts` | the unattended skill cleanup, see below |
 | `src/remove-tree.ts` | `removeTree(dir)`: recursive removal that reports the refused entry's own errno |
 | `src/fixture-snapshot.ts` | test-only `fromSnapshot(key, dest, build)`; the key must name everything `build` depends on |
 
-**The hook path must not load the store:** the files of both sub-concepts, except `skill-refresh.ts` and `refresh-memo.ts`, import no store module, ts-morph or typescript. Hook code takes the store path from `dbPathFor(cfg)` (`config.ts`), never `resolveDbPath`, which imports `node:sqlite`. `update-run` reaches `skills/report.ts` (`selfStampable`, `conceptsBehindHead`) only through a dynamic `import()` and a type-only import.
+**The hook path must not load the store:** the files of both sub-concepts and of the cleanup, except `skill-refresh.ts` and `refresh-memo.ts`, import no store module, ts-morph or typescript. Hook code takes the store path from `dbPathFor(cfg)` (`config.ts`), never `resolveDbPath`, which imports `node:sqlite`. They reach `skills/report.ts` only through a dynamic `import()` and a type-only import.
+
+## Unattended skill cleanup
+
+Shortens at most one concept skill per run, the one furthest over its limit (size rule: `concept-skills-layer`). `cleanupStep` (`update-run.ts`) serves both callers: `runUpdate`, after its own commit, when `claude` exited 0 and leaving out unfinished concepts; `runCleanupOnly` (`--run-update <token> --cleanup-only`), when `maybeStartUpdate` finds nothing behind HEAD. Same lock, interval, state file and report.
+
+- `dueCleanups` keeps only skills that can be committed now (`commitBlocker`: auto-commit on, not a local install, no git operation, a branch, no uncommitted file of the concept; SKILL.md tracked).
+- The session edits a copy in `cleanup-staging/` and gets no code-graph command. `draftProblem` refuses a draft that changed the name or metadata, lost the description, kept under 30% of the size or broke a `sub-concepts/` link. A draft that is not smaller is dropped and only the size is recorded.
+- Then install, `extract` + `apply`, and its own commit (`CLEANUP_SUBJECT`, ignored by `conceptsBehindHead`); `extraFiles` lets it commit `sub-concepts/`, which an update run never does.
+- Any failure after the install puts every file back. A failed skill waits 24 h (`.update-skills.cleanup.json`), else a refused draft would be paid for at every interval; a skill edited during the session is not recorded and stays due.
+- The hook also names each concept skill missing from `scribe.config.json`, once per path, not per HEAD (`takeUndeclaredNotice`, `.update-skills.undeclared`).
 
 ## Invariants
 
@@ -87,8 +98,8 @@ Two parts have their own file; read it before touching their code:
 - `bootstrapStore` reads `PRAGMA user_version` before `applySchema` writes it and throws `NewerStoreError` for a newer store. A version check placed after bootstrap never fires. The store commands open through `openStoreOrExit` (store unchanged); `skills status` and `refresh-skills` call `assertStoreNotNewer` directly. Guarded by `scribe/schema-version.test.ts`.
 - `pnpm format` rewrites bodies, changing `contentHash` and marking enrichment stale: re-graph afterwards.
 - Which store and `.ast.json` a write touches follows the project root (`--root`, then `$CLAUDE_PROJECT_DIR`, then cwd; see `concept-skills-layer`). From a session whose cwd is another checkout, pass `--root <dir>`; do not change directory.
-- An update run's commit and the hook's `.ast.json` commit move HEAD. A test or caller comparing `last-update` with HEAD must read HEAD before the run.
+- An update or cleanup run's commit and the hook's `.ast.json` commit move HEAD. A test or caller comparing `last-update` with HEAD must read HEAD before the run.
 
 ## Relationships
 
-`code-graph-search` reads what this writes. `concept-skills-layer` (`skills status`) reads graph freshness from here, and the update runner calls its `selfStampable` and `behindOnlyBySubject`.
+`code-graph-search` reads what this writes. `concept-skills-layer` (`skills status`) reads graph freshness from here, and the runner calls its `selfStampable`, `behindOnlyBySubject` and `oversizedConceptSkills`.

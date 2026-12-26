@@ -3,8 +3,8 @@ name: plugin-skills
 description: "The plugin's skill flows under plugin/skills (Markdown only, no TypeScript) and how they chain: install, create, update, single-concept update, scribe, retrieval, refactor-scout. Use when editing plugin/skills or a flow's steps; the editing rules are in .claude/rules/plugin-skills.md."
 metadata:
   type: concept-skill
-  version: "1.4"
-  last-update: 80fac0caa46dbcb99ba5c9d9c168a5f533930d2f
+  version: "1.5"
+  last-update: 9239100011ad96034345b4d70b302abc2b7a4493
 ---
 
 # Plugin skills
@@ -23,21 +23,26 @@ developer-facing under `plugin/`): `.claude/rules/plugin-skills.md`. Do not copy
 | `code-graph-install` | user-run: enables the plugin (shared or local install), migrates a legacy list, records agents | `create-concept-skills` |
 | `create-concept-skills` | builds the concept list from scratch: config, skeleton skills, graph; repo-level stamp `--bump initial` | `update-single-concept-skill` per thin skill |
 | `add-concept` | adds one concept to an existing config, then extract + apply | |
-| `update-concept-skills` | reconciles the list with what changed since its last update (added, removed, outdated); repo-level stamp `--bump minor` | `update-single-concept-skill`, `scribe` (enrich) |
+| `update-concept-skills` | reconciles the list with what changed since its last update (added, removed, outdated); repo-level stamp `--bump minor`; has an unattended mode (Stop hook) | `update-single-concept-skill`, `scribe` (enrich), `cleanup-skill` (offered for `oversized` skills, not unattended) |
 | `update-single-concept-skill` | deepens one skill from skeleton to useful; `--bump major` | `cleanup-skill` |
 | `write-concept-overview` | writes or updates a concept's human page, `docs/concepts/<concept>.md`; its frontmatter, box numbers and box-to-files table are a format the desktop app will parse; no stamp, no extract | |
 | `code-graph-update` | user-run: checks the setup is current after a plugin update | `update-concept-skills` |
 | `code-graph-uninstall` | user-run: turns the plugin off, one consent per artefact | |
-| `scribe` | where docs go, extract + apply after a SKILL.md edit, the skill-gap channel (an `enrich only:` gap is handed to `update-single-concept-skill`), enrichment (`enrichment.md`, `refresh-hook.md`) | |
+| `scribe` | where docs go, extract + apply after a SKILL.md edit, the skill-gap channel (an `enrich only:` gap is handed to `update-single-concept-skill`), enrichment (`enrichment.md`, `refresh-hook.md`) | `add-concept` (offered for a concept skill missing from the config) |
 | `code-graph-retrieval` | user-run graph search for `@file:line` pointers | |
 | `refactor-scout` | advisory PROPOSALS scan through its read-only agent; the one flow that needs a tsconfig | |
 | `load-concept-skills`, `explore-concept-skills` | helpers called from another flow's step | |
 | `code-architecture-design`, `use-code-architecture-design-check` | design gate and design flow before implementation | |
-| `cleanup-skill` | trims a skill, splits it into `sub-concepts/` or `references/` | |
+| `cleanup-skill` | trims a skill, splits it into `sub-concepts/` or `references/`; on a concept skill ends with `cg skills cleaned <skill>`, which records the size the next cleanup is measured from; has an unattended mode (Stop hook) | |
+
+**`cleanup-skill`'s unattended mode is a contract with the runner** (`draftProblem` and `cleanupPrompt`
+in `scribe/update-cleanup.ts`): the session edits a copy, runs no code-graph command, keeps `name` and
+`metadata:` as they are, empties a sub-concept file to remove it, links every remaining one, and keeps
+at least 30% of the size. Change the skill and those checks together.
 
 ## Rules repeated across flows
 
-Change the wording of either rule in all the flows that state it together.
+Change the wording of any of these rules in all the flows that state it together.
 
 - **Lean concept skills**: as lean and short as possible without losing what an agent needs, because
   every agent and subagent that loads one pays for its text again. `cleanup-skill` holds the full rule
@@ -50,3 +55,6 @@ Change the wording of either rule in all the flows that state it together.
   step 6), `update-single-concept-skill` (step 3) and `cleanup-skill` (concept skills only).
   `cg skills check` reports offenders as `longDescriptions`, a declared SKILL.md with no marker
   included, without failing `ok`.
+- **When a skill is due for a cleanup** (20 KB, 25% growth from 10 KB up, `sub-concepts/` 60 KB): the
+  numbers are stated in `scribe/refresh-hook.md` and `docs/usage.md`, and defined in
+  `skills/skill-size.ts`.
