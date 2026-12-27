@@ -95,17 +95,19 @@ code-graph/                 private workspace root — turbo.json, pnpm-workspac
     ui/                     shared React UI components
   plugin/                   the Claude Code plugin (--plugin-dir target)
     commands/
-      graph.md              /graph slash command
+      graph.md              /graph slash command, user-only (disable-model-invocation)
     hooks/
       hooks.json            Stop + SubagentStop run `refresh-skills --hook` (120 s); no session context
     agents/
       refactor-scout.md     read-only Haiku agent that the refactor-scout skill spawns
     skills/                 each <name>/SKILL.md; every one calls only the bundled CLI
       create-concept-skills, update-concept-skills, update-single-concept-skill   the concept-skill flows
+        update-concept-skills/references   unattended.md (unattended rules), finish-incomplete-run.md (earlier run)
       scribe                placement rule, extract+apply rule, gap channel, enrichment procedure
       write-concept-overview                                                        human page per concept (docs/concepts/<concept>.md), outside the graph
-      cleanup-skill, load-concept-skills, explore-concept-skills                    building blocks
+      cleanup-skill                                                                 building block
       code-architecture-design, use-code-architecture-design-check                  design gate + brief
+        code-architecture-design/references   explore-concepts.md (explore step, read by the design skill)
       refactor-scout                                                                advisory Haiku scan of a scope file (src/scout/, `code-graph scout`; spawns plugin/agents/refactor-scout.md)
       code-graph-install, code-graph-update, code-graph-uninstall                   per-project setup
       add-concept, code-graph-retrieval                                            graph-side skills (retrieval is user-run, model invocation disabled)

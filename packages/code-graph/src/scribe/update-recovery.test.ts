@@ -226,7 +226,10 @@ describe("the allowlist: the command the session is told to type matches its Bas
   });
 
   it("the update-concept-skills unattended mode types the named command, not the variable form", () => {
-    const text = fs.readFileSync(path.resolve(PKG, "../../plugin/skills/update-concept-skills/SKILL.md"), "utf8");
+    const text = fs.readFileSync(
+      path.resolve(PKG, "../../plugin/skills/update-concept-skills/references/unattended.md"),
+      "utf8"
+    );
     const start = text.indexOf("- **The command (the hook's run).**");
     const end = text.indexOf("- **Claim the run first**");
     assert.ok(start >= 0 && end > start, "the unattended command bullet is present, before the claim step");

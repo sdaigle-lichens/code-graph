@@ -1,6 +1,6 @@
 ---
 name: use-code-architecture-design-check
-description: Pre-design gate. Evaluates whether the current task requires running the code-architecture-design skill before implementation.
+description: "Pre-design gate: decides whether the current task needs code-architecture-design before implementation."
 allowed-tools: Read, Grep, Glob, Bash
 user-invocable: false
 ---
@@ -11,9 +11,13 @@ Before starting any implementation, run this check to decide whether `code-archi
 
 ## 1. Concept-skill list
 
-Run the `load-concept-skills` skill.
+Run it alone in its own Bash call:
 
-If it reports **NO LIST**, this project has no concept-skill list — reason about concepts directly from the codebase instead, checking the available skills list first (a project skill may already document the relevant pattern) before opening source files. If a code graph exists, `node "${CLAUDE_PLUGIN_ROOT}/scripts/code-graph.cjs" query impact <symbol>` shows how far a change to an existing symbol reaches (many dependents across concepts counts toward question 2); with no graph or no tsconfig, skip it.
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/code-graph.cjs" skills list
+```
+
+Empty output, `No concept skills found.` or a blocked command is **NO LIST**: this project has no concept-skill list — reason about concepts directly from the codebase instead, checking the available skills list first (a project skill may already document the relevant pattern) before opening source files. If a code graph exists, `node "${CLAUDE_PLUGIN_ROOT}/scripts/code-graph.cjs" query impact <symbol>` shows how far a change to an existing symbol reaches (many dependents across concepts counts toward question 2); with no graph or no tsconfig, skip it.
 
 ## 2. Evaluate
 

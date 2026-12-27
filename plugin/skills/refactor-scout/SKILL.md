@@ -1,13 +1,14 @@
 ---
 name: refactor-scout
-description: "Advisory refactor scan that prints a PROPOSALS: block for a person to triage and changes no code. Pass the path of a scope file (one existing file per line, relative to the git root). Use when a project configures it for an epic boundary or the user asks for it by name, not for search or review."
+description: "Advisory refactor scan of a scope file (pass its path); changes no code. Use when a project configures it for an epic boundary or the user asks for it by name, not for search or review."
 argument-hint: "<scope-file>"
 allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/code-graph.cjs" scout *), Agent, Edit(scribe-output/scout/**)
 ---
 
 # Refactor Scout
 
-Scope file: `$ARGUMENTS`. No path given: print `refactor-scout: no scope file given` and stop.
+Scope file: `$ARGUMENTS` (one existing file per line, relative to the git root). No path given: print
+`refactor-scout: no scope file given` and stop.
 
 A config in a git subdirectory needs an absolute scope file path, and the session started in that
 subdirectory or `--root`: from the git root the config is not found, and a relative path does not

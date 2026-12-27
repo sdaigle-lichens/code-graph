@@ -1,6 +1,6 @@
 ---
 name: update-single-concept-skill
-description: "Deepens one concept skill from skeleton to useful: researches the concept, expands its SKILL.md and sub-concepts, and writes per-agent notes. Use when a concept skill is thin, an agent reports a gap in one, or the user asks to improve or flesh out a specific concept skill."
+description: "Researches and deepens one concept skill. Use when it is thin, an agent reports a gap in it, or the user asks to improve or flesh out a specific concept skill."
 ---
 
 # Update Single Concept Skill
@@ -26,7 +26,12 @@ which one.)
 
 ### 1. Find it, and read how mature it is
 
-Run the `load-concept-skills` skill. **NO LIST** → tell the user to run `create-concept-skills`.
+```bash
+cg skills list
+```
+
+Empty output, `No concept skills found.` or a blocked command is **NO LIST** → tell the user to run
+`create-concept-skills`.
 
 | Version | What it means | This pass |
 | --- | --- | --- |

@@ -1,6 +1,7 @@
 ---
 description: Query or search the code-graph database (concept/impact/cross/vertex or natural-language search)
 argument-hint: [concept|impact|cross|vertex] <args> | <natural language query>
+disable-model-invocation: true
 ---
 
 # /graph

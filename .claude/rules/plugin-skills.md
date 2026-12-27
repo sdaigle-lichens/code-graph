@@ -26,8 +26,21 @@ read-only agent (`plugin/agents/refactor-scout.md`). Rules when editing them:
   renamed or removed field, or a new required one) keeps accepting the old shape for one version so
   maestro can follow.
 - The plugin adds no session context (the graph-context SessionStart hook was removed in 0.3.29,
-  ticket 054). `code-graph-retrieval` stays user-run (`disable-model-invocation: true`). Do not
+  ticket 054). `code-graph-retrieval` and `/graph` stay user-run (`disable-model-invocation: true`). Do not
   reintroduce anything that steers sessions to the graph before grep.
+- No other skill or command becomes user-only: Claude Code does not let another skill or a subagent invoke a
+  user-only one, so a flow that a skill or subagent starts stays model-invocable.
+- The listing (name + description of every model-invocable plugin skill and command) totals at most 1,800
+  characters (`LISTING_BUDGET` in `packages/code-graph/src/skills/plugin-surface.test.ts`). Quote a description
+  that contains a colon followed by a space.
+- A reference file a skill Reads (`references/*.md`) is not expanded like an invoked skill: no `!` injection,
+  no `$ARGUMENTS` and no plugin-root variable in it. The calling SKILL.md gives the command form.
+- `update-concept-skills/SKILL.md` stays at most 21,000 bytes (`UPDATE_SKILL_MAX_BYTES`, same test). Unattended-only
+  rules go in `references/unattended.md`; move a rule, never drop it to meet the size.
+- A test fails when a plugin skill or reference file tells Claude to run a plugin skill that is user-only or does
+  not exist.
+- Design steps (`code-architecture-design`, `use-code-architecture-design-check`, `references/explore-concepts.md`)
+  run `query impact` and `query cross`, never `search` or `query concept`.
 - The only hooks allowed in `plugin/hooks/` are maintenance hooks: they keep the store current and
   report only through `systemMessage` (Stop/SubagentStop `refresh-skills`, ticket 045). A hook must
   never inject `additionalContext`, block a stop, or suggest retrieval, and it always exits 0.

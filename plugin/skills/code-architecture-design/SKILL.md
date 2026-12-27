@@ -1,6 +1,6 @@
 ---
 name: code-architecture-design
-description: "Designs a deep module before implementation: much behaviour behind a small interface, at a deliberate seam. Use when use-code-architecture-design-check says so, a task adds or reshapes a concept, several architectures are plausible, or the user asks to design a module, interface or seam."
+description: "Designs a deep module before implementation. Use when use-code-architecture-design-check says so, a task adds or reshapes a concept, several architectures are plausible, or the user asks to design a module, interface or seam."
 allowed-tools: Read, Grep, Glob, Bash
 ---
 
@@ -12,8 +12,16 @@ The aim is leverage for callers, locality for maintainers, and testability for e
 
 ## 1. Load the project's concepts
 
-Run the `explore-concept-skills` skill to find and load the concept skills this task touches, before
-designing anything. Carry every concept it names into the Design Brief's **Concepts touched** field —
+Load the concept skills this task touches before designing anything. First the list, alone in its own
+Bash call:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/code-graph.cjs" skills list
+```
+
+Empty output, `No concept skills found.` or a blocked command is **NO LIST**. Either way, Read
+`${CLAUDE_PLUGIN_ROOT}/skills/code-architecture-design/references/explore-concepts.md` and follow it with
+that result. Carry every concept it has you name into the Design Brief's **Concepts touched** field —
 name, in the brief, every concept the new module sits next to.
 
 **When the code graph exists** (`scribe.config.json` with a built store), also ground the callers

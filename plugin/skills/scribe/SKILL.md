@@ -1,6 +1,6 @@
 ---
 name: scribe
-description: "Where project documentation goes (concept skills for agents, docs/ for humans), the extract + apply step after a SKILL.md edit, the skill-gap channel, and concept enrichment. Use when writing or moving project docs, deciding skill vs doc, when a concept skill accumulates narrative, or to enrich a concept."
+description: "Where project docs go, extract + apply after a SKILL.md edit, the skill-gap channel, enrichment. Use when writing or moving project docs, deciding skill vs doc, when a concept skill accumulates narrative, or to enrich a concept."
 allowed-tools: Bash, Read, Glob, Grep, Write
 ---
 

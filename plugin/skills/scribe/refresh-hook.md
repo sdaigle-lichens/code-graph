@@ -63,8 +63,9 @@ stages its SKILL.md files and a manifest in `scribe-output/update-staging/`. The
 stamps them afterwards, and reports the run as incomplete (repo-level record untouched) when any concept
 failed, or its SKILL.md was edited during the run (the runner does not overwrite it). An incomplete run's report ends with "To finish": each unfinished concept, its staged file and
 the command or skill that finishes it; the lock is released however the run ends. A staged file is
-installed with `refresh-skills --install-staged <concept>` (see `update-concept-skills`; it refuses a draft
-whose SKILL.md changed since it was staged). Before starting `claude`, the runner stamps by itself (no session) every concept whose SKILL.md
+installed with `refresh-skills --install-staged <concept>` (it refuses a draft whose SKILL.md changed since
+it was staged): first Read `../update-concept-skills/references/finish-incomplete-run.md`, relative to this
+file's directory. Before starting `claude`, the runner stamps by itself (no session) every concept whose SKILL.md
 already moved with its code (every commit since its `last-update` that touched its files made a real update
 of its SKILL.md, and no uncommitted change to them), among the concepts it was given, or those behind HEAD when
 it was given none; with none left, no `claude -p` session starts. Its prompt carries `claimed: by the runner`: the runner already holds the claim and the lock,
