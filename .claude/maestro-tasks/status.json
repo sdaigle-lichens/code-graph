@@ -792,6 +792,11 @@
   },
   "111-cut-the-plugin-s-always-on-context-by-about-40-and-stop-loading-unattended-only-text.md": {
     "status": "done",
-    "blockedBy": []
+    "blockedBy": [],
+    "landing": {
+      "result": "merged",
+      "sha": "d4a60ab65746858732db5f7c5061c3f649f9da83",
+      "at": "2026-12-27T21:43:53.366Z"
+    }
   }
 }
