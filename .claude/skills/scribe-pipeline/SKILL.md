@@ -3,8 +3,8 @@ name: scribe-pipeline
 description: The code-graph write path — extract a concept to .ast.json, apply it to the SQLite store with drift detection, enrichment, the refresh hook and the unattended update run. Use when changing packages/code-graph/src/scribe.
 metadata:
   type: concept-skill
-  version: "1.34"
-  last-update: 9239100011ad96034345b4d70b302abc2b7a4493
+  version: "1.35"
+  last-update: d5db16fe2836831fdb01d52a1254e3b369417049
   cleaned-size: 12020
   cleaned-sub-size: 14447
 ---
@@ -15,7 +15,7 @@ The write path: `extract <concept>` → `scribe-output/<concept>.ast.json` → (
 
 Two parts have their own file; read it before touching their code:
 
-- [sub-concepts/refresh-hook.md](sub-concepts/refresh-hook.md): `refresh-skills`, the Stop hook, its lock, memo, pause, notices, `.ast.json` commit and state ignore lines (`skill-refresh.ts`, `refresh-memo.ts`, `worktree-pause.ts`, `hook-notice.ts`, `state-ignore.ts`).
+- [sub-concepts/refresh-hook.md](sub-concepts/refresh-hook.md): `refresh-skills`, the Stop hook, its lock, memo, pause, notices, `.ast.json` commit and state ignore lines (`skill-refresh.ts`, `refresh-memo.ts`, `worktree-pause.ts`, `hook-notice.ts`, `state-ignore.ts`). What the hook prints is under "The hook's message" below.
 - [sub-concepts/unattended-update.md](sub-concepts/unattended-update.md): the hook-started `claude -p` update run, from claim through staged install, report and commit (`update-run.ts`, `update-staging.ts`, `update-commit.ts`, `pending-renames.ts`, `read-only-git.ts`, `unattended-guard.ts`).
 
 ## File map
@@ -29,6 +29,7 @@ Two parts have their own file; read it before touching their code:
 | `scribe/apply.ts` | upserts vertices and edges, drift detection, archives vanished vertices, rebuilds FTS. Modes: interactive rename (`y`/`n`/skip-all), `--approve-drift`, `--dry-run` (`--json`), `--defer-renames`, `--approve-unambiguous-renames` |
 | `scribe/atomic-write.ts` | `writeFileAtomic` for `.ast.json` and `.enriched.json`; `removeTempFilesOf` |
 | `scribe/exit-codes.ts` | `EXIT_RENAMES_DEFERRED` (10), `EXIT_UPDATE_NOT_CLAIMED` (14), `EXIT_AST_WRITTEN_BY_NEWER` (15); no imports |
+| `scribe/hook-message.ts` | `HookItem` and `renderHookMessage`, the one layout of the hook's message; no imports |
 | `scribe/bootstrap.ts` | `SCHEMA_VERSION`, the `search_fts` table, `rebuildSearchIndex`, `ensureSearchIndexFormat`; `assertStoreNotNewer` / `NewerStoreError`; `openStoreOrExit` (exit 3) |
 | `scribe/db.ts` | `resolveDbPath` and cached store handles. `getStore` sets `PRAGMA busy_timeout` before `PRAGMA journal_mode = WAL`; keep that order |
 | `scribe/enrich.ts` | `enrich targets` (`--all`, `--core` no-op, `--vertex`, `--summary [--json]`; with no concept, the roll-up `enrichTargetsRollup`), `enrich merge`, `enrich prune`; `enrichmentIsCurrent`; `isConceptApplied` |
@@ -42,6 +43,14 @@ Two parts have their own file; read it before touching their code:
 | `src/fixture-snapshot.ts` | test-only `fromSnapshot(key, dest, build)`; the key must name everything `build` depends on |
 
 **The hook path must not load the store:** the files of both sub-concepts and of the cleanup, except `skill-refresh.ts` and `refresh-memo.ts`, import no store module, ts-morph or typescript. Hook code takes the store path from `dbPathFor(cfg)` (`config.ts`), never `resolveDbPath`, which imports `node:sqlite`. They reach `skills/report.ts` only through a dynamic `import()` and a type-only import.
+
+## The hook's message
+
+- Each source returns `HookItem[]` (`section`, `text`, optional `command`, `notes`, `report`) and formats nothing itself: `refreshItems` (`skill-refresh.ts`), `refreshCommitItems` (`update-commit.ts`), `updateItems` (`update-run.ts`), `pausedItems` (`worktree-pause.ts`, one item per unmerged worktree). `cli.ts` collects them and calls `renderHookMessage` once. Never add a `code-graph: ...` line of your own.
+- Sections, in print order: `needs-you`, `running`, `not-finished` (tried again without the person), `done`. Empty ones are left out; no items means a silent stop. One plain sentence per item; anything the person must run goes in `command`, exactly as typed (paths through `shellWord`).
+- Only one `Details:` line is printed, from the first item that has a `report`.
+- An incomplete update run is `needs-you`; a failed cleanup is `not-finished` (`cleanupFailed` in the run state).
+- The model and off switches of background runs show only with the first run started in a project (`takeSettingsNotice`, record `.update-skills.settings`: once per project, not per HEAD). Every report header repeats them.
 
 ## Unattended skill cleanup
 
