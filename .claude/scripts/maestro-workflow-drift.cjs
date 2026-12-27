@@ -23,6 +23,8 @@
 //   { "checked": false, "summary": "...", "workflows": [], "report": [], "apply": "" }
 // `verdict` is identical | differs | missing-in-project | project-only. `report` is the human text,
 // one line per workflow plus the detail of those that differ, ending with how to apply.
+// A project fork of a core agent (`reviewer-cold` from `reviewer`, `346`) counts as that core agent,
+// by its `agent-forks.json` record (`forkTemplateOf`, lib/maestro-session.cjs), never as a builder.
 // `offers` lists the seed routes the project's workflow lacks: scribe -> test (`227`) and, per builder,
 // builder -> test, scribe -> builder and builder -> reviewer (`239`); empty when the workflow has them
 // or lacks the steps they join. Like everything here it is information.
@@ -32,6 +34,49 @@ const path = require("path");
 const { defaultV3Config, SCRIBE_TEST_FOLLOWUP_LABEL, builderFollowupRoutes } = require("./lib/maestro-seed.cjs");
 
 const CORE_AGENTS = new Set(["test", "reviewer", "refactor", "scribe"]);
+
+/**
+ * `346`: is this agent a core agent, or a project fork of one? A renamed fork (`reviewer-cold`, forked
+ * from `reviewer`) keeps its template's role, read from its `agent-forks.json` record by the same
+ * `forkTemplateOf` the channel write guard uses. A fork with no record is judged by its own name. A
+ * lib without the helper (older runtime) falls back to the name alone.
+ */
+function coreAgentTest(projectDir) {
+  const roleOfAgent = agentRole(projectDir);
+  return (name) => typeof name === "string" && CORE_AGENTS.has(roleOfAgent(name));
+}
+
+/**
+ * `350`: the role an agent plays: its template's bare name for a renamed fork, read from the fork
+ * records of `projectDir` AND its main checkout (a worker worktree has no `agent-forks.json` of its
+ * own), else its own bare name. A lib without the helpers (older runtime) falls back to the name.
+ */
+function agentRole(projectDir) {
+  const bareOf = (name) => (name.includes(":") ? name.slice(name.lastIndexOf(":") + 1) : name);
+  let lib = null;
+  try {
+    lib = require("./lib/maestro-session.cjs");
+  } catch {
+    lib = null;
+  }
+  if (!lib || typeof lib.roleResolver !== "function" || typeof lib.roleRoots !== "function") {
+    return (name) => (typeof name === "string" ? bareOf(name) : "");
+  }
+  let resolve;
+  try {
+    resolve = lib.roleResolver(lib.roleRoots(projectDir, null));
+  } catch {
+    return (name) => (typeof name === "string" ? bareOf(name) : "");
+  }
+  return (name) => {
+    if (typeof name !== "string") return "";
+    try {
+      return resolve(name) || bareOf(name);
+    } catch {
+      return bareOf(name);
+    }
+  };
+}
 const APPLY =
   "To apply a change, open the workflow in the Maestro app, or run the update-workflow skill with the change you want. Nothing here was changed.";
 
@@ -54,7 +99,7 @@ function workflowList(cfg) {
 }
 
 /** The implementation agents the project's own workflows name, so the seed's node ids line up. */
-function implAgentsOf(cfg, workflows) {
+function implAgentsOf(cfg, workflows, isCore = (name) => CORE_AGENTS.has(name)) {
   const instanceAgent = new Map(
     arr(cfg.workflow_instances)
       .filter(isObject)
@@ -66,8 +111,7 @@ function implAgentsOf(cfg, workflows) {
       if (!isObject(n) || n.type !== "agent") continue;
       const name = n.instance ?? n.id;
       const agent = instanceAgent.get(name) ?? name;
-      if (typeof name === "string" && !CORE_AGENTS.has(name) && !CORE_AGENTS.has(agent) && !out.includes(name))
-        out.push(name);
+      if (typeof name === "string" && !isCore(name) && !isCore(agent) && !out.includes(name)) out.push(name);
     }
     return out;
   };
@@ -79,7 +123,7 @@ function implAgentsOf(cfg, workflows) {
   return ["backend"];
 }
 
-function buildSeed(projectDir, cfg, workflows) {
+function buildSeed(projectDir, cfg, workflows, isCore = coreAgentTest(projectDir)) {
   const skillMap = {};
   for (const i of arr(cfg.workflow_instances)) {
     if (isObject(i) && typeof i.name === "string") skillMap[i.name] = strs(i.referenced_skills);
@@ -94,7 +138,7 @@ function buildSeed(projectDir, cfg, workflows) {
     const node = arr(w.nodes).find((n) => isObject(n) && n.type === "skill" && typeof n.skill === "string" && n.skill);
     if (node) designCheck = node.skill;
   }
-  return defaultV3Config(implAgentsOf(cfg, workflows), skillMap, designCheck ? { designCheck } : {});
+  return defaultV3Config(implAgentsOf(cfg, workflows, isCore), skillMap, designCheck ? { designCheck } : {});
 }
 
 function nodeLabel(id, cfgs) {
@@ -252,7 +296,7 @@ function successPath(wf) {
  * workflow with a test, a reviewer and a scribe step and a builder ON its success path. That is the
  * default and tdd shape. The seeded Tests workflow keeps its builders off the path and is offered none.
  */
-function routeOffers(cfg, wf) {
+function routeOffers(cfg, wf, isCore = (name) => CORE_AGENTS.has(name), roleOfAgent = (name) => name) {
   const agentOf = (n) => {
     const inst = arr(cfg.workflow_instances).find((i) => isObject(i) && i.name === (n.instance ?? n.id));
     return inst?.agent ?? n.instance ?? n.id;
@@ -260,7 +304,8 @@ function routeOffers(cfg, wf) {
   const agentNodes = arr(wf.nodes).filter((n) => isObject(n) && n.type === "agent");
   const idsOf = (test) => agentNodes.filter(test).map((n) => n.id);
   const step = {};
-  for (const role of CORE_AGENTS) step[role] = idsOf((n) => agentOf(n) === role);
+  // `350`: a step is a role's when its agent PLAYS that role, so a renamed fork of scribe is a scribe step.
+  for (const role of CORE_AGENTS) step[role] = idsOf((n) => roleOfAgent(agentOf(n)) === role);
   const has = (from, to) =>
     arr(wf.edges).some((e) => isObject(e) && e.kind === "condition" && from.includes(e.from) && to.includes(e.to));
 
@@ -277,11 +322,7 @@ function routeOffers(cfg, wf) {
   const onPath = successPath(wf);
   const nameOf = (n) => n.instance ?? n.id;
   const builders = [
-    ...new Set(
-      agentNodes
-        .filter((n) => onPath.has(n.id) && !CORE_AGENTS.has(agentOf(n)) && !CORE_AGENTS.has(nameOf(n)))
-        .map(nameOf)
-    ),
+    ...new Set(agentNodes.filter((n) => onPath.has(n.id) && !isCore(agentOf(n)) && !isCore(nameOf(n))).map(nameOf)),
   ];
   for (const r of builderFollowupRoutes(builders)) {
     const ids = (end) => (builders.includes(end) ? idsOf((n) => nameOf(n) === end) : step[end]);
@@ -323,7 +364,9 @@ function analyze(projectDir) {
   if (!isObject(cfg) || cfg.version !== 3) return unchecked("maestro.json is not a version 3 config");
 
   const projectWfs = workflowList(cfg);
-  const seed = buildSeed(projectDir, cfg, projectWfs);
+  const isCore = coreAgentTest(projectDir);
+  const roleOfAgent = agentRole(projectDir);
+  const seed = buildSeed(projectDir, cfg, projectWfs, isCore);
   const seedWfs = workflowList(seed);
   const seedByName = new Map(seedWfs.map((w) => [norm(w.name), w]));
   const projByName = new Map();
@@ -342,7 +385,7 @@ function analyze(projectDir) {
           edges: { added: [], removed: [], retargeted: [] },
           skills: [],
         };
-    entry.offers = routeOffers(cfg, pw);
+    entry.offers = routeOffers(cfg, pw, isCore, roleOfAgent);
     workflows.push(entry);
   }
   for (const sw of seedWfs) {

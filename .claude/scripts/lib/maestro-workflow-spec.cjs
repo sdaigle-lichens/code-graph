@@ -180,6 +180,150 @@ function bareAgentName(s) {
   return (s || "").split(":").pop() ?? "";
 }
 
+// src/core/contracts.ts
+var AVATAR_PARTS = {
+  sex: [
+    { id: "male", name: "Male" },
+    { id: "female", name: "Female" }
+  ],
+  eyes: [
+    { id: "brows", name: "Brows" },
+    { id: "cyclops", name: "Cyclops" },
+    { id: "cyclops2", name: "Cyclops (alt)" },
+    { id: "brows_thin", name: "Thin Brows" }
+  ],
+  hair: [
+    { id: "plain", name: "Plain" },
+    { id: "bangslong", name: "Long Bangs" },
+    { id: "bob", name: "Bob" },
+    { id: "buzzcut", name: "Buzzcut" },
+    { id: "dreadlocks_short", name: "Short Dreadlocks" },
+    { id: "pixie", name: "Pixie Cut" },
+    { id: "afro", name: "Afro" },
+    { id: "curly_short", name: "Curly Short" },
+    { id: "mop", name: "Mop" },
+    { id: "cornrows", name: "Cornrows" },
+    { id: "unkempt", name: "Unkempt" },
+    { id: "high_and_tight", name: "High & Tight" },
+    { id: "flat_top_fade", name: "Flat Top Fade" },
+    { id: "curly_short2", name: "Curly Short (Alt)" },
+    { id: "spiked", name: "Spiked" },
+    { id: "cowlick", name: "Cowlick" },
+    { id: "jewfro", name: "Jewfro" },
+    { id: "natural", name: "Natural" },
+    { id: "longhawk", name: "Long Hawk" },
+    { id: "swoop", name: "Swoop" }
+  ],
+  torso: [
+    { id: "tshirt", name: "T-Shirt" },
+    { id: "tshirt_buttoned", name: "Buttoned Shirt" },
+    { id: "leather_armour", name: "Leather Armor" },
+    { id: "plate_armour", name: "Plate Armor" },
+    { id: "chainmail", name: "Chainmail" },
+    { id: "legion_armour", name: "Legion Armor" },
+    { id: "longsleeve", name: "Long-Sleeve Shirt" },
+    { id: "polo", name: "Polo Shirt" },
+    { id: "vneck", name: "V-Neck Shirt" },
+    { id: "overalls", name: "Overalls" },
+    { id: "suspenders", name: "Suspenders" },
+    { id: "shortsleeve_plain", name: "Short-Sleeve Shirt" },
+    { id: "henley", name: "Henley Shirt" },
+    { id: "scoop_sweater", name: "Scoop Neck Sweater" },
+    { id: "scoop_tee", name: "Scoop Neck Tee" },
+    { id: "sleeveless2", name: "Sleeveless Shirt" },
+    { id: "longsleeve_buttoned", name: "Buttoned Overshirt" },
+    { id: "longsleeve_vneck", name: "Long V-Neck Shirt" }
+  ],
+  legs: [
+    { id: "pants", name: "Pants" },
+    { id: "shorts", name: "Shorts" },
+    { id: "skirt_plain", name: "Plain Skirt" },
+    { id: "skirt_legion", name: "Legion Skirt" },
+    { id: "formal", name: "Formal Trousers" },
+    { id: "cuffed", name: "Cuffed Trousers" },
+    { id: "leggings", name: "Leggings" },
+    { id: "hose", name: "Hose" },
+    { id: "pantaloons", name: "Pantaloons" },
+    { id: "formal_striped", name: "Pinstripe Trousers" },
+    { id: "leggings2", name: "Tight Leggings" },
+    { id: "plate_greaves", name: "Plate Greaves" },
+    { id: "cargo_pants", name: "Cargo Pants" }
+  ],
+  feet: [
+    { id: "shoes_basic", name: "Shoes" },
+    { id: "boots_basic", name: "Boots" },
+    { id: "sandals", name: "Sandals" },
+    { id: "shoes_ghillies", name: "Ghillie Shoes" },
+    { id: "boots_fold", name: "Cuffed Boots" },
+    { id: "boots_rimmed", name: "Rimmed Boots" },
+    { id: "slippers", name: "Slippers" },
+    { id: "socks_high", name: "High Socks" },
+    { id: "plate_boots", name: "Plate Boots" },
+    { id: "socks_ankle", name: "Ankle Socks" },
+    { id: "socks_tabi", name: "Tabi Socks" },
+    { id: "shoes_revised", name: "Pointed Shoes" },
+    { id: "shoes_sara", name: "Strappy Shoes" },
+    { id: "boots_revised", name: "Riding Boots" },
+    { id: "sabatons", name: "Sabatons" }
+  ],
+  hat: [
+    { id: "bandana", name: "Bandana" },
+    { id: "bowler", name: "Bowler Hat" },
+    { id: "crown", name: "Crown" },
+    { id: "barbarian_helmet", name: "Barbarian Helmet" },
+    { id: "tophat", name: "Top Hat" },
+    { id: "legion_helmet", name: "Legion Helmet" },
+    { id: "hood", name: "Hood" },
+    { id: "wizard", name: "Wizard Hat" },
+    { id: "cavalier", name: "Cavalier Hat" },
+    { id: "mail", name: "Mail Coif" },
+    { id: "norman", name: "Norman Helmet" },
+    { id: "tiara", name: "Tiara" },
+    { id: "hood_sack", name: "Sack Hood" },
+    { id: "leather_cap", name: "Leather Cap" },
+    { id: "kerchief", name: "Kerchief" },
+    { id: "bonnie", name: "Bonnet" },
+    { id: "celestial_moon", name: "Crescent Moon Hat" },
+    { id: "headband_thick", name: "Headband" },
+    { id: "visor_round", name: "Round Visor" }
+  ]
+};
+var HAIR_RECOLOR_SHAPES = AVATAR_PARTS.hair.map((opt) => opt.id);
+
+// src/core/step-names.ts
+var GENERATED_SEPARATOR = "--";
+var PATHS_ONLY_PAYLOAD = [
+  "```json",
+  "{",
+  '  "task_file": "<path of the active task file, .claude/maestro-tasks/NNN-*.md>",',
+  `  "direction_brief": "<path of the manager review's direction brief, the round's review file>",`,
+  `  "plan_review_notes": "<path of the task's plan-review notes, or null when it has none>",`,
+  '  "diff_range": "<base>..HEAD, the range the cold review reads (uncommitted work included when it ends at HEAD)"',
+  "}",
+  "```",
+  "",
+  "Only these four paths. No summary of the change, no design notes, no areas of concern: the step reads the diff without the builder's account of it.",
+  ""
+].join("\n");
+function bare(name) {
+  return name.slice(name.lastIndexOf(":") + 1);
+}
+function stepSlug(step) {
+  if (typeof step !== "string") return "";
+  return step.normalize("NFKD").replace(new RegExp("\\p{M}+", "gu"), "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/g, "");
+}
+function generatedAgentName(base, step) {
+  const b = bare(typeof base === "string" ? base.trim() : "");
+  const slug = stepSlug(step);
+  if (!b || !slug) return "";
+  return `${b}${GENERATED_SEPARATOR}${slug}`;
+}
+function baseOfGenerated(name) {
+  if (typeof name !== "string") return null;
+  const at = name.indexOf(GENERATED_SEPARATOR);
+  return at > 0 ? name.slice(0, at) : null;
+}
+
 // src/core/config-validate.ts
 function duplicateAgentTypes(cfg) {
   if (!cfg) return [];
@@ -202,7 +346,7 @@ function duplicateAgentTypes(cfg) {
       issues.push({
         kind: "duplicate-agent-type",
         workflow: wf.name,
-        detail: `Workflow "${wf.name}" places ${list.length} instances on agent "${agent}" (${list.join(", ")}) \u2014 the runtime routes handoffs by agent type and can only see one of them. Fork "${agent}" as a new agent so each instance is distinct.`
+        detail: `Workflow "${wf.name}" places ${list.length} instances on agent "${agent}" (${list.join(", ")}) \u2014 the runtime routes handoffs by agent type and can only see one of them. Name the second step (${agent} as "<step name>") so Maestro gives it an agent of its own.`
       });
     }
   }
@@ -212,7 +356,14 @@ function duplicateAgentTypes(cfg) {
 // src/core/workflow-spec.ts
 var SIDE_COLUMN_X = 360;
 var MANAGER_REVIEW_ID = /^manager_review-\d+$/;
+var NAMED_STEP = /^(\S+)\s+as\s+"(.+)"$/;
 function parseStep(step) {
+  const named = NAMED_STEP.exec(step.trim());
+  if (named) {
+    const name = generatedAgentName(named[1], named[2]);
+    if (name) return { id: name, type: "agent", instance: name, named: { base: named[1], step: named[2].trim() } };
+    return { id: step, type: "agent", instance: step, unusableStep: named[2] };
+  }
   if (step === "human_review-1") return { id: step, type: "human_review" };
   if (MANAGER_REVIEW_ID.test(step)) return { id: step, type: "manager_review" };
   if (step.startsWith("skill:")) {
@@ -253,11 +404,28 @@ function applyWorkflowSpec(cfg, spec, mode) {
   const instancesByName = new Map(cfg.workflow_instances.map((i) => [i.name, i]));
   const createdInstances = [];
   const newInstances = [];
+  const namedStepText = /* @__PURE__ */ new Map();
+  function resolveNamedStep(token, name, base, step) {
+    namedStepText.set(name, step);
+    const found = instancesByName.get(name);
+    if (found) return found;
+    if (baseOfGenerated(bareAgentName(base))) {
+      errors.push(`Step "${token}": "${base}" is itself a named step's agent; name a step of its base agent instead.`);
+      return "refused";
+    }
+    const bareBase = bareAgentName(base);
+    if (!cfg.agents_available.some((a) => bareAgentName(a) === bareBase)) return null;
+    const inst = { name, agent: name, step, loaded_skills: [], referenced_skills: [] };
+    instancesByName.set(name, inst);
+    newInstances.push(inst);
+    createdInstances.push(name);
+    return inst;
+  }
   function resolveAgentInstance(name) {
     const found = instancesByName.get(name);
     if (found) return found;
-    const bare = bareAgentName(name);
-    const offered = cfg.agents_available.some((a) => bareAgentName(a) === bare);
+    const bare2 = bareAgentName(name);
+    const offered = cfg.agents_available.some((a) => bareAgentName(a) === bare2);
     if (!offered) return null;
     const inst = { name, agent: name, loaded_skills: [], referenced_skills: [] };
     instancesByName.set(name, inst);
@@ -274,6 +442,21 @@ function applyWorkflowSpec(cfg, spec, mode) {
   const placedBareAgents = /* @__PURE__ */ new Map();
   function buildNode(token, x, y) {
     const parsed = parseStep(token);
+    if (parsed.unusableStep !== void 0) {
+      errors.push(
+        `Step "${token}": the step name "${parsed.unusableStep}" has no letters or digits, so it cannot name an agent.`
+      );
+      return null;
+    }
+    if (parsed.named) {
+      const prior = namedStepText.get(parsed.id);
+      if (prior !== void 0 && prior !== parsed.named.step) {
+        errors.push(
+          `The steps "${prior}" and "${parsed.named.step}" of "${parsed.named.base}" both make agent "${parsed.id}" (step "${token}"): name the second step differently.`
+        );
+        return null;
+      }
+    }
     const already = nodeById.get(parsed.id);
     if (already) return already;
     if (parsed.type === "human_review" || parsed.type === "manager_review" || parsed.type === "skill") {
@@ -287,7 +470,9 @@ function applyWorkflowSpec(cfg, spec, mode) {
       nodes.push(node2);
       return node2;
     }
-    const inst = resolveAgentInstance(parsed.instance);
+    const resolved = parsed.named ? resolveNamedStep(token, parsed.instance, parsed.named.base, parsed.named.step) : resolveAgentInstance(parsed.instance);
+    if (resolved === "refused") return null;
+    const inst = resolved;
     if (!inst) {
       const available = cfg.agents_available.length > 0 ? cfg.agents_available.join(", ") : "(none)";
       errors.push(
@@ -295,15 +480,15 @@ function applyWorkflowSpec(cfg, spec, mode) {
       );
       return null;
     }
-    const bare = bareAgentName(inst.agent);
-    const placedAs = placedBareAgents.get(bare);
+    const bare2 = bareAgentName(inst.agent);
+    const placedAs = placedBareAgents.get(bare2);
     if (placedAs && placedAs !== inst.name) {
       errors.push(
-        `Steps "${placedAs}" and "${inst.name}" both resolve to agent "${bare}" \u2014 two instances of the same agent cannot be placed in one workflow.`
+        `Steps "${placedAs}" and "${inst.name}" both resolve to agent "${bare2}" \u2014 two instances of the same agent cannot be placed in one workflow.`
       );
       return null;
     }
-    placedBareAgents.set(bare, inst.name);
+    placedBareAgents.set(bare2, inst.name);
     const node = {
       id: parsed.id,
       type: "agent",

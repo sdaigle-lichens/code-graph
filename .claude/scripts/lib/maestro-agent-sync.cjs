@@ -50,8 +50,8 @@ __export(maestro_agent_sync_exports, {
 module.exports = __toCommonJS(maestro_agent_sync_exports);
 
 // src/core/agent-sync.ts
-var import_node_fs4 = __toESM(require("node:fs"), 1);
-var import_node_path8 = __toESM(require("node:path"), 1);
+var import_node_fs9 = __toESM(require("node:fs"), 1);
+var import_node_path12 = __toESM(require("node:path"), 1);
 
 // ../../packages/claude-fs/src/config/directories.ts
 var import_node_path = __toESM(require("node:path"), 1);
@@ -211,6 +211,26 @@ function unifiedDiffText(lines, context = 3) {
   return out.join("\n");
 }
 
+// src/core/fork-template.ts
+var import_node_fs3 = __toESM(require("node:fs"), 1);
+var import_node_path7 = __toESM(require("node:path"), 1);
+
+// src/core/worktree.ts
+var import_node_fs2 = __toESM(require("node:fs"), 1);
+var import_node_path6 = __toESM(require("node:path"), 1);
+
+// src/core/runtime-helpers.ts
+var import_node_fs = __toESM(require("node:fs"), 1);
+var import_node_path5 = __toESM(require("node:path"), 1);
+
+// src/core/fork-template.ts
+function templateNameOf(record) {
+  const match = record.templateBody.match(/^---\s*\n([\s\S]*?)\n---/);
+  const line = match?.[1].split("\n").find((l) => /^name\s*:/.test(l));
+  const value = line?.slice(line.indexOf(":") + 1).trim().replace(/^["']|["']$/g, "");
+  return value || record.agentName;
+}
+
 // src/core/sync-decision.ts
 function decideSync({
   tracking,
@@ -224,16 +244,17 @@ function decideSync({
   if (localHash === null) return "materialize";
   if (tracking.kind === "untracked") return matchesKnownVersion ? "adopt" : "unchanged";
   if (localHash !== tracking.hash) return "stale-customized";
-  return templateAdvanced ? "refresh" : "unchanged";
+  if (!templateAdvanced) return "unchanged";
+  return tracking.carriesEdits ? "stale-customized" : "refresh";
 }
 
 // src/core/agent-fork-record.ts
-var import_node_fs3 = __toESM(require("node:fs"), 1);
-var import_node_path7 = __toESM(require("node:path"), 1);
+var import_node_fs8 = __toESM(require("node:fs"), 1);
+var import_node_path11 = __toESM(require("node:path"), 1);
 
 // src/core/agent-descriptions.ts
-var import_node_fs = __toESM(require("node:fs"), 1);
-var import_node_path5 = __toESM(require("node:path"), 1);
+var import_node_fs4 = __toESM(require("node:fs"), 1);
+var import_node_path8 = __toESM(require("node:path"), 1);
 
 // src/core/contracts.ts
 var AVATAR_PARTS = {
@@ -350,8 +371,18 @@ var FRONTMATTER = /^---\s*\n([\s\S]*?)\n---/;
 
 // src/core/shared-stamp.ts
 var import_node_crypto = __toESM(require("node:crypto"), 1);
-var import_node_fs2 = __toESM(require("node:fs"), 1);
-var import_node_path6 = __toESM(require("node:path"), 1);
+var import_node_fs7 = __toESM(require("node:fs"), 1);
+var import_node_path10 = __toESM(require("node:path"), 1);
+
+// src/core/descriptor-check.ts
+var import_node_fs5 = __toESM(require("node:fs"), 1);
+
+// src/core/no-follow-fs.ts
+var import_node_fs6 = __toESM(require("node:fs"), 1);
+var import_node_path9 = __toESM(require("node:path"), 1);
+
+// src/core/shared-stamp.ts
+var STAMP_COPY_MAX_BYTES = 16 * 1024 * 1024;
 function sha256(data) {
   return import_node_crypto.default.createHash("sha256").update(data).digest("hex");
 }
@@ -359,17 +390,17 @@ function sha256(data) {
 // src/core/agent-fork-record.ts
 var AGENT_FORKS_FILENAME = "agent-forks.json";
 function agentForksPath(projectRoot) {
-  return import_node_path7.default.join(projectRoot, ".claude", AGENT_FORKS_FILENAME);
+  return import_node_path11.default.join(projectRoot, ".claude", AGENT_FORKS_FILENAME);
 }
 function isUsableRecord(value) {
   if (!value || typeof value !== "object") return false;
   const r = value;
-  return typeof r.agentName === "string" && (r.sourceTier === "user" || r.sourceTier === "plugin") && typeof r.templateBody === "string" && typeof r.templateBodyHash === "string";
+  return typeof r.agentName === "string" && (r.sourceTier === "user" || r.sourceTier === "plugin" || r.sourceTier === "project") && typeof r.templateBody === "string" && typeof r.templateBodyHash === "string";
 }
 function readAgentForks(projectRoot) {
   let parsed;
   try {
-    parsed = JSON.parse(import_node_fs3.default.readFileSync(agentForksPath(projectRoot), "utf8"));
+    parsed = JSON.parse(import_node_fs8.default.readFileSync(agentForksPath(projectRoot), "utf8"));
   } catch {
     return {};
   }
@@ -382,8 +413,8 @@ function readAgentForks(projectRoot) {
 }
 function writeAllForks(projectRoot, all) {
   const file = agentForksPath(projectRoot);
-  import_node_fs3.default.mkdirSync(import_node_path7.default.dirname(file), { recursive: true });
-  import_node_fs3.default.writeFileSync(file, JSON.stringify(all, null, 2) + "\n", "utf8");
+  import_node_fs8.default.mkdirSync(import_node_path11.default.dirname(file), { recursive: true });
+  import_node_fs8.default.writeFileSync(file, JSON.stringify(all, null, 2) + "\n", "utf8");
 }
 function writeAgentForkRecord(projectRoot, record) {
   const all = readAgentForks(projectRoot);
@@ -458,21 +489,24 @@ function renameAgentInFrontmatter(contents, name) {
 
 // src/core/agent-sync.ts
 function projectAgentsDir(projectRoot) {
-  return import_node_path8.default.join(projectRoot, ".claude", "agents");
+  return import_node_path12.default.join(projectRoot, ".claude", "agents");
 }
-function templateNameOf(record) {
-  const match = record.templateBody.match(/^---\s*\n([\s\S]*?)\n---/);
-  const line = match?.[1].split("\n").find((l) => /^name\s*:/.test(l));
-  const value = line?.slice(line.indexOf(":") + 1).trim().replace(/^["']|["']$/g, "");
-  return value || record.agentName;
-}
-async function installedPluginSources() {
+function pluginSourcesFor(plugins, projectRoot) {
+  const root = import_node_path12.default.resolve(projectRoot);
+  const rank = (p) => {
+    if (p.projectPath && import_node_path12.default.resolve(p.projectPath) === root) return 2;
+    return p.scope === "user" ? 1 : 0;
+  };
+  const best = /* @__PURE__ */ new Map();
+  for (const plugin of plugins) {
+    const r = rank(plugin);
+    if (r === 0) continue;
+    const current = best.get(plugin.pluginName);
+    if (!current || r > rank(current)) best.set(plugin.pluginName, plugin);
+  }
   const out = {};
-  for (const plugin of await getInstalledPlugins()) {
-    out[plugin.pluginName] = {
-      agentsDir: import_node_path8.default.join(rebaseOnClaudeDir(plugin.installPath), "agents"),
-      version: plugin.version
-    };
+  for (const [name, plugin] of best) {
+    out[name] = { agentsDir: import_node_path12.default.join(rebaseOnClaudeDir(plugin.installPath), "agents"), version: plugin.version };
   }
   return out;
 }
@@ -481,26 +515,26 @@ async function readAgentFrom(dir, name) {
   const hit = (await readAgentEntriesFromDir(dir)).find((a) => a.name === name);
   return hit ? { file: hit.file, description: hit.description } : null;
 }
-async function resolveTemplate(record, options) {
+async function resolveTemplate(projectRoot, record, options) {
   const name = templateNameOf(record);
   if (record.sourceTier === "user") {
-    const dir = options.userAgentsDir ?? import_node_path8.default.join(CLAUDE_DIR, "agents");
+    const dir = options.userAgentsDir ?? import_node_path12.default.join(CLAUDE_DIR, "agents");
     const hit2 = await readAgentFrom(dir, name);
-    return hit2 ? { ...hit2, contents: import_node_fs4.default.readFileSync(hit2.file, "utf8"), version: null } : null;
+    return hit2 ? { ...hit2, contents: import_node_fs9.default.readFileSync(hit2.file, "utf8"), version: null } : null;
   }
   const plugin = record.sourcePlugin;
   if (!plugin) return null;
   if (plugin === "maestro" && options.bundled?.agentsDir) {
     const hit2 = await readAgentFrom(options.bundled.agentsDir, name);
     if (hit2) {
-      return { ...hit2, contents: import_node_fs4.default.readFileSync(hit2.file, "utf8"), version: options.bundled.version ?? null };
+      return { ...hit2, contents: import_node_fs9.default.readFileSync(hit2.file, "utf8"), version: options.bundled.version ?? null };
     }
   }
-  const sources = options.pluginSources ?? await installedPluginSources();
+  const sources = options.pluginSources ?? pluginSourcesFor(await getInstalledPlugins(), projectRoot);
   const source = sources[plugin];
   if (!source) return null;
   const hit = await readAgentFrom(source.agentsDir, name);
-  return hit ? { ...hit, contents: import_node_fs4.default.readFileSync(hit.file, "utf8"), version: source.version } : null;
+  return hit ? { ...hit, contents: import_node_fs9.default.readFileSync(hit.file, "utf8"), version: source.version } : null;
 }
 function trackedState(record) {
   return record.acknowledgedFrom ?? { pluginVersion: record.pluginVersion, templateBodyHash: record.templateBodyHash };
@@ -514,8 +548,8 @@ function hasTemplateAdvanced(record, template) {
 }
 async function buildEntry(projectRoot, record, options) {
   const local = await readAgentFrom(projectAgentsDir(projectRoot), record.agentName);
-  const localContents = local ? import_node_fs4.default.readFileSync(local.file, "utf8") : null;
-  const template = await resolveTemplate(record, options);
+  const localContents = local ? import_node_fs9.default.readFileSync(local.file, "utf8") : null;
+  const template = await resolveTemplate(projectRoot, record, options);
   const templateAdvanced = hasTemplateAdvanced(record, template);
   const verdict = decideSync({
     // A fork with a record is always tracking; "detached" is the record's ABSENCE, which is why a
@@ -532,18 +566,21 @@ async function buildEntry(projectRoot, record, options) {
     entry: {
       agentName: record.agentName,
       verdict,
-      sourceTier: record.sourceTier,
+      sourceTier: record.sourceTier === "user" ? "user" : "plugin",
       sourcePlugin: record.sourcePlugin,
       trackedVersion: trackedState(record).pluginVersion,
       templateVersion: template?.version ?? null,
       templateAdvanced,
-      file: local?.file ?? import_node_path8.default.join(projectAgentsDir(projectRoot), `${record.agentName}.md`),
+      file: local?.file ?? import_node_path12.default.join(projectAgentsDir(projectRoot), `${record.agentName}.md`),
       description: local?.description ?? null,
       templateFile: template?.file ?? null,
       templateDescription: template?.description ?? null,
       diff: merged !== null && localContents !== null ? diffLines(localContents, merged) : []
     }
   };
+}
+function isReviewedFork(record) {
+  return !record.generated && record.sourceTier !== "project";
 }
 var EMPTY = {
   materialized: [],
@@ -555,7 +592,7 @@ var EMPTY = {
 };
 async function computeAgentSync(projectRoot, options = {}) {
   if (!projectRoot) return EMPTY;
-  const records = Object.values(readAgentForks(projectRoot)).sort((a, b) => a.agentName.localeCompare(b.agentName));
+  const records = Object.values(readAgentForks(projectRoot)).filter(isReviewedFork).sort((a, b) => a.agentName.localeCompare(b.agentName));
   if (records.length === 0) return EMPTY;
   const summary = {
     materialized: [],
@@ -582,11 +619,16 @@ async function applyAgentSync(projectRoot, agentName, action, options = {}) {
   if (!projectRoot) throw new Error("No project is open.");
   const record = readAgentForks(projectRoot)[agentName];
   if (!record) throw new Error(`"${agentName}" has no fork record \u2014 there is nothing to sync.`);
+  if (!isReviewedFork(record)) {
+    throw new Error(
+      `"${agentName}" is generated for a named workflow step: Maestro rewrites it from its base on every save, so it has nothing to review.`
+    );
+  }
   if (action === "detach") {
     removeAgentFork(projectRoot, agentName);
     return { agentName, action, fileWritten: null, record: null };
   }
-  const template = await resolveTemplate(record, options);
+  const template = await resolveTemplate(projectRoot, record, options);
   if (!template) {
     throw new Error(
       `The template "${agentName}" was forked from is no longer installed, so there is nothing to compare against. Detach it to stop tracking.`
@@ -601,15 +643,15 @@ async function applyAgentSync(projectRoot, agentName, action, options = {}) {
     return { agentName, action, fileWritten: null, record: next2 };
   }
   const local = await readAgentFrom(projectAgentsDir(projectRoot), agentName);
-  const forkSide = local ? import_node_fs4.default.readFileSync(local.file, "utf8") : record.templateBody;
+  const forkSide = local ? import_node_fs9.default.readFileSync(local.file, "utf8") : record.templateBody;
   let merged = mergeForkBody(template.contents, forkSide);
   try {
     merged = renameAgentInFrontmatter(merged, agentName);
   } catch {
   }
-  const file = local?.file ?? import_node_path8.default.join(projectAgentsDir(projectRoot), `${agentName}.md`);
-  import_node_fs4.default.mkdirSync(import_node_path8.default.dirname(file), { recursive: true });
-  import_node_fs4.default.writeFileSync(file, merged, "utf8");
+  const file = local?.file ?? import_node_path12.default.join(projectAgentsDir(projectRoot), `${agentName}.md`);
+  import_node_fs9.default.mkdirSync(import_node_path12.default.dirname(file), { recursive: true });
+  import_node_fs9.default.writeFileSync(file, merged, "utf8");
   const next = {
     ...record,
     pluginVersion: record.sourceTier === "plugin" ? template.version : null,

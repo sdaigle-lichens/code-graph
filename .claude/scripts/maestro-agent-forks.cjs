@@ -31,7 +31,54 @@ try {
   loadError = err && err.message ? err.message : String(err);
 }
 
-const projectDir = process.env.CLAUDE_PROJECT_DIR || process.cwd();
+// `289`: `update` is a sandbox exclusion, written as `node <installed plugin>/scripts/maestro-agent-forks.cjs
+// --project <main> update *`. The pinned form drops the `--project` pair, hardens git and moves into the
+// checkout (main, or the session's registered worktree), so the project is never taken from a cwd a session chose.
+const pinnedRun = (() => {
+  try {
+    return require("./lib/maestro-skill-availability.cjs").applyExcludedRun(process, require("child_process"));
+  } catch (err) {
+    return process.argv[2] === "--project" ? { pinned: true, refused: String(err && err.message) } : { pinned: false };
+  }
+})();
+if (pinnedRun.refused !== undefined) {
+  process.stderr.write(`maestro-agent-forks: refused: ${pinnedRun.refused}\n`);
+  process.exit(1);
+}
+
+const projectDir = pinnedRun.pinned ? pinnedRun.checkout : process.env.CLAUDE_PROJECT_DIR || process.cwd();
+
+// `289`: an update runs unsandboxed and writes `.claude/agents/<name>.md` and `.claude/agent-forks.json` by
+// path, both in folders a session can write. A name that is not one plain file name, or a link on the way to
+// either file (or any link in `.claude/agents`, where the fork's file is looked up by its frontmatter name),
+// refuses before anything is written. A check by path: a swap after it is the accepted `310` race.
+function unsafeUpdateTarget(agentName) {
+  if (typeof agentName !== "string" || !/^[A-Za-z0-9_][A-Za-z0-9_.:-]*$/.test(agentName))
+    return `"${agentName}" is not a plain agent name`;
+  const { linkOnPath } = require("./lib/maestro-skill-availability.cjs");
+  const fs = require("fs");
+  const agents = path.join(projectDir, ".claude", "agents");
+  for (const file of [path.join(agents, `${agentName}.md`), path.join(projectDir, ".claude", "agent-forks.json")]) {
+    const link = linkOnPath(projectDir, file);
+    if (link) return `${link} is a link`;
+  }
+  let names = [];
+  try {
+    names = fs.readdirSync(agents);
+  } catch {
+    names = [];
+  }
+  for (const n of names) {
+    let st = null;
+    try {
+      st = fs.lstatSync(path.join(agents, n));
+    } catch {
+      st = null;
+    }
+    if (st && (st.isSymbolicLink() || (st.isFile() && st.nlink > 1))) return `${path.join(agents, n)} is a link`;
+  }
+  return null;
+}
 
 function fail(message, code = 1) {
   process.stderr.write(message + "\n");
@@ -59,8 +106,25 @@ function describe(entry) {
   return `${entry.agentName}: in step with ${where}`;
 }
 
+// `392`: in a Docker worker, the host's refresh step in place of /maestro-update, which cannot run there;
+// null on the host, which keeps its own text.
+function containerRefreshAdvice(dir) {
+  // `407`: maestro-check-runtime.cjs reads the marker (its self-contained copy of isContainerWorker), so this
+  // works with this script's own bundle missing; it answers null on the host.
+  try {
+    return require("./maestro-check-runtime.cjs").containerRefreshAdvice(
+      dir || process.env.CLAUDE_PROJECT_DIR || process.cwd()
+    );
+  } catch {
+    return null;
+  }
+}
+
 async function main() {
-  if (!lib) fail(`Could not load lib/maestro-agent-sync.cjs (${loadError}). Run /maestro-update.`);
+  if (!lib)
+    fail(
+      `Could not load lib/maestro-agent-sync.cjs (${loadError}). ${containerRefreshAdvice() || "Run /maestro-update."}`
+    );
 
   const [command = "list", ...rest] = process.argv.slice(2);
 
@@ -110,6 +174,8 @@ async function main() {
   }
 
   if (command === "update" || command === "keep" || command === "detach") {
+    const unsafe = unsafeUpdateTarget(agentName);
+    if (unsafe) fail(`Refused: ${unsafe}. Nothing was written.`);
     const result = await lib.applyAgentSync(projectDir, agentName, command);
     process.stdout.write(
       command === "update"

@@ -13,8 +13,9 @@
 // Logic: apps/maestro/src/core/approval-guard.ts.
 //
 // Registered from the plugin's hooks.json AND from a project-local install, and, like the channel
-// write guard, EXEMPT from the plugin-copy stand-down: it only ever denies, so both copies running
-// is the stricter outcome. An unrelated call exits before any bundle is loaded.
+// write guard, EXEMPT from the plugin-copy stand-down, on the host and (`406`) in a Docker worker: it only
+// ever denies, so both copies running is the stricter outcome, and a mounted settings file does not prove
+// that Claude Code runs the hooks it registers. An unrelated call exits before any bundle is loaded.
 
 const os = require("os");
 const path = require("path");
@@ -22,7 +23,31 @@ const { execFileSync } = require("child_process");
 
 const FILE_TOOLS = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
 const SHELL_TOOLS = ["Bash", "Monitor", "REPL"];
-const INTERPRETER_RUN = /\b(?:node|nodejs|bun|deno|tsx|ts-node|sh|bash|zsh|dash|ksh|python[\d.]*|ruby|perl|php)\b/;
+const INTERPRETER_RUN =
+  /\b(?:node|nodejs|bun|deno|tsx|ts-node|sh|bash|zsh|dash|ksh|mksh|lksh|oksh|pdksh|ash|yash|posh|fish|source|python[\d.]*|ruby|perl|php|eval|env)\b|(?:^|[;&|(\s])\.\s/;
+// `407`: the shells are the shared set's (shell-names.ts); this literal stays here because an unrelated call exits
+// before any bundle loads. shell-names-407.test.ts fails when a shell of the set is missing from it.
+// `316`: `eval` runs its words as shell text, and `env -S'<line>'` splits a line glued to its flag.
+// `316`: a program word the shell expands (`/bin/ba?h run.sh`, `{bash,run.sh}`) names no interpreter as written.
+const EXPANDED_PROGRAM = /(?:^|[;&|(]\s*)[^\s;&|()]*[*?[{]/;
+// `316`: a program word held in a variable (`$X run.sh`), and a `$'...'` or `$"..."` word the shell decodes
+// (`$'\x62ash' run.sh`): what they name is not in the text as written.
+const DOLLAR_PROGRAM = /(?:^|[;&|(]\s*)\$/;
+const DECODED_WORD = /\$['"]/;
+
+// `392`: in a Docker worker, the host's refresh step in place of /maestro-update, which cannot run there;
+// null on the host, which keeps its own text.
+function containerRefreshAdvice(dir) {
+  // `407`: maestro-check-runtime.cjs reads the marker (its self-contained copy of isContainerWorker), so this
+  // works with this script's own bundle missing; it answers null on the host.
+  try {
+    return require("./maestro-check-runtime.cjs").containerRefreshAdvice(
+      dir || process.env.CLAUDE_PROJECT_DIR || process.cwd()
+    );
+  } catch {
+    return null;
+  }
+}
 
 function readStdin() {
   return new Promise((resolve) => {
@@ -49,7 +74,10 @@ function mayConcern(p) {
     command.includes("maestro") ||
     (!!override && command.includes(override)) ||
     (command.includes("git") && /commit|merge|\$/.test(command)) ||
-    INTERPRETER_RUN.test(command)
+    INTERPRETER_RUN.test(command) ||
+    EXPANDED_PROGRAM.test(command) ||
+    DOLLAR_PROGRAM.test(command) ||
+    DECODED_WORD.test(String(p.tool_input?.command ?? ""))
   );
 }
 
@@ -82,7 +110,14 @@ function landingVerdict(p, epics) {
     const task = s.state.active_task;
     const root = s.root;
     const container = epics.isContainerWorker();
-    const cfg = lib.readJson(path.join(root, ".claude", "maestro.json"));
+    // `289`: the main checkout's config, never the worktree's (the worker can write that one). A worktree
+    // whose main cannot be confirmed is refused: reading no config would turn the gate off.
+    const gateCfg = lib.gateProjectConfig(root);
+    if ("refused" in gateCfg) {
+      messages.push(gateCfg.refused);
+      continue;
+    }
+    const cfg = gateCfg.config;
     const { route, epic } = epics.approvalRouteForTask(root, task, cfg, container);
     if (!epic || route === "ask-here") continue;
     // Only a call whose single landing stop is a merge can be that one merge. With a lib bundle older than
@@ -122,7 +157,12 @@ function landingVerdict(p, epics) {
   return messages.length ? { deny: `Maestro landing gate: ${messages.join(" ")}` } : null;
 }
 
-// A session whose stored name is the recorded manager of one of the project's epics.
+// `235`: every manager scope, the epics and the task scopes; an older lib without task scopes lists epics only.
+function managerScopes(epics, root) {
+  return typeof epics.listManagerScopes === "function" ? epics.listManagerScopes(root) : epics.listEpics(root);
+}
+
+// A session whose stored name is the recorded manager of one of the project's epics or (`235`) task scopes.
 function isManagerSession(p, epics) {
   const lib = require("./lib/maestro-session.cjs");
   const id = lib.resolveSessionId(p);
@@ -131,7 +171,7 @@ function isManagerSession(p, epics) {
   const names = candidates.map((c) => lib.storedSessionName(path.join(c, ".claude"), id)?.name).filter(Boolean);
   if (!names.length) return false;
   return candidates.some((c) =>
-    epics.listEpics(c).some((slug) => names.includes(epics.readEpicState(c, slug)?.manager?.name))
+    managerScopes(epics, c).some((slug) => names.includes(epics.readEpicState(c, slug)?.manager?.name))
   );
 }
 
@@ -149,7 +189,7 @@ function renamedHint(p, epics) {
     const text = String(p.tool_input?.command ?? p.tool_input?.code ?? "");
     const task = /--task[=\s]+["']?([^\s"']+)/.exec(text)?.[1];
     const root = own.c;
-    const slugs = epics.listEpics(root);
+    const slugs = managerScopes(epics, root);
     const named = task ? epics.epicOfTask(root, path.basename(task)) : null;
     const list = (named ? [named] : slugs).map((slug) => {
       const s = epics.readEpicState(root, slug);
@@ -196,7 +236,9 @@ function renamedHint(p, epics) {
   } catch (err) {
     // Fail closed only for a call that visibly names the records or the key.
     if (/\.config[\\/]+maestro[\\/]+(approvals|keys)/.test(JSON.stringify(p.tool_input ?? {})))
-      reason = `Maestro approval guard: the check failed (${err && err.message}). /maestro-update refreshes the scripts.`;
+      reason = `Maestro approval guard: the check failed (${err && err.message}). ${
+        containerRefreshAdvice(p.cwd) || "/maestro-update refreshes the scripts."
+      }`;
   }
 
   // `200`: the epic bundle did not load (a stale or partial copy), so the landing gate cannot run. A
@@ -209,7 +251,7 @@ function renamedHint(p, epics) {
   ) {
     askReason =
       "Maestro landing gate: the approval library could not be loaded, so this landing stop was not checked. " +
-      "Confirm only if the user approved it. /maestro-update refreshes the scripts.";
+      `Confirm only if the user approved it. ${containerRefreshAdvice(p.cwd) || "/maestro-update refreshes the scripts."}`;
   }
 
   if (!reason && epics) {

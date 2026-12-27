@@ -73,6 +73,10 @@ const {
   channelRootRef,
   resolveSessionId,
   readGlobalHandoff,
+  roleResolver,
+  roleRoots,
+  resumeHandover,
+  givenRound,
 } = require("./lib/maestro-session.cjs");
 
 try {
@@ -114,15 +118,36 @@ try {
         const pending = state.handoff_issues || [];
         // `223`: an orchestrator-written (unstamped) fallback file also resolves the warning.
         const delivered = [...deliveries, ...fallbackDeliveries(projectDir, scope, agentType)];
-        const kept = dropResolvedMissingPayloads(pending, delivered, (f) => channelFileMtime(projectDir, f));
+        // `361` (F8, F9): matched by sender and any round at least the sender's recorded one.
+        const roundOf = (aid) => (typeof givenRound === "function" ? givenRound(state, aid) : null);
+        const kept = dropResolvedMissingPayloads(pending, delivered, (f) => channelFileMtime(projectDir, f), roundOf);
         if (kept.length !== pending.length) {
           state = { ...state, handoff_issues: kept };
           if (kept.length === 0) delete state.handoff_issues;
           changed = true;
         }
-        if (id) {
-          // `163`: in a worktree session the line names the absolute main-checkout path (the agent would
-          // otherwise resolve a relative one against its worktree). Stored identity stays relative.
+        if (id && typeof resumeHandover === "function") {
+          // `361`: per sender the newest round is a `deliver:` line, each older round a `superseded:`
+          // line (by path only, retired at the agent's stop), and `write:` names the files it writes in
+          // the round it is given (recorded, F9). `163`: paths are absolute main-checkout paths in a
+          // worktree session; stored identity stays relative.
+          const h = resumeHandover({
+            projectDir,
+            scope,
+            cfg,
+            state,
+            agentType,
+            agentId: id,
+            runId,
+            readGlobal: readGlobalHandoff,
+          });
+          for (const f of h.deliver) out.push(`deliver: ${f}`);
+          for (const s of h.superseded) out.push(`superseded: ${s.file} (by round ${s.by})`);
+          for (const f of h.write) out.push(`write: ${f}`);
+          state = h.state;
+          changed = true;
+        } else if (id) {
+          // An older lib with no `resumeHandover`: every current-run file, as before.
           for (const d of deliveries) out.push(`deliver: ${channelPathFor(d.file, laneRoot)}`);
           state = recordResumeDeliveries(state, id, deliveries);
           changed = true;
@@ -131,10 +156,26 @@ try {
         if (latest) {
           const { searchList } = resolveSearchList(cfg, state);
           const allRoutes = routesFrom(handoffRoutes(searchList, cfg.workflow_instances || []), latest.agentType);
-          const senderRoutes = payloadRoutes(projectDir, scope, allRoutes, readGlobalHandoff);
+          // `350`: the same pair resolution as the inject and stop hooks: a renamed fork's pair falls back
+          // to its template's, read from this folder's and the main checkout's fork records.
+          const roleOf =
+            typeof roleResolver === "function" && typeof roleRoots === "function"
+              ? roleResolver(roleRoots(projectDir, state.worktree))
+              : undefined;
+          // `361` (F9): the sender's recorded round names the expected file and bounds what counts for it.
+          const senderRound = typeof givenRound === "function" ? givenRound(state, latest.agentId) : null;
+          const senderRoutes = payloadRoutes(
+            projectDir,
+            scope,
+            allRoutes,
+            readGlobalHandoff,
+            laneRoot,
+            roleOf,
+            senderRound
+          );
           // `198`: judged against the edge a near-miss label resolves to (exact labels are unchanged).
           const expected = expectedLoopbackPayloads(latest, senderRoutes, agentType, allRoutes);
-          const issue = missingLoopbackPayload(latest, expected, deliveries);
+          const issue = missingLoopbackPayload(latest, expected, deliveries, undefined, senderRound);
           if (issue) {
             for (const r of expected) {
               if (issue.files.includes(r.channelFile))

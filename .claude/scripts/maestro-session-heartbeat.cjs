@@ -10,6 +10,9 @@
 // liveness rule claims read) is lib/maestro-session.cjs's session-heartbeat module
 // (apps/maestro/src/core/session-heartbeat.ts).
 //
+// `406`: in a Docker worker it also writes the session's start mark, synchronously
+// (apps/maestro/src/core/worker-hook-proof.ts).
+//
 // Two modes, one file:
 //   node maestro-session-heartbeat.js                     the hook: reads the payload on stdin
 //   node maestro-session-heartbeat.js --child <claudeDir> <sessionId> <watchPid>
@@ -19,11 +22,13 @@
 // (`.js`) and from a project copy (`.cjs`). No `.claude/maestro.json`, no session id, or any
 // failure: no output, exit 0 — a hook must never block a session's start.
 
+const fs = require("fs");
 const path = require("path");
 const { spawn, execFileSync } = require("child_process");
 const {
   readStdin,
   projectOwnsHook,
+  pluginBehindWarning,
   hookProjectDir,
   resolveSessionId,
   isValidSessionId,
@@ -36,6 +41,8 @@ const {
   parentProbe,
   processInfo,
   parsePsLine,
+  writeStartMark,
+  cleanFinishedScopes,
 } = require("./lib/maestro-session.cjs");
 
 // `/proc` where it exists (Linux), else one `ps` call (macOS) — used only to skip a wrapping shell
@@ -101,6 +108,22 @@ function runChild(claudeDir, sessionId, watchPid) {
   loop();
 }
 
+// `290`: the plugin copy (never a project `.cjs` copy) prints ONE warning when the installed plugin running
+// this session's hooks is older than the project's stamped `runtimeVersion`. It never blocks the session.
+function warnIfPluginBehind(claudeDir) {
+  if (path.extname(__filename) !== ".js") return;
+  try {
+    const expected = JSON.parse(fs.readFileSync(path.join(claudeDir, "maestro.json"), "utf8")).runtimeVersion;
+    const running = JSON.parse(
+      fs.readFileSync(path.join(__dirname, "..", ".claude-plugin", "plugin.json"), "utf8")
+    ).version;
+    const warning = pluginBehindWarning(expected, running);
+    if (warning) fs.writeSync(1, JSON.stringify({ systemMessage: warning }));
+  } catch {
+    // Unreadable config or manifest: nothing to compare, nothing to say.
+  }
+}
+
 async function runHook() {
   let p = {};
   try {
@@ -119,11 +142,23 @@ async function runHook() {
   const root = hookProjectDir(cwd, process.env.CLAUDE_PROJECT_DIR);
   if (!root) return;
   const claudeDir = path.join(root, ".claude");
+  warnIfPluginBehind(claudeDir);
   const sessionId = resolveSessionId(p);
   if (!sessionId) return;
 
   // Create the session directory now so the watcher has somewhere to write; the watcher itself never recreates one.
-  if (!ensureSessionPaths(claudeDir, p)) return;
+  const paths = ensureSessionPaths(claudeDir, p);
+  if (!paths) return;
+
+  // `406`: in a Docker worker, the proof that session-start hooks run here. Written before the spawn and before
+  // this hook returns, so the start step never races the detached process. Nothing on the host.
+  // Any failure (an older lib has no such function) leaves no mark, which a container's checks refuse; the
+  // heartbeat below still starts.
+  try {
+    writeStartMark(paths.dir);
+  } catch {
+    // no mark
+  }
 
   const child = spawn(
     process.execPath,
@@ -137,6 +172,16 @@ async function runHook() {
   );
   child.on("error", () => {});
   child.unref();
+
+  // `416`: remove finished tasks' channel folders (delivered messages, context parts, loose files),
+  // silently. This session counts as live, so a resumed session keeps its own task's folder. An older
+  // lib has no such function; any failure is ignored.
+  try {
+    if (typeof cleanFinishedScopes === "function")
+      cleanFinishedScopes(root, { self: { id: sessionId, ending: false } });
+  } catch {
+    // never blocks the session
+  }
 }
 
 const args = process.argv.slice(2);

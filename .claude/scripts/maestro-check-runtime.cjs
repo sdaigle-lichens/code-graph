@@ -117,6 +117,147 @@ const INSTRUCTIONS = {
     "Stop and end your turn. Tell the user Maestro is not ready for this project, quoting `reason`, and ask them to run /maestro-install. Do not improvise a workflow.",
 };
 
+// `392`: the container marker the launcher sets for a Docker worker (`WORKER_RUNTIME_ENV` in
+// worker-runtime.ts). Inside one, Claude Code runs with its sandbox off, the settings file is
+// read-only and this plugin's paths are the container's own, so the runtime is the host's to refresh:
+// the container's text never names /maestro-update, and a host step is the host user's `!` line
+// naming the main checkout, which the container mounts at the host's own path.
+// `407`: self-contained on purpose: the copy of isContainerWorker's reading (docker-worker.ts: trimmed, any case)
+// that the other scripts reach through `containerRefreshAdvice` when their own bundle is missing or out of date, so
+// it must work with no lib at all. shell-names-407.test.ts holds it to the same answers as the bundles.
+function inContainer(env) {
+  return (
+    Boolean(env) &&
+    String(env.MAESTRO_WORKER_RUNTIME || "")
+      .trim()
+      .toLowerCase() === "docker"
+  );
+}
+
+// A word the shell reads as one argument.
+function shellWord(s) {
+  return /^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`;
+}
+
+// `392`: the main checkout of `startDir` (a linked worktree's common dir's parent, or the checkout itself
+// when its `.git` is a folder), as `{ main }`, or `{ why }` when it cannot be resolved. Fails closed: a
+// broken `.git` file, a missing `commondir`, a common dir with no `.git` folder, or a main that is the
+// worktree itself (or inside it) is a refusal, never a fallback to the worktree's own (container) path.
+function resolveMainCheckout(startDir) {
+  let checkout = null;
+  for (let d = path.resolve(startDir); ; d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, ".git"))) {
+      checkout = d;
+      break;
+    }
+    if (path.dirname(d) === d) break;
+  }
+  if (!checkout) return { why: `${startDir} is not inside a git checkout` };
+  try {
+    const dotGit = path.join(checkout, ".git");
+    const st = fs.lstatSync(dotGit);
+    if (st.isDirectory()) return { main: fs.realpathSync(checkout) };
+    if (!st.isFile()) return { why: `${dotGit} is neither a file nor a folder` };
+    const m = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(dotGit, "utf8"));
+    if (!m) return { why: `${dotGit} names no gitdir` };
+    const adminDir = path.resolve(checkout, m[1].trim());
+    const common = path.resolve(adminDir, fs.readFileSync(path.join(adminDir, "commondir"), "utf8").trim());
+    const main = fs.realpathSync(path.dirname(common));
+    if (!fs.lstatSync(path.join(main, ".git")).isDirectory()) return { why: `${main} holds no .git folder` };
+    const own = fs.realpathSync(checkout);
+    if (main === own || main.startsWith(own + path.sep)) return { why: `${dotGit} points back into the worktree` };
+    return { main };
+  } catch (err) {
+    return { why: `the main checkout of ${checkout} cannot be resolved (${err && err.message})` };
+  }
+}
+
+// The main checkout of `startDir`, or null when `resolveMainCheckout` refuses.
+function mainCheckoutOf(startDir) {
+  return resolveMainCheckout(startDir).main || null;
+}
+
+// How this process may write `p`: null when it can, else the error code (`EROFS`: a read-only mount).
+function writeProbe(p) {
+  try {
+    fs.accessSync(p, fs.constants.W_OK);
+    return null;
+  } catch (err) {
+    return (err && err.code) || "unknown";
+  }
+}
+
+// `392`: the main checkout's own copy of `name` (`<main>/.claude/scripts/<name>`) for a `!` line the host
+// user runs, as `{ script }`, or `{ why }`. The main checkout comes from the worker-writable `.git` file, so it
+// is trusted by effect, not by name: the script must exist, stay inside `main` once symlinks are resolved, lie
+// outside the container's HOME, and it and every folder from it up to `main` must sit on a read-only mount
+// (`EROFS`), as the real main checkout does in a Docker worker. An unprivileged worker cannot make one; it can
+// chmod its own folders, so any other result (`EACCES` included) refuses. `probe` is a seam for tests.
+function trustedHostScript(main, name, env, probe = writeProbe) {
+  const home = env && env.HOME ? path.resolve(env.HOME) : null;
+  if (home && (main === home || main.startsWith(home + path.sep)))
+    return { why: `${main} is inside this container's home` };
+  let script;
+  try {
+    script = fs.realpathSync(path.join(main, ".claude", "scripts", name));
+  } catch {
+    return { why: `${main} holds no copy of ${name}` };
+  }
+  if (!script.startsWith(main + path.sep)) return { why: `${main}'s copy of ${name} resolves outside it` };
+  for (let p = script; ; p = path.dirname(p)) {
+    if (probe(p) !== "EROFS") return { why: `${p} is not on a read-only mount, so its ${name} cannot be trusted` };
+    if (p === main || path.dirname(p) === p) break;
+  }
+  return { script };
+}
+
+// The host user's `!` line that checks the project's runtime on the host, or null when the main checkout
+// cannot be resolved or its copy of this script cannot be trusted (`trustedHostScript`).
+function hostCheckLine(projectDir, env, probe) {
+  const r = resolveMainCheckout(projectDir);
+  if (!r.main) return null;
+  const s = trustedHostScript(r.main, "maestro-check-runtime.cjs", env, probe);
+  if (!s.script) return null;
+  return `! node ${shellWord(s.script)} ${shellWord(r.main)}`;
+}
+
+/**
+ * The instructions for `projectDir` under `env`: `INSTRUCTIONS` on the host, the container's own
+ * text in a Docker worker (`392`).
+ */
+function hostStepFor(projectDir, env, probe) {
+  const line = hostCheckLine(projectDir, env, probe);
+  return line
+    ? `hand the user this line to run on the host, which says what the host must do: \`${line}\``
+    : `tell the user the project's runtime is checked and refreshed from a host session in ${mainCheckoutOf(projectDir) || "the project's main checkout"}`;
+}
+
+/**
+ * `392`: the sentence a script prints in a Docker worker in place of "/maestro-update refreshes the
+ * scripts" (or "run /maestro-update"); null on the host, where the caller keeps its own text.
+ */
+function containerRefreshAdvice(projectDir, env = process.env, probe) {
+  if (!inContainer(env)) return null;
+  return (
+    "This is a Docker worker: the project's runtime is refreshed on the host, never in this container; " +
+    `${hostStepFor(projectDir, env, probe)}.`
+  );
+}
+
+function instructionsFor(projectDir, env = process.env, probe) {
+  if (!inContainer(env)) return INSTRUCTIONS;
+  const hostStep = hostStepFor(projectDir, env, probe);
+  return {
+    continue: INSTRUCTIONS.continue,
+    update:
+      "This is a Docker worker: the project's runtime is refreshed on the host, never in this container (its settings are read-only and its plugin paths are the container's). " +
+      `Do not try to refresh it here. Carry on with the workflow, and in one line ${hostStep}.`,
+    install:
+      "Stop and end your turn. Tell the user Maestro is not ready for this project, quoting `reason`. " +
+      `It is set up on the host, never in this container: ${hostStep}. Do not improvise a workflow.`,
+  };
+}
+
 /**
  * The whole answer for `projectDir`: `{ action, instruction, ... }`. Never throws.
  *
@@ -124,10 +265,11 @@ const INSTRUCTIONS = {
  * `require()` it — the alternative was spawning this file and parsing its stdout from a hook that
  * already runs inside node.
  */
-function checkRuntime(projectDir) {
+function checkRuntime(projectDir, env = process.env) {
+  const instructions = instructionsFor(projectDir, env);
   const answer = (value) => {
     const { action, ...rest } = value;
-    return { action, instruction: INSTRUCTIONS[action], ...rest };
+    return { action, instruction: instructions[action], ...rest };
   };
 
   // --- 1. the config exists -----------------------------------------------------------------
@@ -231,7 +373,9 @@ function checkRuntime(projectDir) {
     action: stale ? "update" : "continue",
     ok: true,
     stale,
-    ...(pluginBehind ? { pluginBehind: true, notice: pluginBehindNotice(config.runtimeVersion, match.version) } : {}),
+    ...(pluginBehind
+      ? { pluginBehind: true, notice: pluginBehindNotice(config.runtimeVersion, match.version, env) }
+      : {}),
     reason: stale
       ? `project runtime ${config.runtimeVersion || "(unstamped)"} is behind plugin ${match.version}`
       : pluginBehind
@@ -264,7 +408,16 @@ function versionVerdict(projectVersion, pluginVersion) {
 
 // Addressed to the model, which relays it: the plugin is the stale half, so the fix is on the
 // plugin side, and /maestro-update is exactly the wrong command.
-function pluginBehindNotice(projectVersion, pluginVersion) {
+// `392`: in a Docker worker the plugin is the image's copy, refreshed only by rebuilding the image on
+// the host, and the text names no update command at all.
+function pluginBehindNotice(projectVersion, pluginVersion, env = process.env) {
+  if (inContainer(env)) {
+    return (
+      `Maestro: this project's runtime (${projectVersion}) is newer than this Docker worker's maestro plugin (${pluginVersion}). ` +
+      "That plugin comes with the worker image, which is updated on the host, never in this container. " +
+      "Tell the user in one line, change nothing here, and carry on with the workflow."
+    );
+  }
   return (
     `Maestro: this project's runtime (${projectVersion}) is newer than the installed maestro plugin (${pluginVersion}). ` +
     `Tell the user in one line that the installed plugin is older and should be updated (e.g. \`/plugin\` → update maestro). ` +
@@ -272,7 +425,17 @@ function pluginBehindNotice(projectVersion, pluginVersion) {
   );
 }
 
-module.exports = { checkRuntime, INSTRUCTIONS };
+module.exports = {
+  checkRuntime,
+  INSTRUCTIONS,
+  instructionsFor,
+  inContainer,
+  hostCheckLine,
+  mainCheckoutOf,
+  resolveMainCheckout,
+  trustedHostScript,
+  containerRefreshAdvice,
+};
 
 // One line of JSON on stdout, exit 0 — the shape the skill's fallback command documents.
 if (require.main === module) {

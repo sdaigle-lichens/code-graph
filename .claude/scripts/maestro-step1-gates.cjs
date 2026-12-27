@@ -24,6 +24,18 @@
 //   * Writes exactly one newline-terminated line on stdout. One line even though it is several
 //     sentences: it keeps the contract trivially assertable.
 //
+// `398`: a containerized worker whose questions go to its epic manager (`workerCoverage` in lib/maestro-epic.cjs:
+// the task from MAESTRO_WORKER_BRANCH, coverage as questionsGoToManager decides it) gets the orchestrator line with
+// one more rule: a start skill's question, stop or design choice is filed for the manager, with the real task file
+// and the full `question` and `answer-check` commands. Everyone else (host, uncovered, task not established, a
+// refused config, no start skills, and every /to-maestro-tasks line) gets the plain line byte for byte, and any
+// failure of the lookup keeps the plain line too.
+//
+// `406`: in a Docker worker the orchestrator line first needs proof that Maestro's hooks run there: the mark the
+// session-start hook leaves for this container's claude process (`startStepRefusal` in lib/maestro-session.cjs).
+// Without it, or when the check fails for any reason, the line tells the worker to stop and report, even when no
+// start skills are configured. The host is never checked.
+//
 // Self-contained on purpose: the installers copy it (and its lib) into the project's
 // .claude/scripts/ so the orchestrator skill can name it by $CLAUDE_PROJECT_DIR path.
 
@@ -79,7 +91,37 @@ const LINES = {
     "No start skills are configured for this project. Do nothing here; continue with the next step.",
 };
 
+// `398`: the manager note for a covered container worker's orchestrator line, or "" (also on any failure).
+function managerNote(projectDir) {
+  try {
+    const epics = require("./lib/maestro-epic.cjs");
+    const coverage = epics.workerCoverage(projectDir);
+    if (coverage.kind !== "known" || !coverage.covered) return "";
+    return epics.step1ManagerQuestionNote(coverage.task);
+  } catch {
+    return "";
+  }
+}
+
+// `406`: the line that stops a Docker worker whose hooks are not proven to run, or null (always on the host).
+// `407`: self-contained on purpose: its own copy of isContainerWorker's reading (trimmed, any case), because the
+// line must still stop a Docker worker whose session bundle is missing or predates the check.
+function hookProofRefusal(projectDir) {
+  if ((process.env.MAESTRO_WORKER_RUNTIME || "").trim().toLowerCase() !== "docker") return null;
+  try {
+    return require("./lib/maestro-session.cjs").startStepRefusal(projectDir);
+  } catch {
+    return (
+      "Step 1 — STOP: the check that Maestro's hooks run in this Docker worker could not run, so its guards and its " +
+      "session log may be off. Run no start skill, do not continue to Step 2, and do not record any step by hand. " +
+      "Report this to your manager, then wait."
+    );
+  }
+}
+
 function startLine(projectDir, target) {
+  const refusal = target === "maestro" ? hookProofRefusal(projectDir) : null;
+  if (refusal) return refusal;
   let config = null;
   try {
     config = JSON.parse(fs.readFileSync(path.join(projectDir, ".claude", "maestro.json"), "utf8"));
@@ -90,7 +132,10 @@ function startLine(projectDir, target) {
   const lists = resolveSkillLists(config);
   const list = target === "to_maestro_tasks" ? lists.toMaestroTasksStart : lists.maestroStart;
   if (list.length === 0) return LINES[target + "None"];
-  return LINES[target](list);
+  const line = LINES[target](list);
+  if (target !== "maestro") return line;
+  const note = managerNote(projectDir);
+  return note ? line.replace(/ Then continue to Step 2\.$/, " " + note + " Then continue to Step 2.") : line;
 }
 
 const argv = process.argv.slice(2);

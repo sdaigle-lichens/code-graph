@@ -21,7 +21,13 @@
 
 const fs = require("fs");
 const path = require("path");
-const { readStdin, projectOwnsHook, hookProjectDir } = require("./lib/maestro-session.cjs");
+const {
+  readStdin,
+  projectOwnsHook,
+  hookProjectDir,
+  mainCheckoutRoot,
+  isContainerWorker,
+} = require("./lib/maestro-session.cjs");
 
 /** The skill this hook exists to detect an invocation of. A project skill, never plugin-namespaced. */
 const ROUTE = "to-maestro-tasks";
@@ -95,8 +101,12 @@ function enableTaskRouting(root) {
 
   try {
     // `202`: the project's own config, found from any folder below it or a task worktree.
+    // `292`: the setting belongs to the project's own config, the main checkout's. A session that starts in
+    // its task worktree finds that worktree's copy first (a tracked file there, which a rebase would then
+    // conflict on), so the write goes to the main checkout. A Docker worker's main checkout is read-only:
+    // it skips the write instead of trying.
     const root = hookProjectDir(cwd, process.env.CLAUDE_PROJECT_DIR);
-    if (root) enableTaskRouting(root);
+    if (root && !isContainerWorker()) enableTaskRouting(mainCheckoutRoot(root));
   } catch {
     // never take the session down over this
   }

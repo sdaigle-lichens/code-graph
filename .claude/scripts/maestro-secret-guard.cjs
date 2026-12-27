@@ -10,8 +10,10 @@
 // title or body, an epic report through a quoted heredoc) is skipped, see "Stored text" below. It stops accidents, not a determined or
 // prompt-injected agent (a name built at run time gets through, a known and accepted risk).
 //
-// Acts only when MAESTRO_WORKER_RUNTIME=docker; on the host it exits at once. Self-contained: no lib.
-// Like the other guards it only ever denies, so it is exempt from the plugin-copy stand-down.
+// Acts only when MAESTRO_WORKER_RUNTIME=docker; on the host it exits at once. Self-contained: no lib for
+// its judgement. Like the other guards it only ever denies, so it is exempt from the plugin-copy stand-down
+// (`406`: in a Docker worker too, where a mounted settings file does not prove that Claude Code runs the
+// hooks it registers).
 
 const FILE_TOOLS = ["Read", "Edit", "MultiEdit", "Write", "NotebookEdit"];
 // `285`: the worker's credentials folder (CONTAINER_CREDENTIALS_DIR in worker-runtime.ts, mounted read-only

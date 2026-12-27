@@ -29,12 +29,17 @@
 // project-local copy portable — the .sh shells out to python3 to parse the hook payload, which a
 // project cannot assume is installed.
 //
+// `416`: before the sweep, `cleanFinishedScopes` removes every finished task's channel folder
+// (delivered messages, context parts, loose files; undelivered lane files stay), whatever the
+// `reason`, so a resumable end no longer leaks them. The same call as the .sh twin.
+//
 // Reads the hook payload on stdin; no-op when it carries no cwd.
 
 const path = require("path");
 const {
   readStdin,
   sweep,
+  cleanFinishedScopes,
   channelScopeOf,
   resolveSessionId,
   endSessionState,
@@ -79,6 +84,14 @@ async function main() {
     endSessionState(path.join(cwd, ".claude"), resolveSessionId(payload), payload.reason);
   } catch {
     // A session file we cannot delete is not worth failing the session's exit over.
+  }
+  try {
+    // `416`: finished tasks' folders, this ending session not counted as an owner. Its scope was read
+    // above, before a final end deleted its session.json (a container cleans only that scope).
+    if (typeof cleanFinishedScopes === "function")
+      cleanFinishedScopes(cwd, { self: { id: resolveSessionId(payload), ending: true, scope } });
+  } catch {
+    // Never blocks the session's exit.
   }
   try {
     // `159`: the same `reason` — a resumable end keeps the own scope's `.consumed/` (aged out only).

@@ -119,7 +119,18 @@ function parseBlockedBy(content) {
 
 function readStatus(projectDir) {
   try {
-    const data = JSON.parse(fs.readFileSync(statusPath(projectDir), "utf8"));
+    return statusMapOf(fs.readFileSync(statusPath(projectDir), "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+// The tracker's text as a status map; anything unparseable is an empty tracker, as readStatus reads it.
+// Twin of statusMapOf in apps/maestro/src/core/tasks.ts.
+function statusMapOf(text) {
+  if (text === null) return {};
+  try {
+    const data = JSON.parse(text);
     return data && typeof data === "object" ? data : {};
   } catch {
     return {};
@@ -143,8 +154,9 @@ function writeStatus(projectDir, statusMap) {
 // `191`: stale shared files in a container. Twin of apps/maestro/src/core/shared-stamp.ts; the stamp
 // name must stay identical (test/core/shared-stamp-191.test.ts compares them). A file the host
 // rewrites by rename can stay at its old content inside a running Docker container; every writer
-// leaves an empty stamp named after the content it wrote in `.stamps/`, and a container refuses to
-// rewrite a file whose content matches no stamp.
+// leaves a stamp named after the content it wrote in `.stamps/`, and a container refuses to rewrite a
+// file whose content matches no stamp. `391`: each stamp carries a copy of the text it names (empty
+// before), which readCurrentShared reads in place of a stale view, only when it hashes to the stamp's name.
 const STAMP_DIR = ".stamps";
 
 function stampName(file, text) {
@@ -172,37 +184,36 @@ function isFreshShared(file) {
   return stamps.includes(stampName(file, text));
 }
 
-function stampDirFor(file) {
-  const dir = path.join(path.dirname(file), STAMP_DIR);
-  fs.mkdirSync(dir, { recursive: true });
-  const ignore = path.join(dir, ".gitignore");
-  if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, "*\n");
-  return dir;
+// `387`: the writes themselves are not twinned. A container can write the tracker's and an epic's folder, so
+// the stamp folder, its `.gitignore`, each stamp and the file's rename go through the no-follow acts of
+// shared-stamp.ts (bundled in maestro-session.cjs, which installs beside this file): one implementation, so the
+// sandbox-excluded docker-merge's tracker writes refuse a planted link exactly as the app's do. A missing or
+// broken bundle throws, never falls back to a write by path.
+function sharedStamp() {
+  return require("./maestro-session.cjs");
 }
 
 function writeStamped(file, text) {
-  const dir = stampDirFor(file);
-  const mine = stampName(file, text);
-  fs.writeFileSync(path.join(dir, mine), "");
-  const tmp = `${file}.${process.pid}.tmp`; // per process: two writers never share a temp file
-  fs.writeFileSync(tmp, text);
-  fs.renameSync(tmp, file);
-  for (const n of stampsOf(file)) if (n !== mine) fs.rmSync(path.join(dir, n), { force: true });
+  sharedStamp().writeStamped(file, text);
 }
 
 function stampExisting(file) {
-  let text;
+  sharedStamp().stampExisting(file);
+}
+
+// `391`: the text `file` holds as the host last wrote it (null when absent): the file itself on the host or on a
+// fresh view; in a container whose view is stale, the copy its one stamp carries, checked against the stamp's
+// name; with no valid copy, the stale refusal. One implementation, shared-stamp.ts's readCurrentShared (bundled
+// in maestro-session.cjs); a bundle without it keeps the 191 refusal.
+function readCurrentShared(file, what) {
+  const lib = sharedStamp();
+  if (typeof lib.readCurrentShared === "function") return lib.readCurrentShared(file, what, inContainerWorker());
+  assertFreshShared(file, what);
   try {
-    text = fs.readFileSync(file, "utf8");
+    return fs.readFileSync(file, "utf8");
   } catch {
-    return;
+    return null;
   }
-  const mine = stampName(file, text);
-  const have = stampsOf(file);
-  if (have.length === 1 && have[0] === mine) return; // already current: no write
-  const dir = stampDirFor(file);
-  fs.writeFileSync(path.join(dir, mine), "");
-  for (const n of stampsOf(file)) if (n !== mine) fs.rmSync(path.join(dir, n), { force: true });
 }
 
 // `200`: the task files (`NNN-*.md` with an `## Acceptance criteria` section; review files and a
@@ -281,16 +292,23 @@ function assertFreshStatus(projectDir, only) {
   // `200`: any task body that differs from what the host last stamped, not only its `## Blocked by`
   const bodies = taskBodyFiles(tasksDir(projectDir)).filter((f) => !only || path.basename(f) === only);
   for (const f of bodies) assertFreshShared(f, `the task file ${path.basename(f)}`);
-  const previous = readStatus(projectDir);
+  assertSameBlockers(projectDir, readStatus(projectDir), only, null);
+}
+
+// The blockers half of assertFreshStatus: a task file whose `## Blocked by` differs from the tracker's entry
+// refuses. `read(filename)` gives a body's text (`391`: the current view's), null to read the file.
+function assertSameBlockers(projectDir, previous, only, read) {
   for (const filename of listTaskFiles(projectDir)) {
     if (only && filename !== only) continue;
     const entry = previous[filename];
     if (!entry || !Array.isArray(entry.blockedBy)) continue;
-    let content = "";
-    try {
-      content = fs.readFileSync(path.join(tasksDir(projectDir), filename), "utf8");
-    } catch {
-      continue;
+    let content = read ? read(filename) : null;
+    if (content === null) {
+      try {
+        content = fs.readFileSync(path.join(tasksDir(projectDir), filename), "utf8");
+      } catch {
+        continue;
+      }
     }
     const now = parseBlockedBy(content).slice().sort().join(",");
     if (now !== entry.blockedBy.slice().sort().join(",")) {
@@ -301,6 +319,25 @@ function assertFreshStatus(projectDir, only) {
       );
     }
   }
+}
+
+// `391`: the tracker and the task file `only` as the host last wrote them, for `markDone`. On the host: the
+// tracker as read, and no body override. In a container: each through readCurrentShared, so a view the host
+// made stale by renaming status.json (another task's write) or this task file (a manager answer, a direction)
+// reads the copy the stamp carries instead of refusing; no valid copy still refuses, and so does a body whose
+// `## Blocked by` differs from the tracker's entry. Other task files are never read in a container (markDone
+// carries their blockers from the tracker).
+function currentTaskView(projectDir, only) {
+  if (!inContainerWorker()) return { status: readStatus(projectDir), readBody: null };
+  const status = statusMapOf(readCurrentShared(statusPath(projectDir), "the task tracker (status.json)"));
+  const bodies = new Map();
+  for (const f of taskBodyFiles(tasksDir(projectDir))) {
+    const name = path.basename(f);
+    if (name === only) bodies.set(name, readCurrentShared(f, `the task file ${name}`));
+  }
+  const readBody = (name) => (bodies.has(name) ? bodies.get(name) : null);
+  assertSameBlockers(projectDir, status, only, readBody);
+  return { status, readBody };
 }
 
 // `200`: appends `text` (bullets) to a task file's `## Post-Mortem` section, creating the section when
@@ -363,7 +400,8 @@ function unmergedSetFrom(statusMap, doneSet) {
 //     otherwise `blocked`.
 // Entries for files that no longer exist are dropped. New files appear as
 // ready/blocked. Pure single pass — readiness depends only on the done-set.
-function buildStatusMap(projectDir, doneSet, previous = {}, newlyUnmerged = new Set(), only = null) {
+// `391`: `readBody(filename)`, when given, is a body's current text (null: read the file).
+function buildStatusMap(projectDir, doneSet, previous = {}, newlyUnmerged = new Set(), only = null, readBody = null) {
   const files = listTaskFiles(projectDir);
   const fileSet = new Set(files);
   const unmerged = unmergedSetFrom(previous, doneSet);
@@ -374,10 +412,14 @@ function buildStatusMap(projectDir, doneSet, previous = {}, newlyUnmerged = new 
     let content = "";
     const carried = only && filename !== only && previous[filename] && Array.isArray(previous[filename].blockedBy);
     if (!carried) {
-      try {
-        content = fs.readFileSync(path.join(tasksDir(projectDir), filename), "utf8");
-      } catch {
-        content = "";
+      const current = readBody ? readBody(filename) : null;
+      if (current !== null) content = current;
+      else {
+        try {
+          content = fs.readFileSync(path.join(tasksDir(projectDir), filename), "utf8");
+        } catch {
+          content = "";
+        }
       }
     }
     const blockedBy = carried ? previous[filename].blockedBy : parseBlockedBy(content);
@@ -418,14 +460,18 @@ function sync(projectDir) {
 // persist. Re-syncs from markdown first so the JSON is current even if files
 // changed since the last write. `opts.unmerged` (`146`) records that the task ran in a worktree
 // whose branch is not merged yet. Returns { map, marked, known }.
+// `391`: a container reads the tracker and this task's file as the host last wrote them (currentTaskView), so a
+// running worker's done no longer refuses after the host rewrote either.
 function markDone(projectDir, filename, opts = {}) {
-  assertFreshStatus(projectDir, filename);
-  const previous = readStatus(projectDir);
+  const { status: previous, readBody } = currentTaskView(projectDir, filename);
   const doneSet = doneSetFrom(previous);
   const known = listTaskFiles(projectDir).includes(filename);
   if (known) doneSet.add(filename);
   const newly = new Set(known && opts.unmerged ? [filename] : []);
-  const map = writeStatus(projectDir, buildStatusMap(projectDir, doneSet, previous, newly, inContainerWorker() ? filename : null));
+  const map = writeStatus(
+    projectDir,
+    buildStatusMap(projectDir, doneSet, previous, newly, inContainerWorker() ? filename : null, readBody)
+  );
   return { map, marked: known, known };
 }
 
@@ -491,6 +537,7 @@ module.exports = {
   taskBodyFiles,
   writeStamped,
   isFreshShared,
+  readCurrentShared,
   buildStatusMap,
   doneSetFrom,
   sync,

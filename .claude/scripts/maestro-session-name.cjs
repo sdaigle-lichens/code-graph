@@ -20,6 +20,12 @@
 // A custom title the user set (`--name`, `/rename`) is respected and recorded instead. The project
 // is resolved by sessionProjectDir (the session's cwd may be a subfolder or another checkout). No
 // session id, no `.claude/maestro.json`, or any failure at all: no output, exit 0.
+//
+// `394`: on SessionStart and UserPromptSubmit it also gives herdr a recorded manager's resume command
+// with the channel flag (lib/maestro-epic.cjs's manager-herdr-resume module decides; nothing unless
+// `manager_channels` is on and the session is a recorded manager in a herdr pane). The two herdr calls
+// run in a detached child of this script (`--herdr-resume`), so neither a start nor a prompt waits on
+// them; the child ends after at most two calls of HERDR_RESUME_CALL_TIMEOUT_MS each.
 
 const path = require("path");
 const {
@@ -32,6 +38,42 @@ const {
   titleFor,
   sessionProjectDir,
 } = require("./lib/maestro-session.cjs");
+
+/** The child mode: run the two herdr calls and record the outcome. Never reads stdin; exit 0. */
+function runHerdrResumeChild(arg) {
+  try {
+    const job = JSON.parse(arg);
+    const { spawnSync } = require("child_process");
+    const epic = require("./lib/maestro-epic.cjs");
+    const run = (args) =>
+      spawnSync("herdr", args, { stdio: "ignore", timeout: epic.HERDR_RESUME_CALL_TIMEOUT_MS, shell: false });
+    const result = epic.runHerdrResumeCalls(job.calls, run);
+    epic.finishHerdrResumeAttempt(job.recordPath, job.sessionId, job.pane, result);
+  } catch {
+    // The next moment retries within the bound.
+  }
+  process.exit(0);
+}
+
+/** Plans one attempt and starts the detached child for it. Never throws, never waits. */
+function startHerdrResume(projectDir, sessionId, event) {
+  if (!process.env.HERDR_PANE_ID) return;
+  try {
+    const epic = require("./lib/maestro-epic.cjs");
+    if (typeof epic.planManagerHerdrResume !== "function") return;
+    const plan = epic.planManagerHerdrResume({ projectDir, sessionId, event, env: process.env });
+    if (!plan.send || !epic.claimHerdrResumeAttempt(plan)) return;
+    const job = JSON.stringify({ calls: plan.calls, recordPath: plan.recordPath, sessionId, pane: plan.record.pane });
+    const { spawn } = require("child_process");
+    const child = spawn(process.execPath, [__filename, "--herdr-resume", job], { detached: true, stdio: "ignore" });
+    child.on("error", () => {});
+    child.unref();
+  } catch {
+    // An older install without the bundle, or any failure: the session goes on.
+  }
+}
+
+if (process.argv[2] === "--herdr-resume") runHerdrResumeChild(process.argv[3] || "{}");
 
 /** The entrance this payload is, or null: `worker` for /maestro, `manager` for /maestro-manager. */
 function entranceOf(p) {
@@ -77,7 +119,10 @@ function entranceOf(p) {
     if (pluginCopyStandsDown(__filename, where, event)) process.exit(0);
     const claudeDir = path.join(projectDir, ".claude");
     if (role) noteEntrance(claudeDir, sessionId, role);
-    if (event === "UserPromptSubmit" || event === "SessionStart") title = titleFor(claudeDir, p);
+    if (event === "UserPromptSubmit" || event === "SessionStart") {
+      title = titleFor(claudeDir, p);
+      startHerdrResume(projectDir, sessionId, event);
+    }
   } catch {
     process.exit(0);
   }

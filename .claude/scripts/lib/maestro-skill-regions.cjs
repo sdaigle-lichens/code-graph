@@ -24,12 +24,15 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 var maestro_skill_regions_exports = {};
 __export(maestro_skill_regions_exports, {
   MANAGED_REGIONS: () => MANAGED_REGIONS,
+  PRIOR_ORCHESTRATOR_DESCRIPTIONS: () => PRIOR_ORCHESTRATOR_DESCRIPTIONS,
   RENDERED_REGIONS: () => RENDERED_REGIONS,
   endMarker: () => endMarker,
   extractRegion: () => extractRegion,
+  frontmatterDescription: () => frontmatterDescription,
   replaceRegion: () => replaceRegion,
   startMarker: () => startMarker,
-  syncManagedRegions: () => syncManagedRegions
+  syncManagedRegions: () => syncManagedRegions,
+  syncOrchestratorDescription: () => syncOrchestratorDescription
 });
 module.exports = __toCommonJS(maestro_skill_regions_exports);
 
@@ -59,6 +62,28 @@ function replaceRegion(text, name, replacement) {
 ${replacement}
 ${endMarker(name)}`);
 }
+var PRIOR_ORCHESTRATOR_DESCRIPTIONS = [
+  `"Orchestrates Maestro workflows: classifies the user's request, runs the project's configured start skills, matches it to a workflow's success path, and manages the task graph. Invoke manually to drive a multi-agent workflow."`,
+  `"Orchestrates Maestro workflows: classifies the user's request, runs the project's configured Step 1 gates, matches it to a workflow's success path, and manages the task graph. Invoke manually to drive a multi-agent workflow."`,
+  `"Orchestrates Maestro workflows: classifies the user's request, runs confidence and design gates, matches it to a workflow's success path, and manages the task graph. Invoke manually to drive a multi-agent workflow."`
+];
+var FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+var DESCRIPTION_LINE_RE = /^description:[ \t]*(.*?)[ \t]*$/m;
+function frontmatterDescription(text) {
+  const fm = text.match(FRONTMATTER_RE);
+  if (!fm) return null;
+  const line = fm[1].match(DESCRIPTION_LINE_RE);
+  return line ? line[1] : null;
+}
+function syncOrchestratorDescription(installed, template) {
+  const next = frontmatterDescription(template);
+  const current = frontmatterDescription(installed);
+  if (next === null || current === null || current === next) return { text: installed, replaced: false };
+  if (!PRIOR_ORCHESTRATOR_DESCRIPTIONS.includes(current)) return { text: installed, replaced: false };
+  const fm = installed.match(FRONTMATTER_RE);
+  const block = fm[0].replace(DESCRIPTION_LINE_RE, () => `description: ${next}`);
+  return { text: block + installed.slice(fm[0].length), replaced: true };
+}
 function syncManagedRegions(installed, template) {
   const missing = MANAGED_REGIONS.filter((name) => extractRegion(installed, name) === null);
   if (missing.length > 0) return { text: installed, synced: [], missing: [...missing] };
@@ -84,10 +109,13 @@ function syncManagedRegions(installed, template) {
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   MANAGED_REGIONS,
+  PRIOR_ORCHESTRATOR_DESCRIPTIONS,
   RENDERED_REGIONS,
   endMarker,
   extractRegion,
+  frontmatterDescription,
   replaceRegion,
   startMarker,
-  syncManagedRegions
+  syncManagedRegions,
+  syncOrchestratorDescription
 });

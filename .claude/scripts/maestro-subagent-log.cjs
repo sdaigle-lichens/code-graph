@@ -43,14 +43,9 @@ const {
   ensureSessionPaths,
   awaitHandback,
   meetingFor,
-  checkHandoff,
-  checkRoute,
-  checkPayload,
-  handoffRoutes,
-  testHintRoutes,
-  routesFrom,
-  payloadRoutes,
-  payloadWrittenSince,
+  judgeReport,
+  isRunSettled,
+  runKey,
   runStartedAt,
   agentRunStartedAt,
   isInterimStop,
@@ -72,6 +67,8 @@ const {
   readGlobalHandoff,
   clearHandbackRefusal,
   refusedHandbackIds,
+  roleResolver,
+  roleRoots,
 } = require("./lib/maestro-session.cjs");
 
 // How long to wait for the agent's hand-back to be flushed to its transcript. MAESTRO_HANDBACK_WAIT_MS
@@ -101,32 +98,6 @@ function offeredSkills(claudeDir, agentType, sessionStatePath) {
   );
   if (matchedInstances.length === 0) return null;
   return { loaded, referenced };
-}
-
-// `087`: the routes this agent may take whose receiver expects a payload — the same resolution
-// (project file, global sqlite, seed) maestro-inject-agent-context.js told the agent to write.
-function agentPayloadRoutes(cwd, scope, claudeDir, agentType, sessionStatePath) {
-  const cfg = readJson(path.join(claudeDir, "maestro.json"));
-  if (!cfg || cfg.version !== 3) return [];
-  const { searchList } = resolveSearchList(cfg, readSession(sessionStatePath));
-  const routes = routesFrom(handoffRoutes(searchList, cfg.workflow_instances || []), agentType);
-  // `155`: test hints for a later `@test` step, written with `HANDOFF: success` (label "success").
-  const hints = routesFrom(testHintRoutes(searchList, cfg.workflow_instances || []), agentType);
-  return payloadRoutes(cwd, scope, [...routes, ...hints], readGlobalHandoff);
-}
-
-// `108`: this agent's routes in the workflow the orchestrator recorded, or null when none was
-// recorded (or it names no workflow) — the search list is then a guess, and a label missing from a
-// guessed workflow is not evidence of a missing edge.
-function activeWorkflowRoutes(claudeDir, agentType, sessionStatePath) {
-  const cfg = readJson(path.join(claudeDir, "maestro.json"));
-  if (!cfg || cfg.version !== 3) return null;
-  const { searchList, activeWorkflowName } = resolveSearchList(cfg, readSession(sessionStatePath));
-  if (!activeWorkflowName || !searchList.length || searchList.some((w) => w.name !== activeWorkflowName)) return null;
-  return {
-    workflow: activeWorkflowName,
-    routes: routesFrom(handoffRoutes(searchList, cfg.workflow_instances || []), agentType),
-  };
 }
 
 // Parse the HANDOFF: label from the agent's final message.
@@ -334,51 +305,33 @@ function parseHandoff(msg) {
         // (`maestro-task-status.cjs handoff-issues`). Only agents that map to a workflow instance
         // are judged: a generic Explore/general-purpose subagent never carries a HANDOFF line.
         let issue = null;
-        // `198`: a label that fits exactly one edge is routed there, non-blocking. It is kept aside so the
-        // payload check below still runs, against the edge's own label, and only reported when nothing worse is.
-        let nearMiss = null;
-        let activeRoutes;
         if (!inMeeting && !inOwnerRun && !interim && offeredSkills(claudeDir, agentType, sess.state)) {
-          issue = checkHandoff(handoffMsg);
-          // `108`: a condition label the active workflow has no edge for — stop and ask, never improvise.
-          if (!issue) {
-            const active = activeWorkflowRoutes(claudeDir, agentType, sess.state);
-            if (active) {
-              activeRoutes = active.routes;
-              const routeIssue = checkRoute(handoffMsg, active.routes, active.workflow);
-              if (routeIssue && routeIssue.kind === "near_miss") nearMiss = routeIssue;
-              else issue = routeIssue;
-            }
-          }
-          // `087`: the third issue — the route taken expects a payload and this run wrote none.
-          // Checked BEFORE the stamping below; measured from this run's own dispatch entry, so a
-          // file left from an earlier pass (or a loop-back's first run) does not count.
-          if (!issue) {
+          // `348`: the one judge (`judgeReport`, handback-judge.ts), shared with maestro-next-action.js and
+          // `maestro-task-status.cjs`: `083` label and verdict, `108` route in the recorded workflow only
+          // (a `198` near-miss kept aside), `087` payload measured from the whole run (`160`), skipped for
+          // a resumed run that only re-verified (`153`).
+          let reverifyOnly = false;
+          if (p.agent_transcript_path) {
             try {
-              // `160`: from the start of the whole run, so a payload written before a resume counts.
-              const since = wholeRunSince;
-              // `153`: a resumed run that changed no file only re-verified; it has no payload to write.
-              let reverifyOnly = false;
-              if (p.agent_transcript_path) {
-                try {
-                  const prof = runProfile(fs.readFileSync(p.agent_transcript_path, "utf8"), runSince, refusedIds);
-                  reverifyOnly = prof.resumed && !prof.wroteFiles;
-                } catch {
-                  // Unreadable transcript — keep checking.
-                }
-              }
-              if (!reverifyOnly)
-                issue = checkPayload(
-                  handoffMsg,
-                  agentPayloadRoutes(cwd, scope, claudeDir, agentType, sess.state),
-                  (r) => payloadWrittenSince(cwd, r, since),
-                  activeRoutes
-                );
+              const prof = runProfile(fs.readFileSync(p.agent_transcript_path, "utf8"), runSince, refusedIds);
+              reverifyOnly = prof.resumed && !prof.wroteFiles;
             } catch {
-              // Best-effort — never fail the agent on a payload check.
+              // Unreadable transcript — keep checking.
             }
           }
-          if (!issue && nearMiss) issue = nearMiss;
+          const cfg = readJson(path.join(claudeDir, "maestro.json"));
+          issue = judgeReport({
+            message: handoffMsg,
+            agentType,
+            cfg: cfg && cfg.version === 3 ? cfg : null,
+            state: readSession(sess.state),
+            cwd,
+            scope,
+            since: wholeRunSince,
+            reverifyOnly,
+            readGlobal: readGlobalHandoff,
+            agentId,
+          });
         }
         // `088`: a RESUMED run was handed its current-run channel files by path, in the
         // orchestrator's SendMessage (`maestro-resume-target.cjs` recorded them), because a resume
@@ -424,7 +377,13 @@ function parseHandoff(msg) {
         // them on a `SKILL_GAPS_HANDLED:` line. Retire exactly those now (gap reports only — a
         // non-scribe agent's line, or a name that is not a gap, retires nothing), logged as a
         // `channel_delivery` with `via: "ack"`.
-        if (!inMeeting && !inOwnerRun && bareAgentName(agentType) === "scribe") {
+        // `350`: by role, so a renamed fork of scribe acknowledges the scribe lane's gap reports too
+        // (`acknowledgeGaps` only ever retires gap reports in the scribe lane).
+        const roleOf =
+          typeof roleResolver === "function" && typeof roleRoots === "function"
+            ? roleResolver(roleRoots(cwd, sessionState && sessionState.worktree))
+            : (name) => bareAgentName(name);
+        if (!inMeeting && !inOwnerRun && roleOf(agentType) === "scribe") {
           try {
             const names = parseGapsHandled(`${lastMsg || ""}\n${handoffMsg === lastMsg ? "" : handoffMsg || ""}`);
             const acked = names.length > 0 ? acknowledgeGaps(cwd, scope, names) : [];
@@ -492,9 +451,19 @@ function parseHandoff(msg) {
         );
         if (inMeeting || inOwnerRun) process.exit(0);
 
+        // `348`: a run whose report maestro-next-action.js (or `next`) already settled is not written
+        // again here: no interim marker, no issue, no message. This hook only logs it. Keyed per RUN
+        // (agent id + this run's dispatch time), so a resume of the same agent id is judged afresh.
+        let settledRun = false;
+        try {
+          settledRun = !!agentId && isRunSettled(readSession(sess.state), runKey(agentId, runSince));
+        } catch {
+          settledRun = false;
+        }
+
         // `160`: an interim stop is recorded as pending (no issue yet); any other stop of this agent id
         // is a judged one, which settles whatever interim stop preceded it.
-        if (agentId) {
+        if (agentId && !settledRun) {
           try {
             const st = readSession(sess.state);
             if (interim) {
@@ -518,7 +487,7 @@ function parseHandoff(msg) {
           }
         }
 
-        if (issue) {
+        if (issue && !settledRun) {
           try {
             const session = readSession(sess.state);
             // The stop hook can fire twice for one resumed run: appendHandoffIssue lists an issue once.

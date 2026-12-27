@@ -20,11 +20,16 @@
 //       the orchestrator marks exactly the task it started without re-deriving
 //       the filename — and never the task a CONCURRENT session started.
 //
-//   node maestro-task-status.cjs plan <step>... | plan-step <step> <done|pending> | plan-show (`083`)
+//   node maestro-task-status.cjs plan <step>... | plan-step <step> <done|skipped|pending> | plan-show (`083`)
 //       The orchestrator's success-path tracker for when TaskCreate is unavailable: the planned steps
 //       (agent steps, human review, the loop-backs that reset them) and their progress live in THIS
 //       session's session.json. `done` REFUSES while a recorded plan has an unfinished step, so
 //       mark-task-done still runs only after every prior step, including human review.
+//
+//   node maestro-task-status.cjs next (`348`)
+//       Settles every hand-back the log holds that no hook settled yet (interim stops included),
+//       advances the plan from them, then prints the plan and ONE action line: NEXT / STOP / RUN /
+//       WAIT / ASK, or `NO PLAN: ...`. The fallback when no `NEXT:` line arrived with a report.
 //
 //   node maestro-task-status.cjs handoff-issues (`083`)
 //       Prints, then clears, the handoff problems the SubagentStop hook recorded (a missing HANDOFF
@@ -127,7 +132,26 @@
 //       result is pr-opened is refused until the PR's head is reachable from the LOCAL default branch;
 //       `--merged-as <sha>` names the commit it landed as instead (a squash or rebase merge), and that
 //       commit must be reachable from the local default branch.
+//       `284`: with `landing.worktree_teardown` set, this command, `merge` and `maestro-epic.cjs
+//       finish-worker` run it in the project root before they remove a clean task worktree (10 minutes at
+//       most; `{path}` is the worktree, with MAESTRO_WORKTREE_PATH, MAESTRO_TASK_BRANCH and MAESTRO_TASK_FILE
+//       set). A failure is a note with the command to rerun; the removal goes on. It is read from the default
+//       branch (for `merge`, as it was before the merge), never from the task branch. In a worker container
+//       it is not run: the worktree stays and the host commands are printed.
 //
+//   node maestro-task-status.cjs excluded <id>   (`289`)
+//       Prints the exact command of a sandbox exclusion (render, worktree, worker-worktree, freeform-check,
+//       docker-merge, agent-forks-update, report-reconcile, approve, approval-escalate, approval-check, finish-worker, worker-image, worker-prune, install) or of `merge`
+//       (the host merge, never excluded): the installed plugin's copy of the script, pinned with
+//       `--project <main>`. Append the arguments. A line starting `! ` is for the user to run on the host.
+//       `324`: in a Docker worker (MAESTRO_WORKER_RUNTIME=docker), `worktree` and `freeform-check` print the
+//       main checkout's own .claude/scripts copy instead, pinned the same way and never with `! `: the worker
+//       runs it itself.
+//   node maestro-task-status.cjs --project <main> <command> ...   (`289`)
+//       The pinned form every exclusion uses: git hooks, fsmonitor, filters and merge drivers off, GIT_* dropped,
+//       and the checkout is main or the session's registered worktree. `docker-merge <task>` is `merge` for a
+//       Docker worker's task only (it refuses a host task and never runs the worktree teardown). `330`: `merge-plan`
+//       names it as a Docker worker's merge step, and `merge` for a Docker worker's task refuses inside the sandbox.
 //   node maestro-task-status.cjs user-settings   (`309`)
 //       Prints `{ sandboxed, files: [{ file, state }], hidden }` for the user settings files (settings.json
 //       and settings.local.json under ~/.claude and CLAUDE_CONFIG_DIR). `state` is `read`, `absent` or
@@ -157,6 +181,11 @@
 //       nothing and prints the `!` command for the user. A rebase that then fails for a reason other than
 //       a conflict is aborted and the worktree put back; "Nothing was rebased" is said only over a
 //       worktree verified unchanged.
+//       `402`: a branch that already contains the default branch is up to date: exit 0, no git rebase,
+//       nothing changed. Any uncommitted tracked change other than a never-commit path (the tracker and
+//       the task's own file included) refuses before git runs and before anything is set aside, naming
+//       every file and the next step (commit them once the user approves, then run `rebase` again).
+//       After a failure in a checkout that had tracked changes before, no discard command is printed.
 //
 //       The landing result (`status.json` → `landing`: merged, pr-opened or refused) is written only by
 //       `merge`, `land-result` and `mark-merged`.
@@ -176,7 +205,7 @@
 //       Never pushes. No pull-request mode: the branch is an ordinary local branch the user
 //       can `git push` themselves (see .claude/skills/task-queue, "Finishing a worktree task").
 //       `170`: FIRST it refuses unless the main checkout is on the DEFAULT branch (what origin/HEAD
-//       points at, and only that: unset origin/HEAD refuses with `git remote set-head`, never main) with no tracked changes outside .claude/maestro-tasks/ and .claude/epics/
+//       points at, and only that: unset origin/HEAD refuses with `git remote set-head`, never main) with no tracked changes outside .claude/maestro-tasks/, .claude/epics/ and .claude/managed-tasks/
 //       (untracked files are only noted). A task branch with NO worktree (committed on task-NNN in the
 //       main checkout, then switched back) merges the same way, minus the worktree checks and removal.
 //       `189`: `merge` and `switch-back` run on the HOST only. In a containerized worker both refuse
@@ -206,8 +235,8 @@
 //       said only about what was read: node_modules, nested repositories and large files are not.
 //       `209`: the main checkout's leftover BOOKKEEPING is committed first, in one separate commit
 //       (`chore: bookkeeping before merging task-NNN`), taken back if the merge then does not happen.
-//       Bookkeeping is exactly: the task tracker status.json, everything under .claude/epics/ and
-//       everything under scribe-output/ (modified, staged or untracked); no question is asked. Any other
+//       Bookkeeping is exactly: the task tracker status.json, everything under .claude/epics/,
+//       everything under .claude/managed-tasks/ and everything under scribe-output/ (modified, staged or untracked); no question is asked. Any other
 //       dirty file still refuses, naming it.
 //       `173`: a task committed on its branch in the main checkout counts as done when the BRANCH's
 //       tracker says so, and the task tracker (status.json) is merged by Maestro itself, task by task,
@@ -232,7 +261,10 @@
 
 const fs = require("fs");
 const path = require("path");
-const { execFileSync, spawnSync } = require("child_process");
+const childProcess = require("child_process");
+// `289`: bound at call time, so a pinned run's git folder pinning (`applyExcludedRun`) covers these calls too.
+const execFileSync = (...a) => childProcess.execFileSync(...a);
+const spawnSync = (...a) => childProcess.spawnSync(...a);
 const {
   sync,
   markDone,
@@ -290,18 +322,9 @@ const {
   interimSettleEntry,
   appendSessionLog,
   landedHandback,
-  checkHandoff,
-  checkRoute,
-  checkPayload,
-  handoffRoutes,
-  testHintRoutes,
-  routesFrom,
-  payloadRoutes,
-  payloadWrittenSince,
   agentRunStartedAt,
   runProfile,
   readLogLines,
-  resolveSearchList,
   readGlobalHandoff,
   defaultBranch,
   originHeadUnsetMessage,
@@ -331,6 +354,12 @@ const {
   AUTO_COMMIT_SUBJECT,
   conflictedPaths,
   regenerateConflicts,
+  runProjectCommand,
+  tearDownWorktree,
+  trustedTeardownCommand,
+  teardownConfigRef,
+  teardownRunFiles,
+  afterFailedRemoval,
   undoRegeneration,
   snapshotCheckout,
   checkoutDifferences,
@@ -343,7 +372,6 @@ const {
   setAsidePaths,
   stagedPaths,
   removedUncheckedDirs,
-  locallyModifiedPaths,
   resolveCommit,
   isCommitId,
   isPullRequestUrl,
@@ -353,21 +381,81 @@ const {
   isBookkeepingPath,
   bookkeepingChanges,
   bookkeepingSubject,
+  isToleratedWorktreeStatusLine,
   checkRebaseWritable,
   snapshotForRebase,
   restoreAfterFailedRebase,
+  rebaseAlreadyContains,
+  uncommittedTrackedPaths,
+  uncommittedRefusal,
+  rawRebaseCommand,
+  restoreCommand,
   planMerge,
   formatMergePlan,
+  mergeStashName,
   commitLandingRecord,
   landingRecordLine,
   landingRecordSubject,
   summarizeVerifyOutput,
   refusedHandbackIds,
+  planOf,
+  buildPlan,
+  rerecordPlan,
+  highestLaneRound,
+  givenRound,
+  setPlanStep,
+  isPlanStepStatus,
+  unfinishedSteps,
+  isMarkTaskDoneLabel,
+  renderPlan,
+  judgeReport,
+  runStartAt,
+  settleHandback,
+  nextAction,
+  runKey,
+  channelScopeOf,
+  resolveSessionId,
+  orphanGapReports,
+  gapReportNotice,
+  dropGapReports,
 } = require("./lib/maestro-session.cjs");
+
+// `289`: every sandbox exclusion runs this script from the protected plugin copy as
+// `--project <main> <command> ...`. A pinned run first drops GIT_* and turns git hooks, fsmonitor, filters,
+// merge and diff drivers off for every git it starts, and acts on main (or the registered worktree its session
+// is in), never on a checkout found from the cwd alone. Every git it then starts gets GIT_DIR and GIT_WORK_TREE
+// of the verified checkout it acts from, so git never searches for a `.git` (a planted one in a subfolder is
+// never read). Without `--project` nothing changes.
+const pinnedRun = require("./lib/maestro-skill-availability.cjs").applyExcludedRun(process, childProcess);
+const { SCRATCH_OBJECTS } = require("./lib/maestro-skill-availability.cjs");
+if (pinnedRun.refused !== undefined) {
+  process.stderr.write(`maestro-task-status: refused: ${pinnedRun.refused}\n`);
+  process.exit(1);
+}
+// `289`: `docker-merge` is the excluded form of `merge`, for a Docker worker's task only: it refuses a host
+// worker's task and never runs the project's worktree teardown (it keeps the worktree and prints the host
+// commands). The host merge runs `verify_command` and `landing.regenerate`, so it is never excluded: the user
+// runs it with `!`.
+const dockerMergeForm = process.argv[2] === "docker-merge";
+if (dockerMergeForm) {
+  if (!pinnedRun.pinned) {
+    process.stderr.write("maestro-task-status: refused: docker-merge runs only as the pinned sandbox exclusion\n");
+    process.exit(1);
+  }
+  process.argv[2] = "merge";
+}
+// `388`: `docker-merge <task> --set-aside <path>...`: every word after the flag is a path `merge-plan` set aside. The
+// one exempt command stashes them, merges and restores them, so no sandboxed git step runs between (a sandboxed
+// `git stash push` can leave the `.git/config.lock` placeholder behind, `381`). Only the docker form takes it.
+const setAsideAt = dockerMergeForm ? process.argv.indexOf("--set-aside", 3) : -1;
+const setAsideArgs = setAsideAt === -1 ? null : process.argv.slice(setAsideAt + 1);
+if (setAsideAt !== -1) process.argv.splice(setAsideAt);
 
 // `074`: the QUEUE root is always the main checkout — even if this runs with a worktree as its
 // project dir — so claims and session pointers resolve the same for every session.
-const projectDir = mainCheckoutRoot(process.env.CLAUDE_PROJECT_DIR || process.cwd());
+const projectDir = pinnedRun.pinned
+  ? pinnedRun.main
+  : mainCheckoutRoot(process.env.CLAUDE_PROJECT_DIR || process.cwd());
 const [command, arg] = process.argv.slice(2);
 
 // `084`: `claim <filename> --name <session name>` records the session's name so a manager can
@@ -600,14 +688,14 @@ function containerWorkerReason() {
   return null;
 }
 
-// `189`: the command that runs `sub` on the HOST. The main checkout's installed copy of this script
-// is at the same path on both sides; any other path of this process may exist only in the container.
+// `189`: how `sub` gets run on the HOST. `289`: never a `!` line on the project's own copy of this script
+// (a writable file the user would run unsandboxed), and a container cannot know the host's plugin path: it
+// names the host-side print, which the host session runs (it only prints) to get the exact `!` line on the
+// installed plugin's copy, pinned to the main checkout.
 function hostCommand(sub, arg) {
-  const installed = path.join(projectDir, ".claude", "scripts", "maestro-task-status.cjs");
-  const script = fs.existsSync(installed) ? installed : "<maestro plugin on the host>/scripts/maestro-task-status.cjs";
-  const quoted = script === installed ? shellQuote(script) : script;
   const waived = sub === "merge" && process.argv.includes("--accept-ignored") ? " --accept-ignored" : "";
-  return `! CLAUDE_PROJECT_DIR=${shellQuote(projectDir)} node ${quoted} ${sub}${arg ? ` ${shellQuote(arg)}` : ""}${waived}`;
+  const args = `${arg ? shellQuote(arg) : ""}${waived}`.trim();
+  return `\`node .claude/scripts/maestro-task-status.cjs excluded ${sub}${args ? ` ${args}` : ""}\` (run in the host's main checkout ${shellQuote(projectDir)}; it prints the exact \`!\` line to run)`;
 }
 
 // `189`: `merge` and `switch-back` read and write the main checkout's git state, which a worker
@@ -621,7 +709,7 @@ function refuseInContainer(sub, arg) {
   if (sub === "rebase") {
     process.stdout.write(
       "Maestro tasks: rebase REFUSED — this is a containerized worker, which does not use this command. " +
-        "Nothing was run or changed. Skip this step: a container never rebases. In its merge turn, when the manager hands you the host's default-branch SHA (merge-turn), get the commit approval for your branch's current commit, merge that SHA with exactly git -C <your worktree> merge <sha>, run tested <task> --base <sha>, then ask for the merge approval. " +
+        "Nothing was run or changed. Skip this step: a container never rebases. In its merge turn, when the manager hands you the host's default-branch SHA (merge-turn), run the commit stop's approval check for your branch's current commit and request the commit approval only when it fails (the turn usually records it), merge that SHA with exactly git -C <your worktree> merge <sha>, run tested <task> --base <sha>, then ask for the merge approval. " +
         "Without a merge turn, do not bring the default branch in.\n"
     );
     return 1;
@@ -926,6 +1014,14 @@ function provisionWorktree({ sessionId, why, branch, wtPath, subject, pointerTas
   try {
     // `186`: a worker container mounts .git/config read-only, so no upstream may be recorded there.
     const tracking = inContainer ? ["--no-track"] : [];
+    // `388`: only recording an upstream writes .git/config here: on the host, from a remote-tracking start point
+    // (or always, with branch.autoSetupMerge always or inherit). A container never records one.
+    const autoSetup = (gitTry(projectDir, ["config", "--get", "branch.autoSetupMerge"]).out || "true").trim();
+    const recordsUpstream =
+      !inContainer &&
+      autoSetup !== "false" &&
+      (autoSetup === "always" || autoSetup === "inherit" || startPoint.startsWith("origin/"));
+    if (recordsUpstream) configLockGate("worktree", `creating branch ${branch} with its upstream ${startPoint}`);
     git(projectDir, ["worktree", "add", ...tracking, "-b", branch, wtPath, startPoint]);
   } catch (err) {
     const detail = String(err.stderr || err.message || "")
@@ -1050,10 +1146,37 @@ function copyProjectConfig(claudeDir, wtPath) {
   return null;
 }
 
-// `310`: the command `ready` prints for a host worker's prepare step, in the same relative form, so the
-// re-run matches the plugin's sandbox exclusion `node .claude/scripts/maestro-task-status.cjs worker-worktree *`.
+// `289`: the exact command for a sandbox exclusion (or the host merge), from the protected plugin copy and
+// pinned to the main checkout, with `args` appended. `! `-prefixed when the user must run it on the host (the
+// exclusion is not applied, or it is the host merge). With no protected copy: this project's copy, with `!`.
+function protectedCommand(id, args = "") {
+  const tail = args ? ` ${args}` : "";
+  try {
+    return require("./lib/maestro-skill-availability.cjs").protectedCommandFor(projectDir, id, args);
+  } catch {
+    return `! CLAUDE_PROJECT_DIR=${shellQuote(projectDir)} node ${shellQuote(__filename)} ${id}${tail}`;
+  }
+}
+
+// `289`: the host-only ids (`merge`, `rebase`, `switch-back`), which the user may run with `!`: printed from the
+// protected copy like an exclusion, never from this writable file.
+const HOST_ONLY_SET = new Set(["merge", "rebase", "switch-back"]);
+function hostStep(id, args = "") {
+  return protectedCommand(id, args).replace(/^! /, "");
+}
+
+// `330`: a Docker worker's merge step: the pinned `docker-merge` exclusion with `args`. `exempt` when the exclusion is
+// in effect (no `! `), so the manager runs it in its own session; else the command the user runs with `!`.
+function dockerMergeStep(args) {
+  const text = protectedCommand("docker-merge", args);
+  const exempt = !text.startsWith("! ");
+  return { command: exempt ? text : text.slice(2), exempt };
+}
+
+// `310`: the command `ready` prints for a host worker's prepare step. `289`: the printed exclusion, so the
+// re-run matches it (`! ` when it must run on the host).
 function prepareRerunCommand(taskFile) {
-  return `node .claude/scripts/maestro-task-status.cjs worker-worktree ${shellQuote(path.basename(taskFile))}`;
+  return protectedCommand("worker-worktree", shellQuote(path.basename(taskFile)));
 }
 
 // `310`: the worktree's git folder and the shared one, read from the MAIN checkout the way the
@@ -1213,122 +1336,25 @@ function realPathOr(p) {
 const ADVANCE_HELPER = "maestro-advance-branch.cjs";
 const STALE_ADVANCE = /maestro-advance-branch\.cjs|maestro-task-status\.cjs'? advance-branch$/;
 
-// Folders a session started in the worktree can write, from everything that grants writes to a Linux or
-// macOS Claude Code sandbox: the working folder, the temp folders, and every settings file's
-// sandbox.filesystem.allowWrite and permissions.additionalDirectories (`settingsList`). A glob entry
-// counts from the folder before its first wildcard.
-function workerWritableRoots(wtPath, settingsList) {
-  const home = process.env.HOME || require("os").homedir();
-  const roots = [wtPath, process.env.TMPDIR || require("os").tmpdir(), "/tmp/claude", "/private/tmp/claude"];
-  for (const s of settingsList) {
-    if (!s || typeof s !== "object") continue;
-    const fsx = s.sandbox && s.sandbox.filesystem;
-    for (const list of [fsx && fsx.allowWrite, s.permissions && s.permissions.additionalDirectories]) {
-      if (!Array.isArray(list)) continue;
-      for (const raw of list) {
-        if (typeof raw !== "string" || !raw) continue;
-        let e = raw === "~" ? home : raw.startsWith("~/") ? path.join(home, raw.slice(2)) : raw;
-        if (e.startsWith("//")) e = e.slice(1);
-        e = path.resolve(wtPath, e);
-        const glob = e.search(/[*?[{]/);
-        if (glob >= 0) e = path.dirname(`${e.slice(0, glob)}x`);
-        roots.push(e);
-      }
-    }
-  }
-  return roots.map(realPathOr);
-}
-
-function readJsonOr(file) {
-  try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
-  } catch {
-    return null;
-  }
-}
-
-// A managed-settings folder's settings: managed-settings.json and every managed-settings.d/*.json drop-in.
-function managedSettingsIn(dir) {
-  let dropIns = [];
-  try {
-    dropIns = fs
-      .readdirSync(path.join(dir, "managed-settings.d"))
-      .filter((f) => f.endsWith(".json"))
-      .sort()
-      .map((f) => path.join(dir, "managed-settings.d", f));
-  } catch {
-    dropIns = [];
-  }
-  return [path.join(dir, "managed-settings.json"), ...dropIns].map(readJsonOr);
-}
-
 const shellWord = (s) => (/^[A-Za-z0-9_./-]+$/.test(s) ? s : shellQuote(s));
 
-// `309`: Claude Code's config folder (CLAUDE_CONFIG_DIR when set, else ~/.claude) and the user settings
-// files read from it AND from ~/.claude (a worker launched without the variable reads those), in that
-// folder order, settings.json before settings.local.json. These are also exactly the files
-// maestro-sandbox-allow.cjs's `--user-settings` opt-in lists in sandbox.filesystem.allowRead. `312`: both
-// come from the one definition in the skill-availability lib (src/core/user-settings-files.ts).
-function userConfigDirs() {
-  return require("./lib/maestro-skill-availability.cjs").userConfigDirs();
-}
-
-function userSettingsFiles() {
-  return require("./lib/maestro-skill-availability.cjs").userSettingsFiles();
-}
-
-// Whether the MAIN checkout's .claude/settings.local.json lists `file` (or a folder holding it) in
-// sandbox.filesystem.allowRead. Main's file, never a worktree copy: Claude Code merges main's local
-// settings into a worker session, so main's entry is the one that decides what the sandbox shows.
-function mainAllowsRead(file) {
-  const home = process.env.HOME || require("os").homedir();
-  const main = readJsonOr(path.join(projectDir, ".claude", "settings.local.json"));
-  const list = main && main.sandbox && main.sandbox.filesystem && main.sandbox.filesystem.allowRead;
-  if (!Array.isArray(list)) return false;
-  return list.some((raw) => {
-    if (typeof raw !== "string" || !raw) return false;
-    let e = raw === "~" ? home : raw.startsWith("~/") ? path.join(home, raw.slice(2)) : raw;
-    if (e.startsWith("//")) e = e.slice(1);
-    if (!path.isAbsolute(e)) return false;
-    e = path.resolve(e);
-    return file === e || file.startsWith(e.endsWith(path.sep) ? e : `${e}${path.sep}`);
-  });
-}
-
-// `309`: the per-file rule for a user settings file. Outside the sandbox nothing changes: a file that
-// cannot be read or parsed is `absent` (json null), as before. Inside the sandbox (`isSandboxed`, the
-// skill-availability lib's signal) the home folder is hidden, so ENOENT proves nothing by itself:
-//   - ENOENT and the main checkout's local settings allow reading the file: really `absent`;
-//   - ENOENT without that entry, or any other read error: `hidden` (it may exist and grant anything).
-// An unparseable file is `absent` either way (Claude Code does not apply it either). Returns
-// `{ file, state: "read" | "absent" | "hidden", json }`.
-function readUserSettingsFile(file, sandboxed) {
-  let text;
+// `309`: the user settings files (settings.json and settings.local.json under ~/.claude and CLAUDE_CONFIG_DIR)
+// and the per-file rule: outside the sandbox an unreadable file is `absent`; inside it a missing file is
+// `absent` only when the MAIN checkout's local settings list it in sandbox.filesystem.allowRead, else `hidden`.
+// `289`: the rule lives in the skill-availability lib (`readUserSettingsStates`), which the protected-copy
+// resolver (`protectedPluginCopy`, with `workerWritableRoots` and the managed settings) uses too.
+// `330`: whether this command runs inside Claude Code's Bash sandbox (false when that cannot be told).
+function sandboxedSession() {
   try {
-    text = fs.readFileSync(file, "utf8");
-  } catch (err) {
-    if (!sandboxed) return { file, state: "absent", json: null };
-    const missing = err && (err.code === "ENOENT" || err.code === "ENOTDIR");
-    return { file, state: missing && mainAllowsRead(file) ? "absent" : "hidden", json: null };
-  }
-  try {
-    return { file, state: "read", json: JSON.parse(text) };
+    return require("./lib/maestro-skill-availability.cjs").isSandboxed() === true;
   } catch {
-    return { file, state: "absent", json: null };
-  }
-}
-
-function sandboxedNow() {
-  try {
-    return require("./lib/maestro-skill-availability.cjs").isSandboxed();
-  } catch {
-    return false; // the lib is missing: the pre-`309` behaviour
+    return false;
   }
 }
 
 function readUserSettings() {
-  const sandboxed = sandboxedNow();
-  return { sandboxed, files: userSettingsFiles().map((f) => readUserSettingsFile(f, sandboxed)) };
+  const lib = require("./lib/maestro-skill-availability.cjs");
+  return { sandboxed: lib.isSandboxed(), files: lib.readUserSettingsStates(projectDir) };
 }
 
 // `218`: the exclusion for this worktree's `advance-branch`, or why there is none (fail closed). The
@@ -1336,59 +1362,34 @@ function readUserSettings() {
 // project first); its whole identity is in the command text the worker cannot edit: the task number and
 // the worktree's real path. The path names the plugin VERSION: after a plugin update removes it the
 // command fails to start (nothing runs), and running this prepare command again writes the new path.
+//
+// `289`: the copy and its checks are `protectedPluginCopy`'s (the skill-availability lib), the one resolver
+// every sandbox exclusion uses; this only adds the helper file and the command.
 function advanceHelperFor(wtPath, branch, localSettings, taskFile) {
-  // Claude Code's config folder: CLAUDE_CONFIG_DIR when set, else ~/.claude. Its plugins are read from
-  // there; the user settings of BOTH are read below, so a worker launched without the variable is covered.
-  const { configDir } = userConfigDirs();
-  const installed = readJsonOr(path.join(configDir, "plugins", "installed_plugins.json"));
-  let install = null;
-  for (const [key, list] of Object.entries((installed && installed.plugins) || {})) {
-    if ((key.includes("@") ? key.slice(0, key.lastIndexOf("@")) : key) !== "maestro" || !Array.isArray(list)) continue;
-    for (const i of list) {
-      if (!i || typeof i.installPath !== "string") continue;
-      const scoped = i.projectPath && path.resolve(i.projectPath) === path.resolve(projectDir);
-      if (!install || scoped) install = i;
-    }
-  }
-  if (!install)
-    return { why: "the maestro plugin is not installed on this machine (installed_plugins.json names none)" };
-  const script = path.join(realPathOr(install.installPath), "scripts", ADVANCE_HELPER);
-  let st = null;
-  try {
-    st = fs.lstatSync(script);
-  } catch {
-    st = null;
-  }
-  if (!st || !st.isFile() || realPathOr(script) !== script)
-    return {
-      why: `the installed maestro plugin (${install.version || install.installPath}) has no ${ADVANCE_HELPER}; update the plugin`,
-    };
   const wt = realPathOr(wtPath);
-  // `309`: a user settings file the sandbox hides could grant writes to the plugin cache, so it is never
-  // read as empty: with any file hidden there is no helper (fail closed), and the reason names both remedies.
-  const user = readUserSettings();
-  const hidden = user.files.filter((f) => f.state === "hidden").map((f) => f.file);
-  if (hidden.length > 0) {
-    const optIn = `node ${shellWord(path.join(realPathOr(install.installPath), "scripts", "maestro-sandbox-allow.cjs"))} ${shellWord(projectDir)} --apply --user-settings`;
-    const prepare = taskFile ? selfCommand(`worker-worktree ${shellQuote(taskFile)}`) : null;
+  const copy = require("./lib/maestro-skill-availability.cjs").protectedPluginCopy(projectDir, {
+    worktree: wt,
+    localSettings,
+  });
+  if (copy.hidden) {
+    // `309`: a user settings file the sandbox hides could grant writes to the plugin cache, so it is never
+    // read as empty: with any file hidden there is no helper (fail closed), and the reason names both remedies.
+    const optIn = `node ${shellWord(path.join(copy.installRoot, "scripts", "maestro-sandbox-allow.cjs"))} ${shellWord(projectDir)} --apply --user-settings`;
+    const prepare = taskFile ? prepareRerunCommand(taskFile).replace(/^! /, "") : null;
     return {
-      hidden,
+      hidden: copy.hidden,
       why:
-        `the sandbox hides the user settings file${hidden.length > 1 ? "s" : ""} ${hidden.join(", ")}, so a write grant there ` +
-        `that covers ${script} cannot be ruled out. Either let sandboxed commands read them (any env block in them then ` +
+        `${copy.why}. Either let sandboxed commands read them (any env block in them then ` +
         `becomes readable to every sandboxed command in this project, host workers included): \`! ${optIn}\`, then run this ` +
         `prepare command again; or run this prepare command on the host${prepare ? `: \`! ${prepare}\`` : " with `!`"}`,
     };
   }
-  const settingsList = [
-    ...user.files.map((f) => f.json),
-    readJsonOr(path.join(wt, ".claude", "settings.json")),
-    localSettings,
-    ...["/etc/claude-code", "/Library/Application Support/ClaudeCode"].flatMap(managedSettingsIn),
-  ];
-  const roots = [...workerWritableRoots(wt, settingsList), path.dirname(wt)];
-  const holder = roots.find((r) => script === r || script.startsWith(r.endsWith(path.sep) ? r : `${r}${path.sep}`));
-  if (holder) return { why: `${script} lies inside ${holder}, which the worker can write (or rename into)` };
+  if (!copy.root) return { why: copy.why };
+  const script = copy.script(ADVANCE_HELPER);
+  if (!script)
+    return {
+      why: `the installed maestro plugin (${copy.version || copy.root}) has no ${ADVANCE_HELPER}; update the plugin`,
+    };
   const num = branch.replace(/^task-/, "");
   return { command: `node ${shellWord(script)} --task ${num} --worktree ${shellWord(wt)}` };
 }
@@ -1457,8 +1458,11 @@ function writeWorktreeGrant(wtPath, branch, taskFile, admin) {
     const helper = advanceHelperFor(wtPath, branch, settings, taskFile);
     if (helper.command) grant.excludedCommands = [helper.command];
     else grant.advanceWhy = helper.why;
+    // `289`: the relative entries maestro wrote before (copied in from main's settings) are dropped too, by
+    // exact text; an entry the user wrote stays.
+    const { isRetiredExcluded } = require("./lib/maestro-skill-availability.cjs");
     const excluded = (Array.isArray(sandbox.excludedCommands) ? sandbox.excludedCommands : []).filter(
-      (c) => typeof c !== "string" || !STALE_ADVANCE.test(c)
+      (c) => typeof c !== "string" || (!STALE_ADVANCE.test(c) && !isRetiredExcluded(c))
     );
     sandbox.excludedCommands = [...excluded, ...grant.excludedCommands.filter((c) => !excluded.includes(c))];
     const permissions =
@@ -1915,23 +1919,7 @@ function abandonMerge(reason) {
 
 // The project's regenerate command, run in the checkout that holds the conflict. Its output is kept
 // out of the report; a failure carries its last line.
-function runRegenerate(command, cwd) {
-  const run = spawnSync(command, {
-    cwd,
-    shell: true,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-    maxBuffer: 256 * 1024 * 1024,
-    timeout: 10 * 60 * 1000,
-  });
-  if (!run.error && run.status === 0) return { ok: true };
-  const last = String(run.stderr || run.stdout || "")
-    .trim()
-    .split("\n")
-    .pop();
-  const how = run.error ? run.error.message : `exit ${run.status ?? run.signal}`;
-  return { ok: false, detail: last ? `${how}: ${last}` : how };
-}
+const runRegenerate = (command, cwd) => runProjectCommand(spawnSync, command, cwd);
 
 const say = (line) => process.stdout.write(`Maestro tasks: ${line}\n`);
 
@@ -2244,6 +2232,10 @@ function mergeWorktreeTask(arg) {
       `no task numbered ${filename} is in the queue or in branch task-${filename}'s tracker, so it is not "done" — name the task file, or finish the task (and mark it done) first`
     );
   if (!branch) refuse(`"${filename}" has no task number, so it has no task branch`);
+  // `388`: the merge writes .git/config only when its clean-up deletes a branch that has a config section; a
+  // worker still recorded keeps its branch (`finish-worker` deletes it later), so a Docker merge never does.
+  if ((freeform || !workerStillRecorded(filename)) && branchHasConfigSection(branch))
+    configLockGate(command, `deleting branch ${branch} and its config section`);
   // `192`: from here every refusal is recorded as the task's landing result.
   if (!freeform) {
     landingTask = filename;
@@ -2254,7 +2246,25 @@ function mergeWorktreeTask(arg) {
   // gets a git-only landing: hooks and fsmonitor off, no project command, its test record checked first.
   const runtimeNow = freeform ? { runtime: "host", why: "a freeform run has no worker" } : mergeRuntimeFor(filename);
   const gitOnly = runtimeNow.runtime === "docker";
+  if (dockerMergeForm && !gitOnly)
+    refuse(
+      `docker-merge is the sandbox-excluded merge for a Docker worker's task only, and this task's merge runs on the host (${runtimeNow.why}): a host merge runs the project's verify command and regenerate steps, which a sandboxed session can edit`,
+      `Next: the user runs the host merge on the host with \`!\`; its exact command: node ${shellQuote(path.join(projectDir, ".claude", "scripts", "maestro-task-status.cjs"))} excluded merge`
+    );
+  // `330`: a Docker worker's task merged by `merge` inside the sandbox cannot read the user's recorded answers
+  // (the home folder is read-denied), so a host-run-change branch the user approved would be refused as unanswered.
+  // Its merge is the pinned `docker-merge` exclusion: name it before anything runs.
+  if (gitOnly && !dockerMergeForm && sandboxedSession()) {
+    const docker = protectedCommand("docker-merge", shellQuote(filename));
+    refuse(
+      "a Docker worker's task is merged by the docker-merge sandbox exclusion, not by merge inside the sandbox, which cannot read the user's recorded answers",
+      docker.startsWith("! ")
+        ? `Next: the docker-merge exclusion is not in effect here (/maestro-update writes it); the user runs it on the host:\n  ${docker}`
+        : `Next: run the exclusion itself:\n  ${docker}`
+    );
+  }
   if (gitOnly) hardenGitForUntrustedMerge();
+  if (setAsideArgs) setAsideForDockerMerge(arg, branch, setAsideArgs);
 
   const top = gitTopLevel(gitTry, projectDir);
   const trackerRel = trackerRelPath(top, projectDir);
@@ -2268,9 +2278,23 @@ function mergeWorktreeTask(arg) {
       "Next: the user fixes the permissions of ~/.config/maestro/launches (and the file for this task inside it, owned by the user who launched the worker) or removes the unreadable file only if the task did not run in Docker, then asks for the merge again."
     );
   let checked = mergePreconditions(merge);
+  // `284`: read now, from the default branch as it is BEFORE this merge, so a branch that sets or changes the
+  // teardown command never has its own one run.
+  const teardownCommand = trustedTeardownCommand(gitTry, projectDir, "HEAD");
   if (gitOnly) {
-    say(`Docker worker's task (${runtimeNow.why}): only git runs, with hooks and fsmonitor off; no project command`);
-    const plan = trustPlanFor({ filename, branch, top, prefix, runtime: "docker" });
+    say(
+      `Docker worker's task (${runtimeNow.why}): only git runs, with hooks and fsmonitor off; no project command` +
+        (teardownCommand ? " except the default branch's own worktree teardown, when the worktree is removed" : "")
+    );
+    const plan = trustPlanFor({
+      filename,
+      branch,
+      top,
+      prefix,
+      runtime: "docker",
+      teardownCommand,
+      worktree: checked.wtPath,
+    });
     if (plan.kind === "refuse") refuse(plan.reason, `Next: ${plan.next}.`, []);
     if (plan.kind === "needs-user")
       refuse(
@@ -2302,7 +2326,7 @@ function mergeWorktreeTask(arg) {
   // `212`: the untracked files there are now, so a failed merge's stray copies of the branch's new files are told apart.
   const untrackedBefore = new Set(untrackedFiles(top));
 
-  // `209`: the main checkout's leftover bookkeeping (the tracker, .claude/epics/**, scribe-output/**) is
+  // `209`: the main checkout's leftover bookkeeping (the tracker, .claude/epics/**, .claude/managed-tasks/**, scribe-output/**) is
   // committed first, on its own, naming the branch being merged. Nobody is asked: only these paths.
   if (bookkeeping.length) {
     const made = commitAutoPaths(gitTry, top, bookkeeping, bookkeepingSubject(branch));
@@ -2393,7 +2417,7 @@ function mergeWorktreeTask(arg) {
       process.stdout.write(
         `Maestro tasks: merge SANDBOX-BLOCKED — git could not write into the main checkout (${merged.err.split("\n")[0] || "write denied"}). ` +
           `Do NOT retry it from this session. Check \`git -C ${shellQuote(projectDir)} status\` for a half-applied merge, then ask the user to run:\n` +
-          `  ! CLAUDE_PROJECT_DIR=${shellQuote(projectDir)} node ${shellQuote(__filename)} merge ${shellQuote(filename)}\n${strays}${aside}${left}`
+          `  ${protectedCommand("merge", shellQuote(filename))}\n${strays}${aside}${left}`
       );
       process.exit(1);
     }
@@ -2540,13 +2564,14 @@ function mergeWorktreeTask(arg) {
   // Clean up: the worktree (no --force: git itself refuses if something is left), the
   // branch (-d: only deletes a fully merged branch), and any session pointer aimed at the worktree.
   const keepFor = freeform ? null : workerStillRecorded(filename);
-  const { rm, kept } = cleanUpTaskCheckout({
+  const { rm, kept, tornDown } = cleanUpTaskCheckout({
     wtPath,
     branch,
     notes,
     hostCommands: true,
     keepFor,
     task: freeform ? null : filename,
+    teardownCommand,
   });
   if (target.untracked.length)
     notes.push(
@@ -2582,7 +2607,7 @@ function mergeWorktreeTask(arg) {
   // `288`: a Docker worker's merge runs no project command on the host: the worker's recorded run stands in.
   if (gitOnly) {
     process.stdout.write(
-      "Maestro tasks: no project command was run on the host for this Docker worker's merge. The result rests on the worker's own recorded test run (its claim), which the host checked against git only.\n"
+      `Maestro tasks: ${tornDown ? "apart from the worktree teardown, " : ""}no project command was run on the host for this Docker worker's merge. The result rests on the worker's own recorded test run (its claim), which the host checked against git only.\n`
     );
     return 0;
   }
@@ -2621,7 +2646,11 @@ function hostVerifySkip(filename, top, prefix, mergeSha) {
 // `238`: `keepFor` ({ epic, name } of the worker still recorded for the task) keeps the worktree, and with
 // it the branch git will not delete while it is checked out: the worker's ephemeral session log lives
 // there until the manager has run its post-mortem, and `maestro-epic.cjs finish-worker` removes both.
-// Returns { rm, kept }.
+//
+// `284`: `teardownCommand` (the project's `landing.worktree_teardown`, from `trustedTeardownCommand`) runs on a
+// clean worktree before its ignored files are deleted: a teardown often reads them. A failure is a note, never
+// a stop. In a container it is not run: the worktree is kept, because the teardown needs it, and the host
+// commands are printed. Returns { rm, kept, tornDown }.
 function cleanUpTaskCheckout({
   wtPath,
   branch,
@@ -2630,8 +2659,11 @@ function cleanUpTaskCheckout({
   hostCommands = false,
   keepFor = null,
   task = null,
+  teardownCommand = null,
 }) {
   let rm = { ok: true };
+  const branchFlag = forceBranchHint ? "-D" : "-d";
+  let teardown = { kind: "none" };
   if (wtPath && keepFor) {
     notes.push(
       `kept worktree ${wtPath} and branch ${branch}: worker "${keepFor.name}" is still recorded in epic "${keepFor.epic}", and its session log is there until the post-mortem. \`finish-worker ${keepFor.epic} ${keepFor.name}\` removes them`
@@ -2643,6 +2675,21 @@ function cleanUpTaskCheckout({
     // delete the log before SessionEnd, leaving /maestro-post-mortem nothing to read. Bring it home.
     const restored = restoreSessionsFrom(wtPath);
     if (restored.error) notes.push(`could not copy session state back from the worktree (${restored.error})`);
+    teardown = tearDownWorktree({
+      git: gitTry,
+      run: (command, cwd, env) => runProjectCommand(spawnSync, command, cwd, env),
+      root: projectDir,
+      command: teardownCommand,
+      worktree: wtPath,
+      branch,
+      task,
+      // `289`: the excluded docker-merge never runs the teardown (committed text a host session can move
+      // main's refs to): it keeps the worktree and prints the host commands, as a container does.
+      inContainer: containerWorkerReason() !== null || dockerMergeForm,
+      branchFlag,
+    });
+    if (teardown.kind !== "none") notes.push(teardown.note);
+    if (teardown.kind === "handed") return { rm: { ok: false }, kept: true, tornDown: false };
     // `282`: the same check `git worktree remove` makes (no tracked or untracked changes) comes first; only
     // a clean worktree has its git-ignored files (a Rust `target/` is 20-35 GB) deleted before the removal,
     // so a removal that then fails half-way leaves almost nothing on disk. A worktree with changes is left
@@ -2654,7 +2701,7 @@ function cleanUpTaskCheckout({
       notes.push(`could not remove worktree ${wtPath} (${rm.err.split("\n")[0]}) — remove it yourself when sure`);
       if (hostCommands)
         notes.push(
-          `if the sandbox blocked it, run on the host:\n  ! git -C ${shellQuote(projectDir)} worktree remove ${shellQuote(wtPath)}`
+          `if the sandbox blocked it, run on the host:\n  ! git -C ${shellQuote(projectDir)} worktree remove ${shellQuote(wtPath)}\n  ${afterFailedRemoval(projectDir, branch, teardown, branchFlag)}`
         );
     }
   }
@@ -2678,7 +2725,7 @@ function cleanUpTaskCheckout({
       notes.push(`could not remove the worker's container node_modules for ${task} (${err.message})`);
     }
   }
-  return { rm };
+  return { rm, tornDown: teardown.kind === "ran" };
 }
 
 // `282`: delete every git-ignored file of the task worktree `wtPath`, but only after confirming it has no
@@ -2748,7 +2795,8 @@ function mergePreconditions({ freeform, filename, status, branch, top, trackerRe
     // .claude/maestro.json is the copy `worktree` made; everything else gitignored never shows here.
     const dirty = gitTry(wtPath, ["status", "--porcelain"]);
     if (!dirty.ok) refuse(`could not read the worktree ${wtPath} (${dirty.err})`);
-    const dirtyLines = dirty.out.split("\n").filter((l) => l && l !== "?? .claude/maestro.json" && l !== "?? .claude/");
+    // `365`: the tolerated lines are `isToleratedWorktreeStatusLine`'s, the one definition the merge-request check shares.
+    const dirtyLines = dirty.out.split("\n").filter((l) => l && !isToleratedWorktreeStatusLine(l));
     if (dirtyLines.length) {
       const dirtyPaths = dirtyLines.map((l) => l.slice(3).trim());
       refuse(
@@ -2869,6 +2917,104 @@ function hardenGitForUntrustedMerge() {
   process.env.GIT_CONFIG_COUNT = String(n + 2);
 }
 
+// `388`: the set-aside half of the one exempt `docker-merge --set-aside` command. `paths` must be exactly the
+// set-aside paths `merge-plan` finds now; they go into the stash named `maestro-merge-<branch>` (git's hooks and
+// fsmonitor are already off: `hardenGitForUntrustedMerge`, the pinned run), and an exit hook puts them back whatever
+// the merge does. A conflict on that restore keeps the stash, named, and never drops it.
+function setAsideForDockerMerge(arg, branch, paths) {
+  const top = gitTopLevel(gitTry, projectDir);
+  const built = buildMergePlan(arg);
+  const planned = built.plan ? built.plan.changes.filter((c) => c.kind === "set-aside").map((c) => c.rel) : [];
+  const same = (a, b) => a.length === b.length && [...a].sort().every((x, i) => x === [...b].sort()[i]);
+  if (!paths.length || !same(paths, planned))
+    refuse(
+      `the paths given to set aside (${paths.join(", ") || "none"}) are not the ones merge-plan finds now (${planned.join(", ") || "none"})`,
+      "Next: run merge-plan again and run the merge command it prints."
+    );
+  const stash = mergeStashName(branch);
+  const listed = gitTry(top, ["stash", "list", "--format=%gd %H %gs", `--grep-reflog=${stash}`]);
+  if (!listed.ok)
+    refuse(
+      `git could not list the stashes (${listed.err.split("\n")[0]})`,
+      "Next: tell the user; nothing was set aside."
+    );
+  const git = `git -C ${shellQuote(top)}`;
+  // q060: a refusal that leaves the user's files in a stash names every such entry and the command that restores it.
+  // The entries named exactly `stash` (subject "On <branch>: <name>"): --grep-reflog only narrows the list, as it
+  // matches a substring, so maestro-merge-task-0010 would count as task-001's.
+  const entriesOf = (out) =>
+    out
+      .split("\n")
+      .map((l) => l.split(" "))
+      .filter((w) => w[1] && w.slice(2).join(" ").endsWith(`: ${stash}`))
+      .map((w) => [w[0], w[1]]);
+  const restoreEach = (entries) =>
+    `Next: the user restores them, one command per kept entry: ${entries.map((w) => `\`${git} stash apply ${w[1]}\` (${w[0]})`).join(", ")}; they are never dropped. Then run merge-plan again.`;
+  const earlier = entriesOf(listed.out);
+  if (earlier.length)
+    refuse(
+      `a stash named ${stash} from an earlier merge is still kept (${earlier.map((w) => w[0]).join(", ")})`,
+      restoreEach(earlier)
+    );
+  const pushed = gitTry(top, ["stash", "push", "-m", stash, "--", ...paths]);
+  if (!pushed.ok)
+    refuse(
+      `setting aside ${paths.join(", ")} in stash ${stash} failed (${pushed.err.split("\n")[0]})`,
+      "Next: tell the user; run merge-plan again once the cause is fixed."
+    );
+  // The stash stack is shared with every worktree and session, and a push with nothing to save exits 0 without an
+  // entry, so `refs/stash` may name someone else's stash. Ours is the one entry carrying its name (none did before).
+  const made = gitTry(top, ["stash", "list", "--format=%gd %H %gs", `--grep-reflog=${stash}`]);
+  // The push exited 0, so git may hold the paths in a stash: every refusal from here names it and its restore command.
+  if (!made.ok)
+    refuse(
+      `setting aside ${paths.join(", ")} in stash ${stash}: git stashed them but could not list the stashes to check the entry (${made.err.split("\n")[0]})`,
+      `Next: the user finds the entry named ${stash} with \`${git} stash list --format='%gd %H %gs'\` and restores the files with \`${git} stash apply <its commit>\`; it is never dropped. Then run merge-plan again.`
+    );
+  const entries = entriesOf(made.out);
+  if (!entries.length)
+    refuse(
+      `setting aside ${paths.join(", ")} made no stash named ${stash} (the paths no longer differ)`,
+      "Next: run merge-plan again and run the merge command it prints."
+    );
+  if (entries.length > 1)
+    refuse(
+      `setting aside ${paths.join(", ")} made more than one stash named ${stash} (${entries.map((w) => `${w[0]} ${w[1]}`).join(", ")})`,
+      restoreEach(entries)
+    );
+  const sha = entries[0][1];
+  say(`set aside ${paths.join(", ")} in stash ${stash}; it is restored after the merge`);
+  process.on("exit", () => restoreDockerMergeStash(top, stash, sha));
+}
+
+// `388`: put the set-aside stash back (found by its commit, never by position: other sessions share the stack).
+function restoreDockerMergeStash(top, stash, sha) {
+  const list = gitTry(top, ["stash", "list", "--format=%gd %H"]);
+  const ref = list.ok
+    ? (list.out
+        .split("\n")
+        .map((l) => l.trim().split(" "))
+        .find((w) => w[1] === sha) || [])[0]
+    : undefined;
+  const keep = `git keeps them in stash ${stash}${ref ? ` (${ref})` : ""}: see \`git -C ${shellQuote(top)} stash list\`. Name it to the user and stop; never drop it.`;
+  if (!ref) {
+    process.stdout.write(
+      `Maestro tasks: the set-aside changes were NOT restored: ${list.ok ? "no entry in the stash list is" : `git could not list the stashes (${list.err.split("\n")[0]}) to find`} their stash commit ${sha} (${stash}). ` +
+        `That commit still holds them: \`git -C ${shellQuote(top)} stash apply ${sha}\` puts them back. Name it to the user and stop; never drop it.\n`
+    );
+    process.exitCode = 1;
+    return;
+  }
+  const popped = gitTry(top, ["stash", "pop", ref]);
+  process.stdout.write(
+    popped.ok
+      ? `Maestro tasks: restored the set-aside changes from stash ${stash}.\n`
+      : `Maestro tasks: restoring the set-aside changes conflicted (${popped.err.split("\n")[0]}). ${keep}\n`
+  );
+  // The merge landed, but the run is not a success: node exits with the exit code a listener sets.
+  if (!popped.ok) process.exitCode = 1;
+}
+
 // `288`: the runtime this task's landing is chosen from. The container writes the epic state, the tracker
 // and the test record, so none of them decides in its favour: the host launcher's record does, and with
 // nothing recorded and no Docker worker named, the task is a host merge, as before; a launch record or its folder that cannot be read refuses ("unreadable").
@@ -2918,11 +3064,14 @@ function codeMovedBetween(top, from, to, prefix) {
 }
 
 // `288`: what a Docker worker's landing may do, computed from git and the host's own records.
-function trustPlanFor({ filename, branch, top, prefix, runtime }) {
+// `284`: the worktree teardown runs in the main checkout after the merge, so the files it may run (a justfile, a
+// script) are the branch's when the branch changed them: those need the user's answer too.
+function trustPlanFor({ filename, branch, top, prefix, runtime, teardownCommand = null, worktree = null }) {
   const lib = epicLibFor288();
-  const record = lib.readTestRecord(projectDir, filename);
-  const slug = lib.epicSlugForTask(projectDir, filename);
   const branchTip = gitTry(top, ["rev-parse", "--verify", "--quiet", `${branch}^{commit}`]).out;
+  // `385`: a stale container's `.tested/` file counts for a Docker task; the one on the branch tip wins.
+  const record = lib.readTestRecord(projectDir, filename, branchTip || null);
+  const slug = lib.epicSlugForTask(projectDir, filename);
   const pre = prefix ? `${prefix.replace(/\/+$/, "")}/` : "";
   let movedOutside = null;
   if (record && gitTry(top, ["merge-base", "--is-ancestor", record.base, "HEAD"]).ok)
@@ -2941,7 +3090,14 @@ function trustPlanFor({ filename, branch, top, prefix, runtime }) {
   const gitHooksDirs =
     hooksPath.ok && hooksPath.out && !path.isAbsolute(hooksPath.out) ? [path.posix.join(pre, hooksPath.out)] : [];
   const hookFiles = lib.hookFilesFromSettings(settingsTexts).map((f) => pre + f);
-  const hostRunPaths = lib.classifyHostRun(changed, hookFiles, { prefix, gitHooksDirs });
+  const hostRunPaths = [
+    ...new Set([
+      ...lib.classifyHostRun(changed, hookFiles, { prefix, gitHooksDirs }),
+      ...(teardownCommand
+        ? teardownRunFiles(teardownCommand, changed, prefix, { root: projectDir, top, worktree })
+        : []),
+    ]),
+  ];
   return lib.planTrust({
     runtime,
     record,
@@ -2960,7 +3116,7 @@ function trustPlanFor({ filename, branch, top, prefix, runtime }) {
       // subcommand written beside the epic CLI's name makes it refuse every command of this CLI.
       askUser:
         `the user decides: the epic's manager escalates the merge stop of ${filename} at commit ${branchTip} with the reason host-run-change ` +
-        "(the escalation command is in the maestro-manager skill, under the merge turn), asks the user the question it prints, then asks for the landing again",
+        '(the escalation command is in the maestro-manager skill\'s references/containerized-worker.md, under "Merging its task"), asks the user the question it prints, then asks for the landing again',
     },
   });
 }
@@ -2990,11 +3146,13 @@ function testedCommand(args) {
     return refuseTested(
       `"${filename}" belongs to no epic, so there is nowhere to record the run. Ask the user or the manager to add it to an epic (maestro-epic.cjs create <epic> if there is none, then link <epic> ${filename}) and to give you the merge turn`
     );
-  // `297`: checked before the suite runs: with an old view the result could not be recorded.
+  // `385`: a container with an old view of the epic's state reads the turn from the host's turn files and
+  // records the run as its own `.tested/` file, never in state.json. With no turn file for this task (a
+  // host on an older plugin writes none) it still refuses before the suite runs, with the `297` words.
   const stale = lib.staleEpicStateMessage(projectDir, slug);
-  if (stale) return refuseTested(stale.replace(/\.$/, ""));
   const turn = lib.mergeTurnOf(projectDir, slug);
   const given = turn && turn.task === filename ? turn.base : "";
+  if (stale && !given) return refuseTested(stale.replace(/\.$/, ""));
   const wanted = baseFlag || given;
   const inContainer = lib.isContainerWorker();
   if (!given && inContainer)
@@ -3066,6 +3224,7 @@ function testedCommand(args) {
   if (logged) process.stdout.write(`Maestro tasks: the full output is in ${logPath}\n`);
   if (gitTry(tree, ["rev-parse", "HEAD"]).out !== commit)
     return refuseTested("HEAD moved while the suite ran, so the run is not about one commit");
+  const asFile = lib.testRecordGoesToFile(projectDir, slug);
   lib.recordTestRecord(projectDir, slug, filename, {
     commit,
     base,
@@ -3074,7 +3233,11 @@ function testedCommand(args) {
   });
   process.stdout.write(
     `Maestro tasks: ${formatVerifyResult(verify, code)}\n` +
-      `Maestro tasks: recorded ${code === 0 ? "GREEN" : "RED"} for ${commit.slice(0, 12)} containing ${base.slice(0, 12)}. It is your own claim: ` +
+      `Maestro tasks: recorded ${code === 0 ? "GREEN" : "RED"} for ${commit.slice(0, 12)} containing ${base.slice(0, 12)}` +
+      (asFile
+        ? ` (as .tested/${filename}.json: this container's copy of the epic state is out of date, so it was left alone)`
+        : "") +
+      ". It is your own claim: " +
       (given
         ? "the host checks it against git and its own records, and runs no project command.\n"
         : "a host worker's merge skips its own run only when the merged code is identical to this commit.\n") +
@@ -3166,6 +3329,9 @@ function scratchGitFor(top, scratchDir) {
           GIT_OBJECT_DIRECTORY: scratchDir,
           ...(objects.ok ? { GIT_ALTERNATE_OBJECT_DIRECTORIES: objects.out } : {}),
         },
+        // `289`: a pinned run drops the two variables above (a caller's object folder is never trusted) and
+        // takes the scratch folder from this option instead, the repository's objects as a read-only alternate.
+        [SCRATCH_OBJECTS]: scratchDir,
       });
       return { ok: true, out: out.trim() };
     } catch (err) {
@@ -3174,25 +3340,53 @@ function scratchGitFor(top, scratchDir) {
   };
 }
 
+// `212`: the scratch object folder of the merge preview. `289`: in a pinned (sandbox-excluded) run it is made
+// in a parent no sandboxed session can write (`makeScratchObjects`), since git reads and writes in it
+// unsandboxed; with no such parent the preview is not run (`refused`), never pointed at the repository. An
+// unpinned run is no more privileged than the session that starts it, so it keeps the temp folder.
+function scratchObjectsFolder() {
+  const lib = require("./lib/maestro-skill-availability.cjs");
+  // `getconf` by absolute path, only when it is root's (`darwinScratchParents`): nothing an excluded run starts
+  // is found through PATH.
+  const darwin = lib.darwinScratchParents((file, args) => {
+    try {
+      return execFileSync(file, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    } catch {
+      return null;
+    }
+  });
+  const checkouts = pinnedRun.pinned ? pinnedRun.checkouts() : lib.verifiedCheckouts(projectDir) || [];
+  const made = lib.makeScratchObjects(checkouts, process.env, darwin);
+  if (made.dir !== undefined || pinnedRun.pinned) return made;
+  return { dir: fs.mkdtempSync(path.join(require("os").tmpdir(), "maestro-plan-")) };
+}
+
 // `212`: `merge-plan <task>`: the read-only report of what landing the task needs. Writes nothing in the
 // checkout (the one scratch directory it makes under the temp folder is removed again). Exit 0 either way:
 // READY or NEEDS is in the first line.
 function mergePlanCommand(arg) {
+  const built = buildMergePlan(arg);
+  process.stdout.write(built.plan ? formatMergePlan(built.plan) : built.text);
+  return 0;
+}
+
+// `212`: the plan `merge-plan` prints: `{ plan }`, or `{ text }` for a task with no branch. `388`: the exempt
+// `docker-merge --set-aside` reads it again, so the paths it sets aside come only from the plan.
+function buildMergePlan(arg) {
   const freeform = isFreeformBranch(path.basename(arg));
   const { filename, status } = freeform ? { filename: path.basename(arg), status: "done" } : resolveTaskName(arg);
   const branch = freeform ? filename : worktreeBranchFor(filename);
   const top = gitTopLevel(gitTry, projectDir);
   const blockers = [];
-  if (!branch) {
-    process.stdout.write(
-      "MERGE-PLAN NEEDS task=" +
+  if (!branch)
+    return {
+      text:
+        "MERGE-PLAN NEEDS task=" +
         filename +
         " branch=none into=unknown\nBLOCKER " +
         filename +
-        " has no task number, so it has no task branch\n"
-    );
-    return 0;
-  }
+        " has no task number, so it has no task branch\n",
+    };
   const trackerRel = trackerRelPath(top, projectDir);
   const settings = readLandingSettings(projectDir);
   const prefix = projectPrefixFor(gitTry, projectDir);
@@ -3215,9 +3409,7 @@ function mergePlanCommand(arg) {
     blockers.push("branch " + branch + " is checked out in the main checkout itself");
   else if (wtPath) {
     const dirty = gitTry(wtPath, ["status", "--porcelain"]);
-    const lines = dirty.ok
-      ? dirty.out.split("\n").filter((l) => l && l !== "?? .claude/maestro.json" && l !== "?? .claude/")
-      : [];
+    const lines = dirty.ok ? dirty.out.split("\n").filter((l) => l && !isToleratedWorktreeStatusLine(l)) : [];
     if (lines.length)
       blockers.push(
         "worktree " +
@@ -3236,11 +3428,15 @@ function mergePlanCommand(arg) {
           "; merge refuses unless it is run with --accept-ignored"
       );
   }
-  const scratchDir = fs.mkdtempSync(path.join(require("os").tmpdir(), "maestro-plan-"));
+  const scratchMade = scratchObjectsFolder();
+  const scratchDir = scratchMade.dir ?? null;
+  if (!scratchDir) blockers.push("the merge preview is not run: " + scratchMade.refused);
+  const docker = mergeRuntimeFor(filename).runtime === "docker";
   try {
     const plan = planMerge({
       git: gitTry,
-      scratch: scratchGitFor(top, scratchDir),
+      // No scratch folder: a runner that fails, so the preview reports "unknown" and adds no object anywhere.
+      scratch: scratchDir ? scratchGitFor(top, scratchDir) : () => ({ ok: false, out: "", err: scratchMade.refused }),
       top,
       branch,
       task: filename,
@@ -3249,17 +3445,26 @@ function mergePlanCommand(arg) {
       handled,
       collisions: branchExists(branch) ? collidingUntracked(top, branch).filter((c) => !never(c.rel)) : [],
       worktree: wtPath,
-      command: selfCommand,
+      // `289`: the merge, rebase-start and switch-back steps (the host-only ids) name the installed plugin's
+      // copy, pinned to this project, never this writable file: the user joins them into one `!` line.
+      command: (sub) => {
+        const [id, ...rest] = sub.split(" ");
+        return HOST_ONLY_SET.has(id) ? hostStep(id, rest.join(" ")) : selfCommand(sub);
+      },
       blockers,
-      docker: mergeRuntimeFor(filename).runtime === "docker",
+      docker,
       // `315`: a recorded host worker takes the merge turn too, so its conflict prints no rebase step.
       hostWorker: hostTaskWorkerFor(filename),
+      // `330`: a Docker worker's merge is the pinned `docker-merge` exclusion, never the host-only `merge`. Run in
+      // the manager's sandbox, `merge` cannot read the user's recorded answers under the home folder, so it
+      // refused a host-run-change branch the user had approved. Plain when the exclusion is in effect (the
+      // manager runs it); else the `!` form, which the user runs.
+      dockerMerge: docker ? dockerMergeStep(shellWord(filename)) : undefined,
     });
-    process.stdout.write(formatMergePlan(plan));
+    return { plan };
   } finally {
-    fs.rmSync(scratchDir, { recursive: true, force: true });
+    if (scratchDir) fs.rmSync(scratchDir, { recursive: true, force: true });
   }
-  return 0;
 }
 
 // `212`: where the full verification output goes: the project's git-ignored .claude/logs/ when it is
@@ -3381,13 +3586,38 @@ function rebaseTask(arg) {
     return rebaseRefuse(`branch ${branch} is not checked out anywhere; switch a checkout to it, then ask again`);
   const onto = resolveCommit(gitTry, projectDir, `refs/heads/${def}`) ? def : `origin/${def}`;
 
+  // `402`: a branch that already contains the default branch has nothing to rebase: no git step runs,
+  // whatever the checkout holds uncommitted.
+  if (rebaseAlreadyContains(gitTry, checkout, branch, onto)) {
+    process.stdout.write(
+      `Maestro tasks: rebase not needed — ${branch} already contains ${onto}; it is up to date. Nothing was run or changed.\n`
+    );
+    return 0;
+  }
   const top = gitTopLevel(gitTry, checkout);
   const prefix = projectPrefixFor(gitTry, projectDir);
   const settings = readLandingSettings(projectDir);
+  // `402`: git rebases only a checkout with no uncommitted tracked change. Never-commit paths step aside
+  // below; any other change (Maestro's bookkeeping and the task's own file included) refuses here, before
+  // git runs and before anything is set aside. The files are never committed, stashed or discarded.
+  const uncommitted = uncommittedTrackedPaths(gitTry, top);
+  if (uncommitted === null) return rebaseRefuse(`could not read the uncommitted changes of ${checkout}`);
+  const dirtyHeld = uncommitted.filter((rel) => isNeverCommitPath(rel, prefix, settings));
+  const blocking = uncommitted.filter((rel) => !dirtyHeld.includes(rel));
+  // The command to run again: this one, from the protected copy, never a raw `git rebase` (which git
+  // refuses while never-commit files hold changes).
+  const rerun = protectedCommand("rebase", shellQuote(filename));
+  if (blocking.length) {
+    process.stdout.write(uncommittedRefusal(checkout, branch, blocking, `\`${rerun.replace(/^! /, "")}\``));
+    return 1;
+  }
+  // Read before anything is set aside: the snapshot below is taken afterwards, so its `clean` cannot say.
+  const hadTrackedChanges = dirtyHeld.length > 0;
+  const hostRebase = hadTrackedChanges ? rerun : rawRebaseCommand(checkout, onto);
   // `209`: before anything is touched, check this session can write every file the rebase rewrites.
   // A sandbox that cannot (git then stops halfway, with the worktree switched to the base's files)
   // is told apart here, and the user gets the command to run on the host.
-  const writable = checkRebaseWritable(gitTry, checkout, top, branch, onto);
+  const writable = checkRebaseWritable(gitTry, checkout, top, branch, onto, hostRebase);
   if (!writable.ok && writable.blocked === null)
     return rebaseRefuse(`could not work out which files rebasing ${branch} onto ${onto} would rewrite`);
   if (!writable.ok) {
@@ -3398,9 +3628,6 @@ function rebaseTask(arg) {
     return 1;
   }
   // git rebases only a clean checkout: never-commit changes step aside and come back afterwards.
-  const dirtyHeld = [...new Set([...(locallyModifiedPaths(gitTry, top) || []), ...stagedPaths(gitTry, top)])].filter(
-    (rel) => isNeverCommitPath(rel, prefix, settings)
-  );
   const hold = holdPaths(top, dirtyHeld);
   if (!hold.ok) return rebaseRefuse(hold.reason);
   // What git itself overwrites among the files it holds no copy of is saved and named at the end.
@@ -3449,9 +3676,9 @@ function rebaseTask(arg) {
   // was rebased" is printed only when the worktree is verified unchanged.
   const failed = (why) => {
     const text = `${step.err}\n${step.out}`;
-    const restore = restoreAfterFailedRebase(gitTry, top, before, Boolean(rebaseStateDir(checkout)));
+    const restore = restoreAfterFailedRebase(gitTry, top, before, Boolean(rebaseStateDir(checkout)), hadTrackedChanges);
     const sandboxHint = SANDBOX_DENIAL.test(text)
-      ? `This session cannot write some of the files git needed. Do NOT retry it here; ask the user to run:\n  ! git -C ${shellQuote(checkout)} rebase ${shellQuote(onto)}\n`
+      ? `This session cannot write some of the files git needed. Do NOT retry it here; ask the user to run:\n  ${hostRebase}\n`
       : "";
     if (restore.restored) {
       process.stdout.write(putHeldBack(hold.held));
@@ -3465,10 +3692,14 @@ function rebaseTask(arg) {
       }
       return 1;
     }
-    const back = `! git -C ${shellQuote(checkout)} ${before.headRef ? `switch --force ${shellQuote(before.headRef.replace(/^refs\/heads\//, ""))} && git -C ${shellQuote(checkout)} ` : ""}reset --hard ${before.head}`;
+    // `402`: never a discard command over a checkout that had tracked changes before the command.
+    const back = restoreCommand(checkout, before, hadTrackedChanges);
     process.stdout.write(
-      `Maestro tasks: rebase FAILED rebasing ${branch} onto ${onto} — ${why}. The worktree ${checkout} could NOT be fully put back; ${branch} was not rebased, but the worktree is not as it was:\n${listed(restore.remaining)}\n` +
-        `Show the user. They restore it with:\n  ${back}\n(then review \`git -C ${shellQuote(checkout)} status\` for untracked files git left behind).\n${sandboxHint}` +
+      `Maestro tasks: rebase FAILED rebasing ${branch} onto ${onto} — ${why}. The worktree ${checkout} could NOT be fully put back; ${branch} was not rebased, but the worktree differs from before the command:\n${listed(restore.remaining)}\n` +
+        (back
+          ? `Show the user. They restore it with:\n  ${back}\n(then review \`git -C ${shellQuote(checkout)} status\` for untracked files git left behind).\n`
+          : `Show the user what differs and where the set-aside copy is (below); the checkout had uncommitted changes before the command, so nothing that discards changes is suggested: the user decides how to put it back.\n`) +
+        sandboxHint +
         leftAside(hold.held) +
         overwrittenNotes()
     );
@@ -3513,6 +3744,47 @@ function rebaseTask(arg) {
 function fail(message) {
   process.stderr.write(`maestro-task-status: ${message}\n`);
   return 1;
+}
+
+// `416`: `gap-reports [--drop <path>...]`: the skill-gap reports no live session will deliver to a scribe,
+// which outlive the channel cleanup and the 14-day age-out. `--drop` retires the named ones to their
+// scope's `.consumed/scribe/` (aged out like any delivered file).
+function gapReportsCommand(args) {
+  const at = args.indexOf("--drop");
+  if (at !== -1) {
+    const wanted = args.slice(at + 1).filter((a) => !a.startsWith("--"));
+    if (!wanted.length) return fail("gap-reports --drop needs one or more report paths, as gap-reports lists them");
+    const dropped = dropGapReports(projectDir, wanted);
+    const left = wanted.filter((p) => !dropped.some((d) => path.basename(d) === path.basename(p)));
+    process.stdout.write(
+      `Maestro channels: dropped ${dropped.length} skill-gap report(s)` +
+        (left.length ? `; not an unhandled gap report, left alone: ${left.join(", ")}` : "") +
+        "\n"
+    );
+    return left.length ? 1 : 0;
+  }
+  const reports = orphanGapReports(projectDir);
+  if (!reports.length) {
+    process.stdout.write("Maestro channels: no unhandled skill-gap report.\n");
+    return 0;
+  }
+  const days = (ms) => Math.floor(ms / 86400000);
+  process.stdout.write(
+    `Maestro channels: ${reports.length} unhandled skill-gap report(s):\n` +
+      reports.map((r) => `  ${r.path} (${r.scope}, ${days(r.ageMs)} day(s) old)\n`).join("") +
+      `Hand each to a scribe, then drop it: node ${__filename} gap-reports --drop <path>...\n`
+  );
+  return 0;
+}
+
+// `416`: the one-line gap-report notice, or "".
+function gapNoticeLine() {
+  try {
+    const line = gapReportNotice(projectDir, __filename);
+    return line ? `${line}\n` : "";
+  } catch {
+    return "";
+  }
 }
 
 // `191`: in a container a stale tracker refuses (assertFreshStatus) instead of answering from old content.
@@ -3629,6 +3901,10 @@ function markMergedCommand(task) {
   if (process.argv.includes("--merged-as") && (!mergedAs || !isCommitId(mergedAs)))
     return fail("--merged-as needs the commit id the task landed as (7 to 40 hex characters)");
   const { filename } = resolveTaskName(task);
+  // `388`: as for `merge`: only deleting a branch with a config section writes .git/config.
+  const lockBranch = worktreeBranchFor(filename);
+  if (lockBranch && !workerStillRecorded(filename) && branchHasConfigSection(lockBranch))
+    configLockGate("mark-merged", `deleting branch ${lockBranch} and its config section`);
   const entry = statusEntry(filename);
   const landing = entry && entry.status === "done" ? entry.landing : undefined;
   const prOpen = !!landing && landing.result === "pr-opened";
@@ -3672,6 +3948,8 @@ function markMergedCommand(task) {
       hostCommands: true,
       keepFor: workerStillRecorded(filename),
       task: filename,
+      // `284`: the merge already landed, so this is the default branch's config as it is now, never the task branch's.
+      teardownCommand: trustedTeardownCommand(gitTry, projectDir, teardownConfigRef(gitTry, projectDir)),
     });
     if (rm.ok)
       removed = wtPath
@@ -3711,7 +3989,7 @@ function targetCheckoutHint(target, planCommand) {
       : "";
     return (
       `${committed}Then switch the main checkout back to ${target.defaultBranch} (origin/HEAD):\n` +
-      `  ${selfCommand("switch-back")}\n` +
+      `  ${hostStep("switch-back")}\n` +
       `It checks first that every path the switch rewrites is writable, and prints the exact \`!\` command for the user when it is not. Then ask for the merge again.`
     );
   }
@@ -3906,25 +4184,10 @@ function writeSessionState(file, state) {
 }
 
 // The recorded plan, or null when there is none (or no resolvable session).
+// `348`: the plan itself (build, mark, loop-back reset, `skipped`, the rendered list) is core's `plan.ts`.
 function readPlan() {
   const file = sessionStateFile();
-  if (!file) return null;
-  const plan = readSessionState(file).plan;
-  return plan && Array.isArray(plan.steps) && plan.steps.length ? plan : null;
-}
-
-function renderPlan(plan) {
-  const next = plan.steps.findIndex((s) => s.status !== "done");
-  const lines = plan.steps.map(
-    (s, i) => `  ${i + 1}. [${s.status === "done" ? "x" : " "}] ${s.label}${i === next ? "   <- next" : ""}`
-  );
-  return (
-    lines.join("\n") +
-    "\n" +
-    (next === -1
-      ? "Every planned step is done — you may run `done` (mark-task-done)."
-      : `Not finished: ${plan.steps.filter((s) => s.status !== "done").length} step(s) pending — \`done\` will refuse until they are done.`)
-  );
+  return file ? planOf(readSessionState(file)) : null;
 }
 
 function requireSessionFile(what) {
@@ -3943,59 +4206,113 @@ function planCommand(labels) {
     );
     process.exit(1);
   }
+  const markDone = labels.filter(isMarkTaskDoneLabel);
+  if (markDone.length) {
+    process.stderr.write(
+      `maestro-task-status: plan REFUSED — ${markDone.map((l) => `"${l}"`).join(", ")} is not a plan step: ` +
+        "mark-task-done is the `done` command itself, which runs after every planned step, so recording it would make " +
+        "`done` refuse on its own step. Nothing was recorded. Run `plan` again with the same labels minus that one " +
+        "(agent steps and review stops only); keep mark-task-done as the last TaskCreate node only.\n"
+    );
+    process.exit(1);
+  }
   const file = requireSessionFile("record a plan");
   const state = readSessionState(file);
-  state.plan = { steps: labels.map((label) => ({ label, status: "pending" })), updated_at: new Date().toISOString() };
+  const nowIso = new Date().toISOString();
+  const workflow = typeof state.workflow === "string" ? state.workflow : null;
+  // `359`: a re-record keeps each matching step's status; a stale lib without rerecordPlan builds it fresh.
+  const res =
+    typeof rerecordPlan === "function"
+      ? rerecordPlan(planOf(state), labels, nowIso, workflow)
+      : { plan: buildPlan(labels, nowIso, workflow), kept: [], reopened: [] };
+  // `361` (F12): a plan recorded fresh numbers its channel rounds above every file already in the
+  // scope's lanes, so a later round never lands on an earlier round's name. A re-record keeps its base.
+  if (!planOf(state) && typeof highestLaneRound === "function") {
+    try {
+      const base = highestLaneRound(projectDir, channelScopeOf(projectDir, resolveSessionId()));
+      if (base > 0) res.plan = { ...res.plan, round_base: base };
+    } catch {
+      // Best-effort: no base numbers from round 1, as before.
+    }
+  }
+  state.plan = res.plan;
   writeSessionState(file, state);
-  process.stdout.write(`Maestro plan: recorded ${labels.length} step(s).\n${renderPlan(state.plan)}\n`);
+  const carried = res.kept.length
+    ? ` Kept from the earlier plan: ${res.kept.map((l) => `"${l}"`).join(", ")} (finished).`
+    : "";
+  const reopened = res.reopened.length
+    ? ` Reopened (a new step now runs before it): ${res.reopened.map((l) => `"${l}"`).join(", ")}.`
+    : "";
+  process.stdout.write(
+    `Maestro plan: recorded ${labels.length} step(s).${carried}${reopened}\n${renderPlan(state.plan)}\n`
+  );
 }
 
-// done: mark the FIRST pending step with that label done. pending: a loop-back — reset the LAST done
-// step with that label AND every step after it, because everything downstream has to run again
-// (except a manager review that is already done, see below).
+// done / skipped: mark the FIRST unfinished step with that label. pending: a loop-back — reset the LAST
+// step with that label AND every step after it, except a manager review already done after it (`150`).
 function planStepCommand(label, status) {
-  if (!label || (status !== "done" && status !== "pending")) {
-    process.stderr.write('maestro-task-status: usage: plan-step "<label>" <done|pending>\n');
+  if (!label || !isPlanStepStatus(status)) {
+    process.stderr.write('maestro-task-status: usage: plan-step "<label>" <done|skipped|pending>\n');
     process.exit(1);
   }
   const file = requireSessionFile("update the plan");
   const state = readSessionState(file);
-  const plan = state.plan;
-  if (!plan || !Array.isArray(plan.steps) || !plan.steps.length) {
+  const plan = planOf(state);
+  if (!plan) {
     process.stderr.write('maestro-task-status: no plan recorded for this session — run `plan "<step>" ...` first\n');
     process.exit(1);
   }
-  let index = -1;
-  if (status === "done") index = plan.steps.findIndex((s) => s.label === label && s.status !== "done");
-  else {
-    for (let i = plan.steps.length - 1; i >= 0; i--) {
-      if (plan.steps[i].label === label) {
-        index = i;
-        break;
-      }
-    }
-  }
-  if (index === -1) {
-    process.stderr.write(
-      `maestro-task-status: no ${status === "done" ? "pending " : ""}plan step labelled "${label}" — steps are: ${plan.steps.map((s) => `"${s.label}"`).join(", ")}\n`
-    );
+  const res = setPlanStep(plan, label, status, new Date().toISOString());
+  if (!res.ok) {
+    process.stderr.write(`maestro-task-status: ${res.error}\n`);
     process.exit(1);
   }
-  if (status === "done") plan.steps[index].status = "done";
-  else {
-    // `150`: a manager review that already passed (on-track) after the target is NOT reverted — the
-    // manager checks direction once; a test or reviewer loop-back does not reopen it. A redirect
-    // leaves the stop unfinished, so it re-runs by itself. A stop named as the target still resets.
-    for (let i = index; i < plan.steps.length; i++) {
-      if (i > index && plan.steps[i].label === "manager review" && plan.steps[i].status === "done") continue;
-      plan.steps[i].status = "pending";
-    }
-    // `130`: each loop-back starts a new human-review round (its own review file).
-    plan.loopbacks = (typeof plan.loopbacks === "number" ? plan.loopbacks : 0) + 1;
-  }
-  plan.updated_at = new Date().toISOString();
+  state.plan = res.plan;
   writeSessionState(file, state);
-  process.stdout.write(`Maestro plan: "${label}" -> ${status}.\n${renderPlan(plan)}\n`);
+  // `395`: a step the orchestrator finishes itself (a review stop, a skill step) brings no subagent report,
+  // so the UserPromptSubmit hook prints nothing after it. Print the next action here, so a `RUN:` line
+  // (the cold-review check after the manager review, `346`) reaches the orchestrator. A loop-back
+  // (`pending`) is routed by the report that asked for it: nothing printed.
+  const next = status === "pending" ? null : printNextAction(file, state).line;
+  process.stdout.write(`Maestro plan: "${label}" -> ${status}.\n${renderPlan(res.plan)}\n${next ? `${next}\n` : ""}`);
+}
+
+// `348`/`395`: the one next-action computation `next` and `plan-step` share: `nextAction` over the
+// project's config, this session's log and channel scope, its state (with any resume deliveries) written
+// back. Returns `{ line, state }`.
+function printNextAction(file, state, cfgIn, linesIn) {
+  const claudeDir = path.join(projectDir, ".claude");
+  let cfg = cfgIn;
+  if (cfgIn === undefined) {
+    const raw = readJsonFile(path.join(claudeDir, "maestro.json"));
+    cfg = raw && raw.version === 3 ? raw : null;
+  }
+  let lines = linesIn;
+  if (lines === undefined) {
+    const sess = resolveSessionPaths(claudeDir);
+    try {
+      lines = sess ? readLogLines(sess.log) : [];
+    } catch {
+      lines = [];
+    }
+  }
+  let scope = null;
+  try {
+    scope = channelScopeOf(projectDir, resolveSessionId());
+  } catch {
+    scope = null;
+  }
+  const act = nextAction({
+    projectDir,
+    cfg,
+    state,
+    lines,
+    scope,
+    runId: typeof state.run_id === "string" ? state.run_id : null,
+    readGlobal: readGlobalHandoff,
+  });
+  writeSessionState(file, act.state);
+  return act;
 }
 
 function planShowCommand() {
@@ -4005,32 +4322,93 @@ function planShowCommand() {
   );
 }
 
+// `348`: the next action from code. Settles interim stops (as `handoff-issues` does, without clearing
+// the issues), then every `handoff` / late-hand-back `interim_settled` log entry since the plan was
+// built whose run no hook settled, in log order, then prints the plan and one action line.
+function nextCommand() {
+  const file = requireSessionFile("compute the next action");
+  let state = readSessionState(file);
+  const claudeDir = path.join(projectDir, ".claude");
+  const raw = readJsonFile(path.join(claudeDir, "maestro.json"));
+  const cfg = raw && raw.version === 3 ? raw : null;
+  const nowIso = new Date().toISOString();
+  const interims = settleInterims(state, false);
+  if (interims.hadPending || interims.settled.issues.length) {
+    if (interims.recorded.length) state.handoff_issues = interims.recorded;
+    writeSessionState(file, state);
+    interims.logSettlements();
+  }
+  const sess = resolveSessionPaths(claudeDir);
+  let lines = [];
+  try {
+    lines = sess ? readLogLines(sess.log) : [];
+  } catch {
+    lines = [];
+  }
+  const notes = [];
+  const plan = planOf(state);
+  if (plan) {
+    const since = Date.parse(plan.created_at || plan.updated_at || "") || 0;
+    for (const e of lines) {
+      if (!e || (e.kind !== "handoff" && e.kind !== "interim_settled")) continue;
+      if (e.meeting || e.owner_run || e.interim) continue;
+      if (e.kind === "interim_settled" && e.settled_as !== "late_handback") continue;
+      const at = Date.parse(e.kind === "interim_settled" ? e.stop_ts || e.ts : e.ts);
+      if (!(at >= since)) continue;
+      const agentType = e.kind === "handoff" ? e.origin : e.agent;
+      if (typeof e.agent_id !== "string" || !e.agent_id || typeof agentType !== "string") continue;
+      const runStart = runStartAt(lines, e.agent_id, at);
+      const message =
+        e.kind === "handoff" && typeof e.output === "string" && e.output
+          ? e.output
+          : e.label
+            ? `HANDOFF: ${e.label}`
+            : "";
+      let issue = e.handoff_issue && typeof e.handoff_issue === "object" ? e.handoff_issue : null;
+      // An issue `handoff-issues` already showed and cleared was handled by the orchestrator: not raised
+      // again. With no label left to route, the run is only marked settled.
+      if (
+        issue &&
+        issue.kind !== "near_miss" &&
+        !(state.handoff_issues || []).some((x) => x.kind === issue.kind && x.agent_id === e.agent_id)
+      ) {
+        issue = null;
+        if (!e.label) {
+          const key = runKey(e.agent_id, runStart);
+          if (!(state.settled_runs && state.settled_runs[key]))
+            state.settled_runs = { ...(state.settled_runs || {}), [key]: nowIso };
+          continue;
+        }
+      }
+      const r = settleHandback({ cfg, state, agentId: e.agent_id, agentType, runStart, message, issue, nowIso });
+      if (r.settled) {
+        state = r.state;
+        if (r.note) notes.push(r.note);
+      }
+    }
+  }
+  const act = printNextAction(file, state, cfg, lines);
+  state = act.state;
+  const shown = planOf(state);
+  // The open hand-back issues, listed (not cleared: `handoff-issues` clears them once handled).
+  const openIssues = Array.isArray(state.handoff_issues) ? state.handoff_issues : [];
+  const issueText = openIssues.length
+    ? `Maestro handoff issues:\n${openIssues.map((x) => `  - @${x.agent} ${x.kind}: ${x.message}`).join("\n")}\n`
+    : "";
+  process.stdout.write(
+    (notes.length ? `Maestro next: ${notes.join(" ")}\n` : "") +
+      issueText +
+      (shown ? `Maestro plan:\n${renderPlan(shown)}\n` : "") +
+      `${act.line}\n`
+  );
+}
+
 // `160`: the SubagentStop hook's judgement (`maestro-subagent-log.js`) applied to a hand-back that
 // landed after the stop returned: `checkHandoff`, then `checkRoute` against the active workflow, then
 // `checkPayload` measured from the agent's first dispatch. Returns the issue, or null when valid.
 function judgeLandedHandback(stop, message, transcript, runSince, state) {
-  let issue = checkHandoff(message);
-  if (issue) return issue;
   const claudeDir = path.join(projectDir, ".claude");
   const cfg = readJsonFile(path.join(claudeDir, "maestro.json"));
-  if (!cfg || cfg.version !== 3) return null;
-  const { searchList, activeWorkflowName } = resolveSearchList(cfg, state);
-  const instances = cfg.workflow_instances || [];
-  // `198`: a unique near-miss is routed, non-blocking: keep it aside and still check the payload.
-  let nearMiss = null;
-  let activeRoutes;
-  if (activeWorkflowName && searchList.length && searchList.every((w) => w.name === activeWorkflowName)) {
-    activeRoutes = routesFrom(handoffRoutes(searchList, instances), stop.agent);
-    issue = checkRoute(message, activeRoutes, activeWorkflowName);
-    if (issue && issue.kind === "near_miss") {
-      nearMiss = issue;
-      issue = null;
-    }
-    if (issue) return issue;
-  }
-  const cwd = stop.cwd || projectDir;
-  const scope = stop.scope;
-  if (!scope) return nearMiss;
   const sess = resolveSessionPaths(claudeDir);
   let since = null;
   try {
@@ -4039,17 +4417,19 @@ function judgeLandedHandback(stop, message, transcript, runSince, state) {
     since = null;
   }
   const prof = runProfile(transcript, runSince, refusedHandbackIds(state.handback_refusals, stop.agent_id));
-  if (prof.resumed && !prof.wroteFiles) return nearMiss;
-  const routes = routesFrom(handoffRoutes(searchList, instances), stop.agent);
-  const hints = routesFrom(testHintRoutes(searchList, instances), stop.agent);
-  return (
-    checkPayload(
-      message,
-      payloadRoutes(cwd, scope, [...routes, ...hints], readGlobalHandoff),
-      (r) => payloadWrittenSince(cwd, r, since),
-      activeRoutes
-    ) || nearMiss
-  );
+  // `348`: the one judge, shared with both hooks.
+  return judgeReport({
+    message,
+    agentType: stop.agent,
+    cfg: cfg && cfg.version === 3 ? cfg : null,
+    state,
+    cwd: stop.cwd || projectDir,
+    scope: stop.scope || null,
+    since,
+    reverifyOnly: prof.resumed && !prof.wroteFiles,
+    readGlobal: readGlobalHandoff,
+    agentId: stop.agent_id,
+  });
 }
 
 function readJsonFile(file) {
@@ -4061,17 +4441,9 @@ function readJsonFile(file) {
 }
 
 // Read-and-clear the handoff problems the SubagentStop hook recorded since the orchestrator last asked.
-function handoffIssuesCommand(final = false) {
-  const file = sessionStateFile();
-  const state = file ? readSessionState(file) : {};
-  // A `missing_payload` whose files are all in their lane now, stamped with THIS run's id, is
-  // resolved (a resumed agent's earlier file still exists): reporting it sends the orchestrator after
-  // a file that is already there. Same check `maestro-resume-target.cjs` makes (`139`).
-  // `160`: a stop with no hand-back was not judged when it happened (it may be mid-run). One that
-  // the orchestrator moved on from, or that this command already showed once with no resume since,
-  // was a final stop: it becomes a `missing` issue now. The rest stay pending and are noted below.
-  // A hand-back that reached the transcript after the stop's bounded wait settles the marker instead,
-  // judged like an on-time one: HANDOFF line, route in the active workflow, payload from the whole run.
+// `160`/`169`: settle this session's pending interim stops (moved on from, or late hand-backs) into
+// `state` (its `pending_interim` is updated in place). Shared by `handoff-issues` and `next` (`348`).
+function settleInterims(state, final) {
   const settledAt = new Date().toISOString();
   const settled = settleInterimStops(
     state.pending_interim,
@@ -4115,6 +4487,21 @@ function handoffIssuesCommand(final = false) {
       (s) => !(state.handoff_issues || []).some((i) => i.kind === "missing" && i.agent_id === s.agent_id)
     ),
   ];
+  return { settled, stillPending, hadPending, recorded, logSettlements };
+}
+
+function handoffIssuesCommand(final = false) {
+  const file = sessionStateFile();
+  const state = file ? readSessionState(file) : {};
+  const { stillPending, hadPending, recorded, logSettlements } = settleInterims(state, final);
+  // A `missing_payload` whose files are all in their lane now, stamped with THIS run's id, is
+  // resolved (a resumed agent's earlier file still exists): reporting it sends the orchestrator after
+  // a file that is already there. Same check `maestro-resume-target.cjs` makes (`139`).
+  // `160`: a stop with no hand-back was not judged when it happened (it may be mid-run). One that
+  // the orchestrator moved on from, or that this command already showed once with no resume since,
+  // was a final stop: it becomes a `missing` issue now. The rest stay pending and are noted below.
+  // A hand-back that reached the transcript after the stop's bounded wait settles the marker instead,
+  // judged like an on-time one: HANDOFF line, route in the active workflow, payload from the whole run.
   const pendingNote = stillPending.length
     ? `Maestro handoffs: ${stillPending.map((p) => p.agent).join(", ")} stopped without a HANDOFF line (not flagged yet: it may be waiting on background work). Resume it if so; if the next handoff check still finds it stopped, it is flagged missing.\n`
     : "";
@@ -4141,7 +4528,9 @@ function handoffIssuesCommand(final = false) {
       }
       // `156`: only a file written after the warning resolves it; an earlier run's file of the
       // same session carries the same run_id and must not.
-      issues = dropResolvedMissingPayloads(recorded, present, (f) => channelFileMtime(projectDir, f));
+      // `361` (F8, F9): a file of the sender's recorded round or later, of any number.
+      const roundOf = (aid) => (typeof givenRound === "function" ? givenRound(state, aid) : null);
+      issues = dropResolvedMissingPayloads(recorded, present, (f) => channelFileMtime(projectDir, f), roundOf);
     } catch {
       issues = recorded;
     }
@@ -4180,7 +4569,7 @@ function handoffIssuesCommand(final = false) {
   // guard allows this session's .claude/channels/<scope>/. Resuming the agent to retry the write just meets the same
   // judgement, so the sanctioned path is: the agent returns the payload, the orchestrator writes it.
   // `223`: the quiet, do-not-stop wording is for a Docker worker; a host worktree run prints what it always did.
-  const dockerWorker = process.env.MAESTRO_WORKER_RUNTIME === "docker";
+  const dockerWorker = require("./lib/maestro-epic.cjs").isContainerWorker();
   const worktreeLead = dockerWorker
     ? '\nWorktree run (a Docker worker) — the missing-payload advice above ("resume this agent and ask it to write that file") is replaced by this (do it quietly; do not stop):\n'
     : '\nWorktree run — the missing-payload advice above ("resume this agent and ask it to write that file") is replaced by this:\n';
@@ -4199,6 +4588,41 @@ function handoffIssuesCommand(final = false) {
   process.stdout.write(
     `Maestro handoffs: ${issues.length} problem(s) — route deliberately, never default to success:\n${lines.join("\n")}\n${worktreeNote}${pendingNote}`
   );
+}
+
+// `373`: `stop <name> [--full]` prints an orchestrator stop's full instructions the first time this run
+// reaches it, then one reminder line (`--full` prints them again). The text and the rule are the
+// `maestro-stop-instructions` bundle's (`runStop`); this only reads and writes the session state.
+function stopInstructionsCommand(args) {
+  const { runStop } = require("./lib/maestro-stop-instructions.cjs");
+  const file = sessionStateFile();
+  const state = file ? readSessionState(file) : {};
+  const r = runStop({
+    projectRoot: projectDir,
+    state,
+    env: process.env,
+    name: args.find((a) => !a.startsWith("--")),
+    full: args.includes("--full"),
+    nowIso: new Date().toISOString(),
+  });
+  if (!r.ok) {
+    process.stderr.write(`maestro-task-status: ${r.error}\n`);
+    process.exit(1);
+  }
+  if (r.state && file) writeSessionState(file, r.state);
+  process.stdout.write(r.output);
+}
+
+// `374`: `runtime <worker|merge>` prints the orchestrator's rules for this session's runtime
+// (`MAESTRO_WORKER_RUNTIME` docker or not), from the same bundle (`runRuntime`). It reads and writes no state.
+function runtimeInstructionsCommand(args) {
+  const { runRuntime } = require("./lib/maestro-stop-instructions.cjs");
+  const r = runRuntime({ env: process.env, part: args.find((a) => !a.startsWith("--")) });
+  if (!r.ok) {
+    process.stderr.write(`maestro-task-status: ${r.error}\n`);
+    process.exit(1);
+  }
+  process.stdout.write(`${r.output}\n`);
 }
 
 // The epic report command `done` prints for a task in an epic ("" for one in no epic). The epic
@@ -4251,11 +4675,12 @@ function reportBrokenRegistrations() {
   }
 }
 
-// `282`: a leftover `.git/config.lock` that is a regular, empty, read-only file (most likely a sandbox
-// placeholder left on disk) makes every git command that writes `.git/config` fail with "could not lock config
-// file". Names the file and the exact `rm -f` for the user; never deletes it (a real git lock looks the same for a
-// moment). A non-empty or writable file, a device such as the /dev/null a sandbox shows, or no file: null.
-function configLockProblem() {
+// `282`: a leftover `.git/config.lock` that is a regular, empty, read-only file (a sandbox placeholder: Claude Code's
+// Linux sandbox protects `.git/config` that way while a sandboxed command runs, and can leave it on disk) makes every
+// git command that writes `.git/config` fail with "could not lock config file". Returns the lock's path, or null for a
+// non-empty or writable file, a device such as the /dev/null a sandbox shows, or no file. Never deletes it (a real git
+// lock looks the same for a moment).
+function configLockPlaceholder() {
   const gitDir = gitTry(projectDir, ["rev-parse", "--git-common-dir"]);
   const dir = gitDir.ok && gitDir.out ? path.resolve(projectDir, gitDir.out) : path.join(projectDir, ".git");
   const lock = path.join(dir, "config.lock");
@@ -4265,25 +4690,79 @@ function configLockProblem() {
   } catch {
     return null;
   }
-  if (!st.isFile() || st.size !== 0 || (st.mode & 0o222) !== 0) return null;
-  return (
-    `${lock} is a leftover empty, read-only file; it is most likely a sandbox placeholder left on disk. While it ` +
-    `exists every git command that writes .git/config fails ("could not lock config file"). Nothing was changed and ` +
-    `this command did not delete it. If no git command is running, remove it yourself:\n  ! rm -f ${shellQuote(lock)}`
-  );
+  return st.isFile() && st.size === 0 && (st.mode & 0o222) === 0 ? lock : null;
 }
 
-if (command !== "worker-worktree" && command !== "user-settings") bindStartedInWorktree(command); // `204`
+// `388`: best effort, Linux only: the sandbox (bwrap) processes whose command line names `lock`, as "pid: command".
+function sandboxHoldersOf(lock) {
+  const found = [];
+  let pids = [];
+  try {
+    pids = fs.readdirSync("/proc").filter((n) => /^\d+$/.test(n));
+  } catch {
+    return found;
+  }
+  for (const pid of pids) {
+    let words;
+    try {
+      words = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean);
+    } catch {
+      continue;
+    }
+    if (!words.length || path.basename(words[0]) !== "bwrap" || !words.includes(lock)) continue;
+    const text = words.join(" ");
+    found.push(`${pid}: ${text.length > 160 ? `${text.slice(0, 157)}...` : text}`);
+    if (found.length >= 5) break;
+  }
+  return found;
+}
+
+// `388`: how long a command that will write `.git/config` waits for the placeholder to go (default 10 s, at most 60 s).
+function configLockWaitMs() {
+  const raw = Number(process.env.MAESTRO_CONFIG_LOCK_WAIT_MS);
+  return Number.isFinite(raw) && raw >= 0 ? Math.min(raw, 60000) : 10000;
+}
+
+// `388`: called only where this run is about to write `.git/config` (`why` says which step). Most git steps never
+// write it (a merge, a commit, a stash, a worktree add with no upstream to record), so a placeholder only stops the
+// runs that would fail on it. It waits a bounded time for the sandboxed command holding it to end, then stops before
+// any git step: the running command first, the `rm` last.
+function configLockGate(command, why) {
+  let lock = configLockPlaceholder();
+  if (!lock) return;
+  const waitMs = configLockWaitMs();
+  const until = Date.now() + waitMs;
+  while (lock && Date.now() < until) {
+    sleepMs(Math.min(500, Math.max(1, until - Date.now())));
+    lock = configLockPlaceholder();
+  }
+  if (!lock) return;
+  const holders = sandboxHoldersOf(lock);
+  process.stderr.write(
+    `maestro-task-status: ${command} stopped before any git step: ${why} writes .git/config, and ${lock} is an empty, ` +
+      `read-only file, most likely a sandbox placeholder (waited ${waitMs < 1000 ? `${waitMs} ms` : `${Math.round(waitMs / 1000)} s`} for it to go).\n` +
+      `First: a sandboxed command still running in this project holds it (a manager's inbox watch under Monitor, a long ` +
+      `test run): let it end or stop it, then run this again.` +
+      (holders.length ? ` Running now:\n${holders.map((h) => `  ${h}`).join("\n")}\n` : "\n") +
+      `Nothing was changed and this command did not delete the file.\n` +
+      `Last, only if no sandboxed command is running: remove it yourself:\n  ! rm -f ${shellQuote(lock)}\n`
+  );
+  process.exit(1);
+}
+
+// `388`: the git section `branch.<branch>.*` exists, so `git branch -d <branch>` rewrites `.git/config` to drop it.
+function branchHasConfigSection(branch) {
+  const r = gitTry(projectDir, [
+    "config",
+    "--get-regexp",
+    `^branch\\.${branch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.`,
+  ]);
+  return r.ok && r.out.trim() !== "";
+}
+
+if (!["worker-worktree", "user-settings", "excluded"].includes(command)) bindStartedInWorktree(command); // `204`
 
 try {
-  if (["merge", "mark-merged", "worktree", "sync"].includes(command)) {
-    const lockProblem = configLockProblem();
-    if (lockProblem) {
-      process.stderr.write(`maestro-task-status: ${command} stopped before any git step: ${lockProblem}\n`);
-      process.exit(1);
-    }
-  }
-
   if (command === "sync") {
     const map = sync(projectDir);
     process.stdout.write(`Maestro tasks: synced — ${summary(map)}\n`);
@@ -4302,7 +4781,8 @@ try {
     }
     const filename = path.basename(target); // tolerate a path; key on the bare filename
     const plan = readPlan();
-    const pending = plan ? plan.steps.filter((s) => s.status !== "done") : [];
+    // `348`: a `skipped` step is finished like a done one; `343`: a mark-task-done step never blocks.
+    const pending = unfinishedSteps(plan);
     if (pending.length) {
       process.stdout.write(
         `Maestro tasks: done REFUSED — the recorded plan still has ${pending.length} unfinished step(s) ` +
@@ -4349,7 +4829,7 @@ try {
     if (ranInWorktree) {
       // `189`: a containerized worker never merges; the host does.
       const how = inContainer
-        ? `once it is approved, the epic manager or the user merges it on the host: \`${hostCommand("merge", filename)}\``
+        ? `once it is approved, the epic manager merges it with its docker-merge exclusion (merge-plan prints the step): ${hostCommand("docker-merge", filename)}`
         : `ask the user for the merge, or run \`mark-merged ${filename}\` after a hand merge`;
       process.stdout.write(
         `  "${filename}" is done but NOT merged: tasks in an epic that depend on it stay blocked until it is merged (${how}).\n`
@@ -4375,7 +4855,7 @@ try {
         if (def && cur && cur !== def) {
           process.stdout.write(
             `  The main checkout (${projectDir}) is on ${cur}, not the default branch ${def} (origin/HEAD). Commit the task's work on ${cur} (the user approves the commit), then switch back:\n` +
-              `    ${selfCommand("switch-back")}\n`
+              `    ${hostStep("switch-back")}\n`
           );
         }
       } catch {
@@ -4383,6 +4863,8 @@ try {
       }
     }
     process.stdout.write(epicReportCommand(filename, claimedName));
+    // `416`: outside an epic nothing else finishes the task, so the gap-report notice goes here.
+    if (!(map && map[filename] && map[filename].epic)) process.stdout.write(gapNoticeLine());
     process.exit(0);
   }
 
@@ -4401,9 +4883,24 @@ try {
     process.exit(0);
   }
 
+  if (command === "next") {
+    nextCommand();
+    process.exit(0);
+  }
+
   if (command === "handoff-issues") {
     // `203`: `--final` after the path's last agent step, where no later check would flag a stop with no HANDOFF.
     handoffIssuesCommand(process.argv.includes("--final"));
+    process.exit(0);
+  }
+
+  if (command === "stop") {
+    stopInstructionsCommand(process.argv.slice(3));
+    process.exit(0);
+  }
+
+  if (command === "runtime") {
+    runtimeInstructionsCommand(process.argv.slice(3));
     process.exit(0);
   }
 
@@ -4507,6 +5004,28 @@ try {
 
   if (command === "land-result") {
     process.exit(landResult(process.argv.slice(3)));
+  }
+
+  if (command === "excluded") {
+    // `289`: read-only; prints the exact command for a sandbox exclusion (or `merge` or `rebase`, the host merge steps) so skills
+    // never hold a machine path. A tampered project copy can only print a command that then runs sandboxed.
+    const { EXCLUDED_IDS, HOST_ONLY_IDS } = require("./lib/maestro-skill-availability.cjs");
+    const ids = [...EXCLUDED_IDS, ...HOST_ONLY_IDS];
+    if (!ids.includes(arg)) {
+      process.stderr.write(`maestro-task-status: "excluded" needs one of: ${ids.join(", ")}\n`);
+      process.exit(1);
+    }
+    // Arguments after the id are appended, quoted (a task file name, `--accept-ignored`).
+    const extra = process.argv
+      .slice(4)
+      .map((a) => (/^--[a-z-]+$/.test(a) ? a : shellQuote(a)))
+      .join(" ");
+    process.stdout.write(`${protectedCommand(arg, extra)}\n`);
+    process.exit(0);
+  }
+
+  if (command === "gap-reports") {
+    process.exit(gapReportsCommand(process.argv.slice(3)));
   }
 
   if (command === "user-settings") {
@@ -4625,7 +5144,7 @@ try {
   }
 
   process.stderr.write(
-    "maestro-task-status: unknown command. Usage:\n  maestro-task-status.cjs sync\n  maestro-task-status.cjs done <filename>\n  maestro-task-status.cjs claim <filename>\n  maestro-task-status.cjs release <filename>\n  maestro-task-status.cjs worktree <filename>\n  maestro-task-status.cjs rebase <filename|NNN>\n  maestro-task-status.cjs merge-plan <filename|NNN>\n  maestro-task-status.cjs merge <filename|NNN>\n  maestro-task-status.cjs tested <filename|NNN> --base <sha>\n  maestro-task-status.cjs land-result <filename|NNN> pr-opened <url> --head <sha> [--commit-record]\n  maestro-task-status.cjs pr-plan\n  maestro-task-status.cjs user-settings\n  maestro-task-status.cjs mark-merged <filename|NNN> [--merged-as <sha>]\n  maestro-task-status.cjs switch-back\n  maestro-task-status.cjs plan <step>...\n  maestro-task-status.cjs plan-step <step> <done|pending>\n  maestro-task-status.cjs plan-show\n  maestro-task-status.cjs handoff-issues\n"
+    "maestro-task-status: unknown command. Usage:\n  maestro-task-status.cjs sync\n  maestro-task-status.cjs done <filename>\n  maestro-task-status.cjs claim <filename>\n  maestro-task-status.cjs release <filename>\n  maestro-task-status.cjs worktree <filename>\n  maestro-task-status.cjs rebase <filename|NNN>\n  maestro-task-status.cjs merge-plan <filename|NNN>\n  maestro-task-status.cjs merge <filename|NNN>\n  maestro-task-status.cjs tested <filename|NNN> --base <sha>\n  maestro-task-status.cjs land-result <filename|NNN> pr-opened <url> --head <sha> [--commit-record]\n  maestro-task-status.cjs pr-plan\n  maestro-task-status.cjs user-settings\n  maestro-task-status.cjs gap-reports [--drop <path>...]\n  maestro-task-status.cjs mark-merged <filename|NNN> [--merged-as <sha>]\n  maestro-task-status.cjs switch-back\n  maestro-task-status.cjs plan <step>...\n  maestro-task-status.cjs plan-step <step> <done|skipped|pending>\n  maestro-task-status.cjs plan-show\n  maestro-task-status.cjs next\n  maestro-task-status.cjs handoff-issues\n  maestro-task-status.cjs stop <manager-review|human-review|approval|handoff-issues|blocked|question> [--full]\n"
   );
   process.exit(1);
 } catch (err) {

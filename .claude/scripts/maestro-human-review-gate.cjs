@@ -38,6 +38,20 @@ const { execFileSync } = require("child_process");
 let lib;
 
 // The epic bundle is optional (an older install lacks it): every use below tolerates null.
+// `392`: in a Docker worker, the host's refresh step in place of /maestro-update, which cannot run there;
+// null on the host, which keeps its own text.
+function containerRefreshAdvice(dir) {
+  // `407`: maestro-check-runtime.cjs reads the marker (its self-contained copy of isContainerWorker), so this
+  // works with this script's own bundle missing; it answers null on the host.
+  try {
+    return require("./maestro-check-runtime.cjs").containerRefreshAdvice(
+      dir || process.env.CLAUDE_PROJECT_DIR || process.cwd()
+    );
+  } catch {
+    return null;
+  }
+}
+
 function epicsLib() {
   try {
     return require("./lib/maestro-epic.cjs");
@@ -76,10 +90,6 @@ function managerOf(root, state) {
   }
 }
 
-function projectConfig(root) {
-  return lib.readJson(path.join(root, ".claude", "maestro.json"));
-}
-
 function gitRead(cwd, args) {
   try {
     return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -98,7 +108,11 @@ function approvalFor(root, state, stop) {
     const task = state.active_task;
     const container = epics.isContainerWorker();
     // `181`: the values recorded for THIS worker at launch decide, not the live maestro.json.
-    const { route, epic } = epics.approvalRouteForTask(root, task, projectConfig(root), container);
+    // `289`: the main checkout's config, never a task worktree's (the worker it gates can write that one). A
+    // worktree whose main cannot be confirmed is refused here (the stop is not asked), never treated as unset.
+    const gateCfg = lib.gateProjectConfig(root);
+    if ("refused" in gateCfg) return { route: "refused", message: gateCfg.refused };
+    const { route, epic } = epics.approvalRouteForTask(root, task, gateCfg.config, container);
     if (!epic) return null;
     const commit = epics.stopCommitFor(root, task, container, gitRead, stop);
     const check = epics.findApproval(
@@ -205,8 +219,12 @@ function recordOneEscalationAnswer(p, startDirs, answer) {
     return {
       ok: true,
       text:
-        `Recorded the user's ${answer.decision} answer for ${answer.task}, stop "${answer.stop}", commit ${result.commit}, and the check accepts it. ` +
-        "Confirm with `maestro-epic.cjs approval-check` before telling the worker.",
+        // `338`: a neutral prefix with the decision right after it: a rejection never reads as accepted.
+        `RECORDED (${check.ok ? "approved" : "rejected"}): Recorded the user's ${answer.decision} answer for ${answer.task}, stop "${answer.stop}", commit ${result.commit}, ` +
+        // `338`: this line is the check the manager used to re-run: it tells the worker on it directly.
+        (check.ok
+          ? "and the worker's approval-check accepts it. Tell the worker an answer is recorded now; no approval-check is needed first."
+          : "and the worker's approval-check reads it as rejected. Tell the worker it was rejected, with the user's reason, now; no approval-check is needed first."),
     };
   } catch (err) {
     return fail(`recording failed: ${err && err.message}`);
@@ -355,13 +373,20 @@ function readStdin() {
     // `219`: the recording path failed before it could run (a stale or missing bundle): say so.
     if (p.hook_event_name === "PostToolUse" && JSON.stringify(p.tool_input ?? "").includes("approval-escalation:"))
       emitRecording([
-        { ok: false, text: `the hook failed (${err && err.message}); /maestro-update refreshes the scripts` },
+        {
+          ok: false,
+          text: containerRefreshAdvice(p.cwd)
+            ? `the hook failed (${err && err.message}). ${containerRefreshAdvice(p.cwd)}`
+            : `the hook failed (${err && err.message}); /maestro-update refreshes the scripts`,
+        },
       ]);
     if (p.hook_event_name !== "PostToolUse" && inMaestroProject([p.cwd, process.env.CLAUDE_PROJECT_DIR]))
       emit(
         "ask",
         `Maestro review gate: the check failed (${err && err.message}), so it cannot tell whether a review stop ` +
-          "applies. Approve only if this does not skip a human or manager review; /maestro-update refreshes the scripts."
+          (containerRefreshAdvice(p.cwd)
+            ? `applies. Approve only if this does not skip a human or manager review. ${containerRefreshAdvice(p.cwd)}`
+            : "applies. Approve only if this does not skip a human or manager review; /maestro-update refreshes the scripts.")
       );
   }
   process.exit(0);

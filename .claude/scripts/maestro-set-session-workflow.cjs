@@ -21,6 +21,11 @@
 // and exits 0: the orchestrator must not be stopped over it, and writing to a project-wide file is
 // precisely the bug being removed.
 //
+// `348`: a named workflow the config does not define is refused (exit 1, nothing written), and the
+// session's plan is recorded here from the workflow's success path (`planForWorkflow`): kept when the
+// same workflow is recorded again (a re-run of this command mid-session), rebuilt, and said so, on a
+// real switch to another workflow. A config with no such workflow (or none at all) records no plan.
+//
 // Self-contained on purpose: maestro-install.js copies this file into the
 // project's .claude/scripts/ so the orchestrator agent can run it via $CLAUDE_PROJECT_DIR. The one
 // thing it does NOT re-implement is session resolution — that comes from lib/maestro-session.cjs,
@@ -35,6 +40,10 @@ const {
   channelScopeFromState,
   retireScope,
   resolveSessionId,
+  planOf,
+  planForWorkflow,
+  renderPlan,
+  highestLaneRound,
 } = require("./lib/maestro-session.cjs");
 
 // Parse args: the first non-flag positional is the workflow name; `--task <f>`
@@ -61,6 +70,15 @@ const projectDir = process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
 const claudeDir = path.join(projectDir, ".claude");
 const maestroJsonPath = path.join(claudeDir, "maestro.json");
 
+function readConfig() {
+  try {
+    const cfg = JSON.parse(fs.readFileSync(maestroJsonPath, "utf8"));
+    return cfg && cfg.version === 3 ? cfg : null;
+  } catch {
+    return null;
+  }
+}
+
 function resolveWorkflowName(name) {
   if (name) return name;
   try {
@@ -75,6 +93,18 @@ function resolveWorkflowName(name) {
 
 try {
   const resolvedName = resolveWorkflowName(workflowName);
+  const cfg = readConfig();
+  const workflows = cfg && Array.isArray(cfg.workflows) ? cfg.workflows : [];
+  const workflow = workflows.find((w) => w && w.name === resolvedName) || null;
+  // `348`: a typo'd name used to be recorded as is, leaving every hook on a guessed workflow.
+  if (workflowName && workflows.length && !workflow) {
+    process.stderr.write(
+      `maestro-set-session-workflow: no workflow named "${workflowName}" in .claude/maestro.json — workflows are: ${workflows
+        .map((w) => `"${w.name}"`)
+        .join(", ")}. Nothing was recorded.\n`
+    );
+    process.exit(1);
+  }
 
   // Reported plainly rather than thrown: exit 0 so the orchestrator carries on, and say why the
   // workflow was not recorded, so a subagent later missing its injected skills has a stated cause
@@ -107,6 +137,34 @@ try {
   // to switch workflows doesn't silently forget the task being completed. `144`: active_task also
   // sets this session's channel scope (`task-<NNN>`) from here on — recorded before any dispatch.
   if (activeTask) updated.active_task = activeTask;
+  // `348`: the plan comes from the workflow's success path. The same workflow again keeps the plan
+  // (and its progress); a real switch rebuilds it.
+  let planNote = "";
+  if (workflow) {
+    const prior = planOf(session);
+    const priorWorkflow = prior ? prior.workflow || session.workflow : null;
+    if (prior && priorWorkflow === resolvedName) {
+      planNote = `Maestro plan: kept (workflow "${resolvedName}" unchanged).\n`;
+    } else {
+      updated.plan = planForWorkflow(workflow, cfg.workflow_instances || [], new Date().toISOString());
+      // `361` (F12): number this plan's channel rounds above every file already in the scope's lanes
+      // (and `.consumed/`), so a later round never overwrites an earlier one's name. The review round
+      // reads `loopbacks` only and is unchanged.
+      if (typeof highestLaneRound === "function") {
+        try {
+          const base = highestLaneRound(projectDir, channelScopeFromState(updated, resolveSessionId()));
+          if (base > 0) updated.plan.round_base = base;
+        } catch {
+          // Best-effort: no base numbers from round 1, as before.
+        }
+      }
+      planNote =
+        (prior
+          ? `Maestro plan: REBUILT for workflow "${resolvedName}" (it was for "${priorWorkflow || "unknown"}"; its progress is dropped).\n`
+          : `Maestro plan: recorded ${updated.plan.steps.length} step(s) from workflow "${resolvedName}".\n`) +
+        `${renderPlan(updated.plan)}\n`;
+    }
+  }
   // The meeting / owner runs being closed ran BEFORE this call, so their leftovers sit in the
   // scope the session had until now.
   const priorScope = channelScopeFromState(session, resolveSessionId());
@@ -134,6 +192,7 @@ try {
 
   const taskNote = activeTask ? `, active task "${activeTask}"` : "";
   process.stdout.write(`Maestro session: active workflow set to "${resolvedName}"${taskNote}\n`);
+  if (planNote) process.stdout.write(planNote);
   if (endedMeeting) process.stdout.write("Maestro session: the team meeting that was in progress has been ended.\n");
   process.exit(0);
 } catch (err) {

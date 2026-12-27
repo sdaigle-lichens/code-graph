@@ -1,5 +1,9 @@
 ```json
 {
+  "review_inputs": ["<path of the task file, its direction brief (.review.md) and each notes/*plan-review*.md, or 'none'>"],
+  "implementer_notes": ["<each notHandled entry, deviation and design decision from the builder's hints, copied word for word, or 'none'>"],
+  "builder_consumers": ["<each `consumers` row from the builder's hints, copied word for word> => <the test covering each branch; every row needs one, or 'untested: <reason>'>, or 'none'"],
+  "builder_behaviors": ["<each `behaviors` entry from the builder's hints> => <the test covering it; every entry needs one, or 'untested: <reason>'>, or 'none'"],
   "tests_added": ["<test name — what it verifies>"],
   "test_origin": {
     "from_hints": ["<test name>"],

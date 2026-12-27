@@ -5,10 +5,12 @@
 // label the step accepts. Claude Code tells the subagent its report was not delivered and shows it the
 // reason, so it corrects its last line and calls again. Logic: apps/maestro/src/core/handback-gate.ts.
 //
-// Refused at most once per run: the mark is session.json's `handback_refusals[agent_id]`, keyed by the
+// Refused once per wrong label and run (`395`: a different wrong label after a refusal is refused again,
+// and a channel file path such as `reviewer/test.3.md` every time), at most `MAX_HANDBACK_REFUSALS`
+// times a run (`mayRefuseAgain`). The mark is session.json's `handback_refusals[agent_id]`, keyed by the
 // run's start (`runStartedAt`, the same run boundary the stop hook uses); a resume clears it
-// (maestro-subagent-log.js, SubagentStart). A second wrong hand-back goes through and the stop hook
-// flags it as before.
+// (maestro-subagent-log.js, SubagentStart). The same wrong label written again goes through and the stop
+// hook flags it as before.
 //
 // Left alone: a call with no subagent (no agent_type or agent_id), a team-meeting participant, an owner
 // run, an agent mapped to no instance of the ACTIVE workflow, a SendMessage with no HANDOFF line, and
@@ -75,22 +77,28 @@ function emitDeny(reason) {
     if (lib.collectAgentSkills(searchList, instances, agentType).matchedInstances.length === 0) process.exit(0);
     const routes = lib.routesFrom(lib.handoffRoutes(searchList, instances), agentType);
 
+    // `350`: a renamed fork of scribe keeps scribe's deliberately unrouted labels.
+    const role =
+      typeof lib.roleOf === "function" && typeof lib.roleRoots === "function"
+        ? lib.roleOf(lib.roleRoots(root, session.worktree), agentType)
+        : undefined;
     const verdict = lib.judgeHandback({
       toolName: p.tool_name,
       toolInput: p.tool_input,
       agentType,
       routes,
       workflow: activeWorkflowName,
+      ...(role ? { role } : {}),
     });
     if (!verdict.refuse) process.exit(0);
 
     const runSince = lib.runStartedAt(lib.readLogLines(sess.log), agentId);
     // Re-read just before the write, so a mark another hook wrote meanwhile is not lost.
     const fresh = lib.readSession(sess.state);
-    if (lib.refusedThisRun(fresh.handback_refusals, agentId, runSince)) process.exit(0);
+    if (!lib.mayRefuseAgain(fresh.handback_refusals, agentId, runSince, verdict.issue.label)) process.exit(0);
     lib.writeSession(sess.state, {
       ...fresh,
-      handback_refusals: lib.recordHandbackRefusal(fresh.handback_refusals, {
+      handback_refusals: lib.addHandbackRefusal(fresh.handback_refusals, {
         ts: new Date().toISOString(),
         agent: agentType,
         agent_id: agentId,

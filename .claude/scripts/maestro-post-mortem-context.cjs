@@ -105,7 +105,7 @@ function readFileSafe(p) {
       const section = taskContent ? extractPostMortemSection(taskContent) : null;
       if (section) {
         lines.push(
-          `The active task (${activeTask}) already carries this Post-Mortem section — treat it as this run's known-problems list, not something to rediscover from scratch:\n\n${section}`
+          `Known problems from the active task's (${activeTask}) Post-Mortem section; do not rediscover them:\n\n${section}`
         );
       }
     }
@@ -118,7 +118,7 @@ function readFileSafe(p) {
     if (log && log.trim()) {
       const tail = log.length > LOG_TAIL_CHARS ? `…(truncated)…\n${log.slice(-LOG_TAIL_CHARS)}` : log;
       lines.push(
-        `.claude/postmortems.log (history of deleted tickets' Post-Mortem sections) — check before flagging a problem as new:\n\n${tail.trim()}`
+        `Past Post-Mortems (.claude/postmortems.log); check before flagging a problem as new:\n\n${tail.trim()}`
       );
     }
   } catch {

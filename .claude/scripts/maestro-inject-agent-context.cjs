@@ -80,6 +80,10 @@
 // pointer; a same-run hand-off that still does not fit is named by its lane path, recorded in
 // session.json `path_deliveries[agent_id]`, and retired by this agent's own SubagentStop (`via:"path"`).
 // When everything fits the output is byte-identical to the unbudgeted join.
+//
+// WRITING STYLE (`415`): a workflow step's first run also gets the shared agent-style text (`AGENT_STYLE`,
+// apps/maestro/src/core/writing-style.ts) as a required part, so it is never moved to a file. A resume, a
+// meeting participant, an owner run and an agent on no workflow (the plan reviewer) do not get it.
 
 const fs = require("fs");
 const path = require("path");
@@ -119,6 +123,9 @@ const {
   ownerRunNotice,
   resolveProjectSkillPath,
   isRootSkillPath,
+  skillReadPaths,
+  skillReadLines,
+  isChannelOnlyAgent,
   readLogLines,
   readGlobalHandoff,
   fitContext,
@@ -128,6 +135,16 @@ const {
   recordPathDeliveries,
   dropPathDeliveries,
   CONTEXT_SEPARATOR,
+  roleResolver,
+  roleRoots,
+  planOf,
+  channelRound,
+  givenRound,
+  recordGivenRound,
+  newestRounds,
+  roundFileOf,
+  isContainerWorker,
+  AGENT_STYLE,
 } = require("./lib/maestro-session.cjs");
 
 /** `294`: is the session's project folder the worktree itself (or inside it)? False when either is gone. */
@@ -159,14 +176,24 @@ function nestedSkillPaths(projectDir, ids) {
   return nested;
 }
 
+// `358`: a channel-only agent (reviewer, refactor, a recorded fork of one) has tools.Skill refused in a
+// Code Mode snippet (the 223 check), so its skill list gives each skill's SKILL.md as an absolute path
+// it can Read where it runs: its worktree first, then its project folder, then the main checkout. A skill
+// none of them holds (a plugin skill in the user's plugin cache) is named as not readable there, no path.
+// Null when the lib is older than `358` (no `skillReadPaths`): the block keeps its old wording.
+function confinedSkillLines(roots, ids) {
+  if (typeof skillReadPaths !== "function" || typeof skillReadLines !== "function") return null;
+  return skillReadLines(skillReadPaths(roots, ids));
+}
+
+const CONFINED_SKILL_NOTE =
+  "The Skill tool is refused to this agent in a Code Mode snippet: read each skill's SKILL.md with the Read tool (`tools.Read` in a snippet).";
+
 function nestedSkillNote(nested) {
   const lines = nested.map((n) => `- \`${n.id}\` — read \`${n.path}\` directly.`);
   return (
-    `${nested.length === 1 ? "One of these" : "Some of these"} ${nested.length === 1 ? "lives" : "live"} outside this ` +
-    `project's root \`.claude/skills\`, so the Skill tool will answer "Unknown skill" for it instead of finding it:\n` +
-    `${lines.join("\n")}\n\n` +
-    `Reading the file gets you its content, not the Skill tool's own resource handling — for a prose-only skill with ` +
-    `no bundled scripts or resources that is the whole of it, so this is not a lesser substitute here.`
+    `The Skill tool answers "Unknown skill" for ${nested.length === 1 ? "this one" : "these"} (outside the project's ` +
+    `root \`.claude/skills\`); read the file instead:\n${lines.join("\n")}`
   );
 }
 
@@ -187,7 +214,7 @@ function nestedSkillNote(nested) {
 // the same pure function apps/maestro's own surfaces call, so the hook and the app cannot disagree
 // about what an agent will be told to emit.
 
-function collect(cfg, sessionPath, agentType) {
+function collect(cfg, sessionPath, agentType, roleOf) {
   const instances = cfg.workflow_instances || [];
 
   const session = readSession(sessionPath);
@@ -215,7 +242,8 @@ function collect(cfg, sessionPath, agentType) {
   // protocol at all, silently.
   const routes = routesFrom(handoffRoutes(searchList, instances), agentType);
   // `155`: an implementer with `@test` later on its success path but no edge of its own into it.
-  const hintRoutes = routesFrom(testHintRoutes(searchList, instances), agentType);
+  // `350`: by role, so a renamed fork of backend sends hints and a renamed fork of test gets its own.
+  const hintRoutes = routesFrom(testHintRoutes(searchList, instances, roleOf), agentType);
   // Guarded: an older lib next to this script (a half-refreshed install) has no such export.
   const laterSteps = typeof laterSuccessSteps === "function" ? laterSuccessSteps(searchList, instances, agentType) : [];
 
@@ -299,9 +327,15 @@ function readGlobalReportDefault(bareAgent) {
 // Order: project override -> global default -> none (nothing emitted). `cfg` may be null (no
 // maestro.json at all) — a project override is then impossible, but the global tier still applies,
 // which is the whole reason this is a separate, unconditional branch.
-function collectReportContext(cfg, projectDir, agentType) {
+// `350`: a renamed fork with no report of its own (no project entry, no global row under its name)
+// falls back to its template's, in the same two tiers. A code fallback only: nothing is written.
+function collectReportContext(cfg, projectDir, agentType, roleOf) {
   const bareAgent = bareAgentName(agentType);
-  const resolved = readProjectReportOverride(projectDir, cfg, bareAgent) || readGlobalReportDefault(bareAgent);
+  const role = typeof roleOf === "function" ? roleOf(agentType) || bareAgent : bareAgent;
+  const resolved =
+    readProjectReportOverride(projectDir, cfg, bareAgent) ||
+    readGlobalReportDefault(bareAgent) ||
+    (role !== bareAgent ? readProjectReportOverride(projectDir, cfg, role) || readGlobalReportDefault(role) : null);
   if (!resolved) return null;
   return `Mandatory output format for the \`${agentType}\` agent:\n\n${resolved.content}`;
 }
@@ -355,6 +389,12 @@ function collectReportContext(cfg, projectDir, agentType) {
   // `163`: set in a worktree session; every channel path shown below goes through channelPathFor with it.
   // `294`: a session in a linked worktree that has no block yet reads its lanes in the main checkout too.
   let worktreeRef = channelRootRef(projectDir, wt);
+  // `350`: an agent's role (a renamed fork plays its template's), read from the fork records of this
+  // folder and the main checkout: a worker worktree has no `agent-forks.json` of its own.
+  const roleOf =
+    typeof roleResolver === "function" && typeof roleRoots === "function"
+      ? roleResolver(roleRoots(projectDir, wt))
+      : (name) => bareAgentName(name);
   if (wt && typeof wt.path === "string" && wt.path && startedInside(projectDir, wt.path)) {
     // `294`: a session STARTED in its worktree (a host worker): its shell and project folder are the
     // worktree, so what the note below says about both would be wrong.
@@ -362,11 +402,10 @@ function collectReportContext(cfg, projectDir, agentType) {
     add(
       "worktree-note",
       `Git worktree: this session was started inside its task's own git worktree, ${wt.path} (branch ${wt.branch || "unknown"}).\n` +
-        `- Work ONLY inside ${wt.path}. Your shell starts there, so a bare \`pnpm\` or \`git\` already runs against it. Never \`cd\` to the main checkout (${mainRoot}) or aim a command at it.\n` +
-        `- Never edit files under ${mainRoot} outside its shared \`.claude/\` folders: that is another working tree, and a file-tool write there is refused.\n` +
-        `- The shared \`.claude/\` state stays in the main checkout: the task queue (${mainRoot}/.claude/maestro-tasks/) and this task's handoff channels (${mainRoot}/.claude/channels/${scope}/) are read and written at those absolute paths, not inside the worktree. Write exactly the channel file your routes name, with the Write tool (it creates the folder); never mkdir it from Bash.\n` +
-        `- If writing your handoff payload to a channel file under ${mainRoot}/.claude/channels/${scope}/ is denied, do not stall, retry in a loop or ask the user: include the full payload (the JSON block) in your final message, before your HANDOFF: line. The orchestrator writes the channel file for you from it.\n` +
-        `- Run every command of the skill-stamping tool the scribe step uses (\`skills extract\`, \`apply\`, \`refresh-skills\`, any stamp) by passing \`--root ${wt.path}\`, so the stamp always uses this branch's skills and HEAD.\n` +
+        `- Your shell starts there: work and run commands only in it. Never \`cd\` to the main checkout (${mainRoot}) or edit files there outside its shared \`.claude/\` folders.\n` +
+        `- The task queue (${mainRoot}/.claude/maestro-tasks/) and this task's channels (${mainRoot}/.claude/channels/${scope}/) stay in the main checkout: use those absolute paths. Write the channel file your routes name with the Write tool, never mkdir.\n` +
+        `- If a write under ${mainRoot}/.claude/channels/${scope}/ is denied, do not retry or ask the user: include the full payload (the JSON block) in your final message, before your HANDOFF: line. The orchestrator writes the channel file for you from it.\n` +
+        `- The skill-stamping tool (\`skills extract\`, \`apply\`, \`refresh-skills\`) already acts on this worktree: pass no \`--root\`.\n` +
         `- Do not merge, push, or remove the worktree or branch; the user does that.`,
       "required"
     );
@@ -375,13 +414,11 @@ function collectReportContext(cfg, projectDir, agentType) {
     worktreeRef = { main_root: mainRoot };
     add(
       "worktree-note",
-      `Git worktree: this task runs in its own git worktree, because another Maestro session is working in the main checkout.\n` +
-        `- Work ONLY inside ${wt.path} (branch ${wt.branch || "unknown"}). Use that directory as your working directory and absolute paths under it for every read, edit and command.\n` +
-        `- Never edit files under ${mainRoot} outside \`.claude/\` — that is the other session's working tree.\n` +
-        `- The shared \`.claude/\` state stays in the main checkout: the task queue (${mainRoot}/.claude/maestro-tasks/) and this task's handoff channels (${mainRoot}/.claude/channels/${scope}/) are read and written at those absolute paths, not inside the worktree. Write exactly the channel file your routes name, with the Write tool (it creates the folder); never mkdir it from Bash.\n` +
-        `- Your shell does NOT start in the worktree; it starts in the main checkout (${mainRoot}). Aim every command at the worktree from the first one: \`pnpm --dir ${wt.path} <cmd>\`, \`git -C ${wt.path} <cmd>\`, and absolute paths under ${wt.path}. Never \`cd\` (the project's guardrails forbid it); a bare \`pnpm\` or \`git\` runs against the main checkout.\n` +
-        `- If writing your handoff payload to a channel file under ${mainRoot}/.claude/channels/${scope}/ is denied, do not stall, retry in a loop or ask the user: include the full payload (the JSON block) in your final message, before your HANDOFF: line. The orchestrator writes the channel file for you from it.\n` +
-        `- Run every command of the skill-stamping tool the scribe step uses (\`skills extract\`, \`apply\`, \`refresh-skills\`, any stamp) by passing \`--root ${wt.path}\`. Without it the project is \`CLAUDE_PROJECT_DIR\` or the launch folder, which is the main checkout (${mainRoot}), and the stamp edits that checkout's skills and \`scribe-output/\` and uses its HEAD instead of this branch's.\n` +
+      `Git worktree: this task runs in its own git worktree, ${wt.path} (branch ${wt.branch || "unknown"}), because another Maestro session is working in the main checkout.\n` +
+        `- Your shell does NOT start in the worktree but in the main checkout (${mainRoot}). Never \`cd\`; aim every command at the worktree: \`pnpm --dir ${wt.path} <cmd>\`, \`git -C ${wt.path} <cmd>\`, absolute paths under it. Never edit ${mainRoot} outside \`.claude/\`.\n` +
+        `- The task queue (${mainRoot}/.claude/maestro-tasks/) and this task's channels (${mainRoot}/.claude/channels/${scope}/) stay in the main checkout: use those absolute paths. Write the channel file your routes name with the Write tool, never mkdir.\n` +
+        `- If a write under ${mainRoot}/.claude/channels/${scope}/ is denied, do not retry or ask the user: include the full payload (the JSON block) in your final message, before your HANDOFF: line. The orchestrator writes the channel file for you from it.\n` +
+        `- Pass \`--root ${wt.path}\` to every skill-stamping command (\`skills extract\`, \`apply\`, \`refresh-skills\`); without it they edit the main checkout.\n` +
         `- Do not merge, push, or remove the worktree or branch; the user does that.`,
       "required"
     );
@@ -389,23 +426,24 @@ function collectReportContext(cfg, projectDir, agentType) {
 
   // `189`: a containerized worker's view of the host's files can be stale. Said to every dispatched
   // agent, resumed runs included; the orchestrator reads the same rule in its Step 2.
-  if (
-    String(process.env.MAESTRO_WORKER_RUNTIME || "")
-      .trim()
-      .toLowerCase() === "docker"
-  ) {
+  if (isContainerWorker()) {
+    // `292`: the worker's project folder is its task worktree, so `projectDir` is no longer the main checkout.
+    const dockerMainRoot =
+      (worktreeRef && worktreeRef.main_root) ||
+      (wt && typeof wt.main_root === "string" && wt.main_root ? wt.main_root : null) ||
+      projectDir;
     add(
       "docker-note",
       `Containerized worker: don't trust what you read from the main checkout about the host. A file the host replaced by rename can still show its old content here.\n` +
-        `- Do not rely on the main checkout's git state (\`git status\`, \`log\`, \`HEAD\`, branch \`main\`) or on the files in its \`.claude/maestro-tasks/\`, \`status.json\` and task files included. Never hand-edit \`status.json\`.\n` +
-        `- Run your own \`git\` only in your task worktree. Wherever you would name \`main\` (a diff, a log, a comparison), even from the worktree, use the commit in \`MAESTRO_WORKER_BASE\`: the host's default-branch commit when the container was launched, which does not move afterwards. If it is unset, say so instead of guessing.\n` +
-        `- If a task file or a status looks outdated or contradicts your dispatch, report that to the agent that launched you.\n` +
-        `- The main checkout (${projectDir}) is mounted read-only here, except its shared \`.claude/\` folders (maestro-tasks, epics, channels, maestro_sessions, maestro-metrics, logs). A write that fails with "Read-only file system" went to the main checkout: write the same relative path under your task worktree (${process.env.MAESTRO_WORKER_WORKTREE || "the sibling folder <repo>-task-NNN, named by your orchestrator"}) instead, and do not retry the main path.`,
+        `- Do not rely on the main checkout's git state or its \`.claude/maestro-tasks/\` files, \`status.json\` included. Never hand-edit \`status.json\`.\n` +
+        `- Run your own \`git\` only in your task worktree. Where you would name \`main\`, use the commit in \`MAESTRO_WORKER_BASE\` (fixed at launch); if it is unset, say so instead of guessing.\n` +
+        `- If a task file or a status contradicts your dispatch, report that to the agent that launched you.\n` +
+        `- The main checkout (${dockerMainRoot}) is mounted read-only here, except its shared \`.claude/\` folders. On "Read-only file system", write the same relative path under your task worktree (${process.env.MAESTRO_WORKER_WORKTREE || "the sibling folder <repo>-task-NNN, named by your orchestrator"}) instead; do not retry the main path.`,
       "required"
     );
   }
 
-  const result = cfg && cfg.version === 3 ? collect(cfg, sess ? sess.state : null, agentType) : null;
+  const result = cfg && cfg.version === 3 ? collect(cfg, sess ? sess.state : null, agentType, roleOf) : null;
 
   // Team meeting: null unless this session runs one AND lists this agent type as a participant.
   const meeting = meetingFor(sessionState, agentType);
@@ -424,24 +462,56 @@ function collectReportContext(cfg, projectDir, agentType) {
     if (result.warning) {
       add("warning", `⚠️ Maestro warning: ${result.warning}`, "required");
     }
-    if (!isResume && result.loadedSkills.length > 0) {
-      let text =
-        `Skills to load for the \`${agentType}\` agent instance (maestro.json v3, loaded_skills): ${result.loadedSkills.join(", ")}.\n\n` +
-        `Load each one with the Skill tool before starting your work, then follow your agent file as written.`;
+    // `415`: the shared agent-style text, inline on a workflow step's first run (never moved to a file). A
+    // resume already has it; a meeting participant or owner run is no workflow step. An older lib has none.
+    if (!isResume && !offWorkflow && typeof AGENT_STYLE === "string" && AGENT_STYLE) {
+      add("agent-style", AGENT_STYLE, "required");
+    }
+    // `358`: a confined agent gets each skill as a SKILL.md path it can Read where it runs.
+    let confined = false;
+    try {
+      confined =
+        typeof isChannelOnlyAgent === "function" &&
+        isChannelOnlyAgent(agentType, [projectDir, worktreeRef ? worktreeRef.main_root : null]);
+    } catch {
+      confined = true;
+    }
+    const skillRoots = [
+      wt && typeof wt.path === "string" ? wt.path : null,
+      projectDir,
+      worktreeRef ? worktreeRef.main_root : null,
+    ];
+    const confinedLoaded = confined ? confinedSkillLines(skillRoots, result.loadedSkills) : null;
+    const confinedReferenced = confined ? confinedSkillLines(skillRoots, result.referencedSkills) : null;
+    if (!isResume && result.loadedSkills.length > 0 && confinedLoaded !== null) {
+      add(
+        "loaded-skills",
+        `Skills to load for the \`${agentType}\` agent instance before you start: ${result.loadedSkills.join(", ")}.\n` +
+          `${CONFINED_SKILL_NOTE}\n${confinedLoaded}`,
+        "inline-preferred",
+        { label: "The list of skills you must load before you work" }
+      );
+    } else if (!isResume && result.loadedSkills.length > 0) {
+      let text = `Skills to load for the \`${agentType}\` agent instance, with the Skill tool, before you start: ${result.loadedSkills.join(", ")}.`;
       const nested = nestedSkillPaths(projectDir, result.loadedSkills);
       if (nested.length > 0) text += `\n\n${nestedSkillNote(nested)}`;
       add("loaded-skills", text, "inline-preferred", { label: "The list of skills you must load before you work" });
     }
 
-    if (!isResume && result.referencedSkills.length > 0) {
+    if (!isResume && result.referencedSkills.length > 0 && confinedReferenced !== null) {
+      add(
+        "referenced-skills",
+        `Skills available to the \`${agentType}\` agent instance: ${result.referencedSkills.join(", ")}.\n` +
+          `Do not bulk-load them. Before you open or edit a source file, read each one whose description covers that file or its logic, before the source. ` +
+          `${CONFINED_SKILL_NOTE}\n${confinedReferenced}`,
+        "inline-preferred",
+        { label: "The list of skills available to you" }
+      );
+    } else if (!isResume && result.referencedSkills.length > 0) {
       let text =
-        `Skills available to the \`${agentType}\` agent instance (maestro.json v3, referenced_skills): ${result.referencedSkills.join(", ")}.\n\n` +
-        `Do NOT bulk-load these up front — but they exist because they document logic you would otherwise have to ` +
-        `reverse-engineer from source. So before you open or edit a source file, check what each one covers (its ` +
-        `description is in your skills list): if a referenced skill documents that file or the logic it implements, ` +
-        `load it with the Skill tool FIRST — ` +
-        `read the skill before the source, not after. Load only the ones whose logic the task actually touches and ` +
-        `ignore the rest, but do not rediscover from the code what a skill already explains.`;
+        `Skills available to the \`${agentType}\` agent instance: ${result.referencedSkills.join(", ")}.\n` +
+        `Do not bulk-load them. Before you open or edit a source file, load (Skill tool) each one whose description covers ` +
+        `that file or its logic, and read it before the source.`;
       const nested = nestedSkillPaths(projectDir, result.referencedSkills);
       if (nested.length > 0) text += `\n\n${nestedSkillNote(nested)}`;
       add("referenced-skills", text, "inline-preferred", { label: "The list of skills available to you" });
@@ -456,7 +526,7 @@ function collectReportContext(cfg, projectDir, agentType) {
   } else if (ownerRun) {
     add("owner-run-notice", ownerRunNotice(ownerRun, agentType), "required");
   } else if (isResume) {
-    const line = resumeLine(result, collectReportContext(cfg, projectDir, agentType) != null);
+    const line = resumeLine(result, collectReportContext(cfg, projectDir, agentType, roleOf) != null);
     if (line) add("resume-line", line, "required");
   }
 
@@ -465,33 +535,27 @@ function collectReportContext(cfg, projectDir, agentType) {
     const lines = result.routes.map((r) => {
       const to = r.receiver ? ` (routes to \`${r.receiver}\`)` : "";
       return r.label === "success"
-        ? `- \`HANDOFF: success\` — continue along the workflow's success path${to}.`
+        ? `- \`HANDOFF: success\` — the success path${to}.`
         : `- \`HANDOFF: ${r.label}\` — when that condition applies${to}.`;
     });
     add(
       "handoff-routing",
-      `Handoff routing for the \`${agentType}\` agent. End your final message with exactly one \`HANDOFF:\` line so ` +
-        `the orchestrator can route deterministically:\n${lines.join("\n")}` +
+      `Handoff routing for the \`${agentType}\` agent. End your final message with exactly one \`HANDOFF:\` line:\n${lines.join("\n")}` +
         (hasSuccess ? "" : "\n(No success path leaves this node — it only feeds back via the condition above.)") +
         // `198`: an agent that shortened a label (dropping its parenthetical) got "no route" in task 197.
         (result.routes.some((r) => r.label !== "success")
-          ? "\n\nCopy the label after `HANDOFF:` exactly as listed above, in full, including any text in parentheses: " +
-            "never shorten, reword or reuse a label from another workflow, agent file or template."
+          ? "\nCopy the label exactly as listed, in full with any text in parentheses."
           : "") +
         // Which steps still run after this one: work they own (docs for @scribe) is not a defect here.
         (result.laterSteps && result.laterSteps.length
-          ? `\n\nStill to run after you on this workflow's success path: ${result.laterSteps.join(" → ")}. ` +
-            "Work one of those steps owns is not your failure: note it in your report, never FAIL on it."
+          ? `\nStill to run after you: ${result.laterSteps.join(" → ")}. Work one of them owns is not your failure: note it, never FAIL on it.`
           : "") +
-        "\n\nYour report's verdict and your HANDOFF line must agree. A real defect must end with the matching condition label " +
-        "when one is listed above. A report verdict of FAIL with `HANDOFF: success` is invalid, and so is ending with no " +
-        "HANDOFF line at all — the orchestrator is told about both and will not treat either as success." +
+        "\nYour verdict and HANDOFF line must agree: a real defect ends with its condition label when one is listed; " +
+        "FAIL with `HANDOFF: success`, or no HANDOFF line, is never treated as success." +
         // Two kinds of failure, two outcomes: a code defect takes its condition route back to the
         // implementer; a problem only the user can fix stops the run for them.
-        "\n\nIf you cannot go on because of something only the user can fix (setup or environment: a port in use, a " +
-        "service that will not start, missing credentials, a dependency you cannot install), end with " +
-        "`HANDOFF: blocked` and say exactly what the user must do. The run stops for them and resumes you after. " +
-        "Never use it for a code defect.",
+        "\nIf only the user can fix what stops you (setup or environment: a port in use, missing credentials, a " +
+        "dependency you cannot install), end with `HANDOFF: blocked` and say exactly what they must do; never for a code defect.",
       "required"
     );
   }
@@ -511,8 +575,43 @@ function collectReportContext(cfg, projectDir, agentType) {
   // requirement too, without the shapes: `040` drops the routing block above on a resume, and that
   // is how task 086's second @reviewer pass ended without writing its payload — the one
   // instruction that governs the NEW hand-back must not be static.
+  // `361`: the round this stretch writes in, `<sender>.<round>.md`. A cold start is given the session's
+  // current round (`channelRound`) and it is recorded for its agent_id (F9), so the payload checkers
+  // count only a file of that round or later; no plan keeps round 1 and records nothing, as before.
+  // A resume was given its round in the orchestrator's `write:` part (this context never reaches it).
+  let payloadRound = null;
+  if (typeof channelRound === "function") {
+    if (!isResume) payloadRound = channelRound(sessionState);
+    else if (typeof givenRound === "function") payloadRound = givenRound(sessionState, payload.agent_id);
+  }
+  if (
+    !offWorkflow &&
+    !isResume &&
+    result &&
+    (result.routes.length > 0 || result.hintRoutes.length > 0) &&
+    sess &&
+    payload.agent_id &&
+    typeof planOf === "function" &&
+    planOf(sessionState) &&
+    typeof recordGivenRound === "function"
+  ) {
+    try {
+      updateSessionState(sess.state, (s) => recordGivenRound(s, payload.agent_id, payloadRound));
+    } catch {
+      // Best-effort: no record keeps the older rule (any round written since the run started).
+    }
+  }
+
   if (!offWorkflow && result && result.routes.length > 0) {
-    const routes = payloadRoutes(projectDir, scope, result.routes, readGlobalHandoff, worktreeRef);
+    const routes = payloadRoutes(
+      projectDir,
+      scope,
+      result.routes,
+      readGlobalHandoff,
+      worktreeRef,
+      roleOf,
+      payloadRound
+    );
     const required = payloadRequirement(routes, { withShapes: !isResume });
     // `300`: the shapes may move to a file; the head and every route's file name always stay inline.
     if (required && isResume) add("payload-files", required, "required");
@@ -529,7 +628,15 @@ function collectReportContext(cfg, projectDir, agentType) {
   // `155`: test hints for a later `@test` step that no route of this agent reaches. Same three-tier
   // resolution of the `<sender>/test` shape; on a resume, file names only, like the block above.
   if (!offWorkflow && result && result.hintRoutes.length > 0) {
-    const hints = payloadRoutes(projectDir, scope, result.hintRoutes, readGlobalHandoff, worktreeRef);
+    const hints = payloadRoutes(
+      projectDir,
+      scope,
+      result.hintRoutes,
+      readGlobalHandoff,
+      worktreeRef,
+      roleOf,
+      payloadRound
+    );
     const required = testHintRequirement(hints, { withShapes: !isResume });
     if (required && isResume) add("test-hint-files", required, "required");
     else if (required)
@@ -569,9 +676,17 @@ function collectReportContext(cfg, projectDir, agentType) {
         // Best-effort — never fail the hook over it; the lane is read as it is.
       }
     }
-    const entries = readLane(projectDir, scope, bareAgent);
+    // `350`: a renamed fork of scribe also reads the scribe lane, its stamped gap reports ONLY: the
+    // base scribe's own payloads there are never inlined, mentioned or retired for the fork.
+    const scribeGaps =
+      bareAgent !== "scribe" && roleOf(agentType) === "scribe"
+        ? readLane(projectDir, scope, "scribe").filter((e) => e.runId != null && isGapReport(e))
+        : [];
+    const entries = [...readLane(projectDir, scope, bareAgent), ...scribeGaps];
     const laneDir = channelPathFor(channelRelPath(scope, bareAgent, ""), worktreeRef);
-    const fileOf = (e) => channelPathFor(channelRelPath(scope, bareAgent, e.fileName), worktreeRef);
+    // The lane an entry was read from: the agent's own, or the scribe lane for a fork's gap report.
+    const laneOf = (e) => (scribeGaps.includes(e) ? "scribe" : bareAgent);
+    const fileOf = (e) => channelPathFor(channelRelPath(scope, laneOf(e), e.fileName), worktreeRef);
     if (entries.length > 0) {
       // `064`: no session directory ⇒ no `run_id` to mint or compare against, so nothing matches
       // and every entry falls into `waiting` — MENTIONED rather than inlined. That is the same
@@ -594,7 +709,7 @@ function collectReportContext(cfg, projectDir, agentType) {
         `or found the concept has no graph. A gap file you do not name stays in your channel for the next scribe run.`;
 
       // `300`: the absolute lane path, so a by-path delivery resolves from any session folder.
-      const absOf = (e) => channelAbsPath(projectDir, channelRelPath(scope, bareAgent, e.fileName));
+      const absOf = (e) => channelAbsPath(projectDir, channelRelPath(scope, laneOf(e), e.fileName));
       const byPathLines = (list) => list.map((e) => `- from \`${e.sender}\`: \`${absOf(e)}\``).join("\n");
 
       if (gaps.length > 0 && isResume) {
@@ -608,7 +723,7 @@ function collectReportContext(cfg, projectDir, agentType) {
         const blocks = gaps.map((e) => `From \`${e.sender}\` (\`${e.fileName}\`):\n\n${e.body.trim()}`);
         add(
           "gap-reports",
-          `Skill-gap reports in your channel (\`${laneDir}\`) — inlined verbatim, kept until you ` +
+          `Skill-gap reports in your channel (\`${scribeGaps.length > 0 ? channelPathFor(channelRelPath(scope, "scribe", ""), worktreeRef) : laneDir}\`) — inlined verbatim, kept until you ` +
             `acknowledge them:\n\n${blocks.join("\n\n---\n\n")}\n\n${gapAck}`,
           "inline-preferred",
           {
@@ -659,7 +774,30 @@ function collectReportContext(cfg, projectDir, agentType) {
           "required"
         );
       } else if (delivered.length > 0) {
-        const blocks = delivered.map((e) => `From \`${e.sender}\` (\`${e.fileName}\`):\n\n${e.body.trim()}`);
+        // `361` (F4): per sender, the newest round (by number) is the hand-off, inlined with its round;
+        // each older round is named by path only and retired at this agent's stop as a path delivery.
+        const split =
+          typeof newestRounds === "function"
+            ? newestRounds(delivered, (e) => e.fileName, bareAgent)
+            : { newest: delivered, superseded: [] };
+        const newest = split.newest;
+        const older = split.superseded;
+        const roundTag = (e) => {
+          const r = bareAgent !== "scribe" && typeof roundFileOf === "function" ? roundFileOf(e.fileName) : null;
+          return r && r.round > 1 ? `, round ${r.round}` : "";
+        };
+        if (older.length > 0) {
+          add(
+            "superseded-files",
+            `Earlier rounds in your channel, each superseded by a newer round from the same sender delivered to you — Read one ` +
+              `only if that newer round refers to it (retired when this run ends):\n` +
+              older
+                .map((s) => `- from \`${s.item.sender}\`, superseded by round ${s.by}: \`${absOf(s.item)}\``)
+                .join("\n"),
+            "required"
+          );
+        }
+        const blocks = newest.map((e) => `From \`${e.sender}\` (\`${e.fileName}\`${roundTag(e)}):\n\n${e.body.trim()}`);
         add(
           "delivered",
           `Delivered to your channel (\`${laneDir}\`) — inlined verbatim, nothing to re-derive:\n\n` +
@@ -670,41 +808,37 @@ function collectReportContext(cfg, projectDir, agentType) {
             // this agent's own SubagentStop retires it (session.json `path_deliveries`).
             replacement:
               `Delivered to your channel from this run, too large to inline here — Read each file with the ` +
-              `Read tool before you start: it is your hand-off (retired when this run ends):\n${byPathLines(delivered)}`,
+              `Read tool before you start: it is your hand-off (retired when this run ends):\n${byPathLines(newest)}`,
           }
         );
         // Retire and log only once `fitContext` has decided: an inlined hand-off is retired now, as
         // before; a by-path one stays in the lane until this agent's stop.
         afterFit.push((spilledIds) => {
-          const files = delivered.map((e) => channelRelPath(scope, bareAgent, e.fileName));
-          if (spilledIds.has("delivered")) {
-            if (sess && payload.agent_id) {
-              try {
-                updateSessionState(sess.state, (s) =>
-                  recordPathDeliveries(
-                    s,
-                    payload.agent_id,
-                    delivered.map((e) => ({
-                      file: channelRelPath(scope, bareAgent, e.fileName),
-                      sender: e.sender,
-                      run_id: e.runId,
-                    }))
-                  )
-                );
-              } catch {
-                // Best-effort — the 14-day sweep still bounds a file nobody retires.
-              }
-            }
-            return;
-          }
+          const spilled = spilledIds.has("delivered");
+          const files = newest.map((e) => channelRelPath(scope, bareAgent, e.fileName));
+          // By path: the older rounds always, the newest too when it did not fit.
+          const byPath = [...(spilled ? newest : []), ...older.map((s) => s.item)];
           if (sess) {
             try {
-              updateSessionState(sess.state, (s) => dropPathDeliveries(s, files));
+              updateSessionState(sess.state, (s) => {
+                const next = spilled ? s : dropPathDeliveries(s, files);
+                if (!payload.agent_id || byPath.length === 0) return next;
+                return recordPathDeliveries(
+                  next,
+                  payload.agent_id,
+                  byPath.map((e) => ({
+                    file: channelRelPath(scope, bareAgent, e.fileName),
+                    sender: e.sender,
+                    run_id: e.runId,
+                  }))
+                );
+              });
             } catch {
-              // Best-effort.
+              // Best-effort — the 14-day sweep still bounds a file nobody retires.
             }
           }
-          for (const e of delivered) {
+          if (spilled) return;
+          for (const e of newest) {
             retire(projectDir, scope, bareAgent, e);
             try {
               appendSessionLog(
@@ -749,7 +883,7 @@ function collectReportContext(cfg, projectDir, agentType) {
   // one of the five static blocks `040` skips on a resume — it governs the NEW final message the
   // resumed agent is about to write, but that message is already in its history from the first run.
   if (!offWorkflow && !isResume) {
-    const reportPart = collectReportContext(cfg, projectDir, agentType);
+    const reportPart = collectReportContext(cfg, projectDir, agentType, roleOf);
     if (reportPart) {
       add("report", reportPart, "spillable", { label: "Your mandatory final report format" });
       // `144`: the report's skill-gap note names `.claude/channels/<scope>/scribe/…` — this is the

@@ -33,21 +33,72 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 // src/core/plugin-entries/maestro-skill-availability.ts
 var maestro_skill_availability_exports = {};
 __export(maestro_skill_availability_exports, {
+  EXCLUDED_IDS: () => EXCLUDED_IDS,
+  HOST_ONLY_IDS: () => HOST_ONLY_IDS,
+  NO_REPOSITORY: () => NO_REPOSITORY,
+  PINNED_COMMANDS_MIN_VERSION: () => PINNED_COMMANDS_MIN_VERSION,
+  PINNED_GIT_VAR: () => PINNED_GIT_VAR,
+  RETIRED_EXCLUDED: () => RETIRED_EXCLUDED,
+  SCRATCH_OBJECTS: () => SCRATCH_OBJECTS,
+  USER_RUN_IDS: () => USER_RUN_IDS,
+  applyExcludedRun: () => applyExcludedRun,
+  checkoutHolding: () => checkoutHolding,
+  darwinScratchParents: () => darwinScratchParents,
+  driverOverrides: () => driverOverrides,
+  excludedCommandHint: () => excludedCommandHint,
+  excludedCommandText: () => excludedCommandText,
+  excludedCommands: () => excludedCommands,
   findStaleSkillRefs: () => findStaleSkillRefs,
+  gitActsFrom: () => gitActsFrom,
+  gitGlobalOptions: () => gitGlobalOptions,
+  hardenExcludedRun: () => hardenExcludedRun,
+  hardenedGitEnvFor: () => hardenedGitEnvFor,
+  hookDelivery: () => hookDelivery,
+  isContainerWorker: () => isContainerWorker,
+  isOursAbsoluteExcluded: () => isOursAbsoluteExcluded,
+  isProtectedCopy: () => isProtectedCopy,
+  isRetiredExcluded: () => isRetiredExcluded,
   isSandboxed: () => isSandboxed,
+  linkOnPath: () => linkOnPath,
+  linkedWorktrees: () => linkedWorktrees,
+  makeScratchObjects: () => makeScratchObjects,
+  oldFormWorktrees: () => oldFormWorktrees,
+  pinGitSpawns: () => pinGitSpawns,
+  pinInstallerGit: () => pinInstallerGit,
+  pinnedGitEnv: () => pinnedGitEnv,
+  pinnedToolCheck: () => pinnedToolCheck,
+  planGitSpawn: () => planGitSpawn,
   planPrLanding: () => planPrLanding,
+  programOverrides: () => programOverrides,
+  protectedCommandFor: () => protectedCommandFor,
+  protectedCommandWithWhy: () => protectedCommandWithWhy,
+  protectedPluginCopy: () => protectedPluginCopy,
+  protectedScriptOr: () => protectedScriptOr,
   readSkillSources: () => readSkillSources,
+  readUserSettingsStates: () => readUserSettingsStates,
+  registersMaestroHooks: () => registersMaestroHooks,
+  removeMaestroHooks: () => removeMaestroHooks,
+  safeGitEnv: () => safeGitEnv,
   seedSkillsFor: () => seedSkillsFor,
+  shellGitPlan: () => shellGitPlan,
+  shellWord: () => shellWord,
+  tooOldForPinnedCommands: () => tooOldForPinnedCommands,
+  undeliveredHooks: () => undeliveredHooks,
+  unprotectedCommandText: () => unprotectedCommandText,
   userConfigDirs: () => userConfigDirs,
+  userEntryRunsWritableFile: () => userEntryRunsWritableFile,
   userSettingsFiles: () => userSettingsFiles,
-  whyUnavailable: () => whyUnavailable
+  verifiedCheckouts: () => verifiedCheckouts,
+  whyUnavailable: () => whyUnavailable,
+  workerWritableRoots: () => workerWritableRoots,
+  writableHolder: () => writableHolder
 });
 module.exports = __toCommonJS(maestro_skill_availability_exports);
 
 // src/core/skill-availability.ts
-var import_node_fs3 = __toESM(require("node:fs"), 1);
+var import_node_fs4 = __toESM(require("node:fs"), 1);
 var import_node_os = __toESM(require("node:os"), 1);
-var import_node_path3 = __toESM(require("node:path"), 1);
+var import_node_path4 = __toESM(require("node:path"), 1);
 
 // src/core/skill-resolve.ts
 var import_node_fs2 = __toESM(require("node:fs"), 1);
@@ -124,21 +175,25 @@ function walkProjectSkillIds(root) {
   return Array.from(byId, ([id, dirs]) => ({ id, dirs }));
 }
 
-// src/core/skill-availability.ts
-function isSandboxed(env = process.env) {
-  return env.SANDBOX_RUNTIME === "1";
-}
-function readJson(file) {
+// src/core/config.ts
+var import_node_fs3 = __toESM(require("node:fs"), 1);
+var import_node_path3 = __toESM(require("node:path"), 1);
+function readJsonSafe(p) {
   try {
-    return JSON.parse(import_node_fs3.default.readFileSync(file, "utf8"));
+    return JSON.parse(import_node_fs3.default.readFileSync(p, "utf8"));
   } catch {
     return null;
   }
 }
+
+// src/core/skill-availability.ts
+function isSandboxed(env = process.env) {
+  return env.SANDBOX_RUNTIME === "1";
+}
 function readJsonChecked(file, layer, hiddenWhenMissing = false) {
   let text;
   try {
-    text = import_node_fs3.default.readFileSync(file, "utf8");
+    text = import_node_fs4.default.readFileSync(file, "utf8");
   } catch (err) {
     const code = err?.code;
     if (code === "ENOENT" && hiddenWhenMissing) {
@@ -162,7 +217,7 @@ function pluginName(key) {
 }
 function skillDirIds(skillsDir) {
   try {
-    return import_node_fs3.default.readdirSync(skillsDir, { withFileTypes: true }).filter((e) => (e.isDirectory() || e.isSymbolicLink()) && import_node_fs3.default.existsSync(import_node_path3.default.join(skillsDir, e.name, "SKILL.md"))).map((e) => e.name);
+    return import_node_fs4.default.readdirSync(skillsDir, { withFileTypes: true }).filter((e) => (e.isDirectory() || e.isSymbolicLink()) && import_node_fs4.default.existsSync(import_node_path4.default.join(skillsDir, e.name, "SKILL.md"))).map((e) => e.name);
   } catch {
     return [];
   }
@@ -176,9 +231,9 @@ function readSkillSettings(projectRoot, homeDir = import_node_os.default.homedir
     pluginLayer: {}
   };
   const files = [
-    import_node_path3.default.join(homeDir, ".claude", "settings.json"),
-    import_node_path3.default.join(projectRoot, ".claude", "settings.json"),
-    import_node_path3.default.join(projectRoot, ".claude", "settings.local.json")
+    import_node_path4.default.join(homeDir, ".claude", "settings.json"),
+    import_node_path4.default.join(projectRoot, ".claude", "settings.json"),
+    import_node_path4.default.join(projectRoot, ".claude", "settings.local.json")
   ];
   for (const [layer, file] of files.entries()) {
     const { json, unreadable } = readJsonChecked(file, layer, sandboxed && layer === 0);
@@ -207,7 +262,7 @@ function namesWhere(plugins, on) {
 function readInstalledPlugins(homeDir) {
   const skills = {};
   const userScope = /* @__PURE__ */ new Set();
-  const json = readJson(import_node_path3.default.join(homeDir, ".claude", "plugins", "installed_plugins.json"));
+  const json = readJsonSafe(import_node_path4.default.join(homeDir, ".claude", "plugins", "installed_plugins.json"));
   if (!isObject(json) || !isObject(json.plugins)) return { skills, userScope: [] };
   for (const [key, installs] of Object.entries(json.plugins)) {
     if (!Array.isArray(installs)) continue;
@@ -217,7 +272,7 @@ function readInstalledPlugins(homeDir) {
       if (install.scope === "user") userScope.add(name);
       if (typeof install.installPath !== "string") continue;
       skills[name] = Array.from(
-        /* @__PURE__ */ new Set([...skills[name] ?? [], ...skillDirIds(import_node_path3.default.join(install.installPath, "skills"))])
+        /* @__PURE__ */ new Set([...skills[name] ?? [], ...skillDirIds(import_node_path4.default.join(install.installPath, "skills"))])
       );
     }
   }
@@ -228,7 +283,7 @@ function readSkillSources(projectRoot, homeDir = import_node_os.default.homedir(
   const installed = readInstalledPlugins(homeDir);
   return {
     projectSkillIds: walkProjectSkillIds(projectRoot).map((e) => e.id),
-    userSkillIds: skillDirIds(import_node_path3.default.join(homeDir, ".claude", "skills")),
+    userSkillIds: skillDirIds(import_node_path4.default.join(homeDir, ".claude", "skills")),
     enabledPlugins: namesWhere(settings.plugins, true),
     installedPluginSkills: installed.skills,
     disabledPlugins: namesWhere(settings.plugins, false),
@@ -367,12 +422,12 @@ function pluginSuggestions(projectRoot, sources) {
   const codeGraphOn = sources.enabledPlugins.includes("code-graph");
   const out = [];
   const installCommands = "claude plugin marketplace add sdaigle-lichens/code-graph, then claude plugin install code-graph@code-graph";
-  if (!codeGraphOn && isObject(readJson(import_node_path3.default.join(projectRoot, "scribe.config.json")))) {
+  if (!codeGraphOn && isObject(readJsonSafe(import_node_path4.default.join(projectRoot, "scribe.config.json")))) {
     out.push(
       `This project has a scribe.config.json (a code-graph project) but the code-graph plugin is not enabled. Install it from the code-graph marketplace (${installCommands}) and enable it for this project.`
     );
   }
-  if (!codeGraphOn && isObject(readJson(import_node_path3.default.join(projectRoot, ".claude", "concept-skills.json")))) {
+  if (!codeGraphOn && isObject(readJsonSafe(import_node_path4.default.join(projectRoot, ".claude", "concept-skills.json")))) {
     out.push(
       `This project keeps a concept-skill list (.claude/concept-skills.json) but the code-graph plugin is not enabled. Install code-graph from its own marketplace (it is not in Maestro's): ${installCommands}. Then migrate via /code-graph-install.`
     );
@@ -433,12 +488,16 @@ function findStaleSkillRefs(projectRoot, cfg, homeDir, options = {}) {
 }
 
 // src/core/landing-guards.ts
+var import_node_fs7 = __toESM(require("node:fs"), 1);
+var import_node_path7 = __toESM(require("node:path"), 1);
+
+// src/core/runtime-helpers.ts
 var import_node_fs5 = __toESM(require("node:fs"), 1);
 var import_node_path5 = __toESM(require("node:path"), 1);
 
 // src/core/worktree.ts
-var import_node_fs4 = __toESM(require("node:fs"), 1);
-var import_node_path4 = __toESM(require("node:path"), 1);
+var import_node_fs6 = __toESM(require("node:fs"), 1);
+var import_node_path6 = __toESM(require("node:path"), 1);
 
 // src/core/landing-guards.ts
 function defaultBranch(git, root) {
@@ -489,26 +548,1985 @@ function planPrLanding(input) {
 
 // src/core/user-settings-files.ts
 var import_node_os2 = __toESM(require("node:os"), 1);
-var import_node_path6 = __toESM(require("node:path"), 1);
+var import_node_path8 = __toESM(require("node:path"), 1);
 function userConfigDirs(env = process.env) {
   const home = env.HOME || import_node_os2.default.homedir();
   const raw = env.CLAUDE_CONFIG_DIR;
-  const configDir = raw ? import_node_path6.default.resolve(raw.replace(/^~(?=$|\/)/, home)) : import_node_path6.default.join(home, ".claude");
-  return { home, configDir, userDirs: [.../* @__PURE__ */ new Set([import_node_path6.default.join(home, ".claude"), configDir])] };
+  const configDir = raw ? import_node_path8.default.resolve(raw.replace(/^~(?=$|\/)/, home)) : import_node_path8.default.join(home, ".claude");
+  return { home, configDir, userDirs: [.../* @__PURE__ */ new Set([import_node_path8.default.join(home, ".claude"), configDir])] };
 }
 function userSettingsFiles(env = process.env) {
   return userConfigDirs(env).userDirs.flatMap(
-    (d) => ["settings.json", "settings.local.json"].map((f) => import_node_path6.default.join(d, f))
+    (d) => ["settings.json", "settings.local.json"].map((f) => import_node_path8.default.join(d, f))
+  );
+}
+
+// src/core/hook-delivery.ts
+var import_node_fs13 = __toESM(require("node:fs"), 1);
+var import_node_os4 = __toESM(require("node:os"), 1);
+var import_node_path16 = __toESM(require("node:path"), 1);
+
+// src/core/hook-arbitration.ts
+var import_node_fs10 = __toESM(require("node:fs"), 1);
+var import_node_path11 = __toESM(require("node:path"), 1);
+
+// src/core/gate-project.ts
+var import_node_fs9 = __toESM(require("node:fs"), 1);
+var import_node_path10 = __toESM(require("node:path"), 1);
+
+// src/core/session-paths.ts
+var import_node_fs8 = __toESM(require("node:fs"), 1);
+var import_node_path9 = __toESM(require("node:path"), 1);
+
+// src/core/docker-worker.ts
+var WORKER_RUNTIME_ENV = "MAESTRO_WORKER_RUNTIME";
+function isContainerWorker(env = process.env) {
+  return env[WORKER_RUNTIME_ENV]?.trim().toLowerCase() === "docker";
+}
+
+// src/core/hook-arbitration.ts
+var SCRIPT_REFERENCE = /\.claude[/\\]scripts[/\\]([^"'\s;|&]+)/g;
+function scriptNameIn(command, names) {
+  if (typeof command !== "string") return null;
+  for (const m of command.matchAll(SCRIPT_REFERENCE)) {
+    const name = import_node_path11.default.posix.basename(m[1]);
+    if (names.has(name)) return name;
+  }
+  return null;
+}
+function removeHooksWhere(settings, scriptIn) {
+  const removed = [];
+  const hooks = settings.hooks;
+  if (!hooks || typeof hooks !== "object") return removed;
+  for (const event of Object.keys(hooks)) {
+    const entries = hooks[event];
+    if (!Array.isArray(entries)) continue;
+    const emptied = /* @__PURE__ */ new Set();
+    for (const entry of entries) {
+      if (!entry || !Array.isArray(entry.hooks)) continue;
+      const kept = entry.hooks.filter((h) => {
+        const script = h && scriptIn(h.command);
+        if (script) removed.push(`${event}:${script}`);
+        return !script;
+      });
+      if (kept.length === entry.hooks.length) continue;
+      entry.hooks = kept;
+      if (kept.length === 0) emptied.add(entry);
+    }
+    if (emptied.size === 0) continue;
+    const keptEntries = entries.filter((e) => !emptied.has(e));
+    if (keptEntries.length === 0) delete hooks[event];
+    else hooks[event] = keptEntries;
+  }
+  if (removed.length > 0 && Object.keys(hooks).length === 0) delete settings.hooks;
+  return removed;
+}
+
+// src/core/hook-registrations.ts
+var SCRIPTS_VAR = '$(git rev-parse --show-toplevel 2>/dev/null || echo "$CLAUDE_PROJECT_DIR")/.claude/scripts';
+var SESSION_NAME_EXPANSION_MATCHER = "^(maestro|(maestro:)?maestro-manager)$";
+var CHANNEL_GUARD_MATCHER = "Write|Edit|MultiEdit|NotebookEdit|REPL";
+var APPROVAL_GUARD_MATCHER = "Write|Edit|MultiEdit|NotebookEdit|Bash|Monitor|REPL";
+var SECRET_GUARD_MATCHER = "Read|Edit|MultiEdit|Write|NotebookEdit|Bash|Monitor|REPL";
+var AGENT_STEP_GUARD_MATCHER = "Agent|Task";
+function nodeHook(event, matcher, script) {
+  return { event, matcher, script, command: `node "${SCRIPTS_VAR}/${script}"`, id: `${event}:${script}` };
+}
+var HOOK_REGISTRATIONS = [
+  nodeHook("UserPromptExpansion", "maestro", "maestro-step0.cjs"),
+  nodeHook("PreToolUse", "Skill", "maestro-step0.cjs"),
+  // `047`: the same two entrances, watching for /to-maestro-tasks instead of /maestro.
+  nodeHook("UserPromptExpansion", "to-maestro-tasks", "maestro-enable-task-routing.cjs"),
+  nodeHook("PreToolUse", "Skill", "maestro-enable-task-routing.cjs"),
+  // Same two entrances again, watching for /maestro-post-mortem.
+  nodeHook("UserPromptExpansion", "maestro-post-mortem", "maestro-post-mortem-context.cjs"),
+  nodeHook("PreToolUse", "Skill", "maestro-post-mortem-context.cjs"),
+  // `113`: session names. ONE UserPromptExpansion entry for both commands, not one per command:
+  // a registration is keyed on event + script (`hasHook`), so a second UserPromptExpansion entry
+  // for the same script would read as already registered and never be written. The anchored regex
+  // covers `maestro`, `maestro-manager` and the plugin-namespaced `maestro:maestro-manager`.
+  nodeHook("UserPromptExpansion", SESSION_NAME_EXPANSION_MATCHER, "maestro-session-name.cjs"),
+  nodeHook("PreToolUse", "Skill", "maestro-session-name.cjs"),
+  nodeHook("UserPromptSubmit", "", "maestro-session-name.cjs"),
+  // `348`: a subagent report arriving as a prompt gets its next action from code.
+  nodeHook("UserPromptSubmit", "", "maestro-next-action.cjs"),
+  nodeHook("SessionStart", "", "maestro-session-name.cjs"),
+  // `141`: the session heartbeat (claim liveness while the session waits on the user).
+  nodeHook("SessionStart", "", "maestro-session-heartbeat.cjs"),
+  nodeHook("SubagentStart", ".*", "maestro-inject-agent-context.cjs"),
+  nodeHook("SubagentStart", ".*", "maestro-subagent-log.cjs"),
+  nodeHook("SubagentStop", ".*", "maestro-subagent-log.cjs"),
+  nodeHook("PreToolUse", ".*", "maestro-session-log.cjs"),
+  nodeHook("PostToolUse", "TaskCreate", "maestro-validate-tasks.cjs"),
+  nodeHook("PreToolUse", CHANNEL_GUARD_MATCHER, "maestro-channel-write-guard.cjs"),
+  nodeHook("PreToolUse", APPROVAL_GUARD_MATCHER, "maestro-approval-guard.cjs"),
+  // `233`: refuses file tools and commands that name a secret file; acts only in a Docker worker.
+  nodeHook("PreToolUse", SECRET_GUARD_MATCHER, "maestro-secret-guard.cjs"),
+  // `351`: refuses dispatching a named step whose generated agent file this checkout lacks.
+  nodeHook("PreToolUse", AGENT_STEP_GUARD_MATCHER, "maestro-agent-step-guard.cjs"),
+  // `132`: also SendMessage, so a manager review request waits for that round's review file.
+  nodeHook("PreToolUse", "AskUserQuestion|SendMessage", "maestro-human-review-gate.cjs"),
+  // `177`: the same script records the user's answer to a manager's escalation question.
+  nodeHook("PostToolUse", "AskUserQuestion", "maestro-human-review-gate.cjs"),
+  // `250`: a covered Docker worker's non-approval question goes to its epic manager, not the user.
+  nodeHook("PreToolUse", "AskUserQuestion", "maestro-worker-question-gate.cjs"),
+  // `266`: with manager_plain_questions on, the epic manager asks in plain marked text, not the menu.
+  nodeHook("PreToolUse", "AskUserQuestion", "maestro-manager-question-gate.cjs"),
+  // `275`: refuses a workflow subagent's unroutable hand-back once per wrong label and run, naming the accepted labels.
+  nodeHook("PreToolUse", "SubagentHandback|SendMessage", "maestro-handback-gate.cjs"),
+  nodeHook("SessionEnd", "", "maestro-session-cleanup.cjs")
+];
+
+// src/core/protected-plugin.ts
+var import_node_fs12 = __toESM(require("node:fs"), 1);
+var import_node_os3 = __toESM(require("node:os"), 1);
+var import_node_path14 = __toESM(require("node:path"), 1);
+
+// src/core/runtime-version.ts
+var VERSION_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+function parse(v) {
+  if (typeof v !== "string") return null;
+  const m = VERSION_RE.exec(v.trim());
+  if (!m) return null;
+  return { core: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] ?? null };
+}
+function comparePre(a, b) {
+  if (a === b) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  const as = a.split(".");
+  const bs = b.split(".");
+  for (let i = 0; i < Math.max(as.length, bs.length); i++) {
+    if (as[i] === void 0) return -1;
+    if (bs[i] === void 0) return 1;
+    const an = /^\d+$/.test(as[i]) ? Number(as[i]) : null;
+    const bn = /^\d+$/.test(bs[i]) ? Number(bs[i]) : null;
+    if (an !== null && bn !== null) {
+      if (an !== bn) return an < bn ? -1 : 1;
+    } else if (an !== null) return -1;
+    else if (bn !== null) return 1;
+    else if (as[i] !== bs[i]) return as[i] < bs[i] ? -1 : 1;
+  }
+  return 0;
+}
+function compareRuntimeVersions(projectVersion, pluginVersion) {
+  const p = parse(projectVersion);
+  const q = parse(pluginVersion);
+  if (!p || !q) return "unknown";
+  for (let i = 0; i < 3; i++) {
+    if (p.core[i] !== q.core[i]) return p.core[i] < q.core[i] ? "older" : "newer";
+  }
+  const pre = comparePre(p.pre, q.pre);
+  return pre === 0 ? "equal" : pre < 0 ? "older" : "newer";
+}
+
+// src/core/installed-plugins.ts
+var import_node_fs11 = __toESM(require("node:fs"), 1);
+var import_node_path12 = __toESM(require("node:path"), 1);
+function installedPluginsFile(configDir) {
+  return import_node_path12.default.join(configDir, "plugins", "installed_plugins.json");
+}
+var MAESTRO_KEY = /^maestro@([^@]+)$/;
+function maestroInstallEntries(configDir) {
+  let raw;
+  try {
+    raw = JSON.parse(import_node_fs11.default.readFileSync(installedPluginsFile(configDir), "utf8"));
+  } catch {
+    return [];
+  }
+  const plugins = raw?.plugins;
+  if (!plugins || typeof plugins !== "object" || Array.isArray(plugins)) return [];
+  const str = (v) => typeof v === "string" ? v : null;
+  const out = [];
+  for (const [key, list] of Object.entries(plugins)) {
+    const marketplace = MAESTRO_KEY.exec(key)?.[1];
+    if (!marketplace || !Array.isArray(list)) continue;
+    for (const e of list) {
+      if (!e || typeof e !== "object") continue;
+      const installPath = str(e.installPath);
+      out.push({
+        marketplace,
+        installPath: installPath !== null && import_node_path12.default.isAbsolute(installPath) ? installPath : null,
+        version: str(e.version),
+        scope: str(e.scope),
+        projectPath: str(e.projectPath)
+      });
+    }
+  }
+  return out;
+}
+
+// src/core/shell-names.ts
+var SHELL_NAMES = [
+  "sh",
+  "bash",
+  "zsh",
+  "dash",
+  "ksh",
+  "mksh",
+  "lksh",
+  "oksh",
+  "pdksh",
+  "ash",
+  "yash",
+  "posh",
+  "fish"
+];
+var BUSYBOX = "busybox";
+var SHELL_NAMES_ALTERNATION = SHELL_NAMES.join("|");
+var SHELL_SET = new Set(SHELL_NAMES);
+function isShellProgram(name) {
+  return SHELL_SET.has(name);
+}
+
+// src/core/git-spawn-wrappers.ts
+var import_node_path13 = __toESM(require("node:path"), 1);
+var WRAPPER_NAMES = [
+  ...["env", "xargs", "nice", "nohup", "timeout", "time", "stdbuf", "sudo", "doas", "command", "exec", "script"],
+  ...["ionice", "taskset", "setsid", "chronic", "unbuffer", "find", "parallel", "watch", "flock"]
+];
+var WRAPPERS = new Set(WRAPPER_NAMES);
+var BUILTIN_RUNNERS = /* @__PURE__ */ new Set(["command", "exec", "time"]);
+var SH_SETTERS = /* @__PURE__ */ new Set([
+  "read",
+  "readarray",
+  "mapfile",
+  "eval",
+  "source",
+  ".",
+  "alias",
+  "declare",
+  "typeset",
+  "local",
+  "export",
+  "readonly",
+  "unset",
+  "let",
+  "set",
+  "trap",
+  "function",
+  "builtin",
+  "enable",
+  "hash"
+]);
+var GIT = /^git(?:\.exe|\.cmd)?$/i;
+var SHELL_C = /^-[a-zA-Z]*c[a-zA-Z]*$/;
+var nameOf = (w) => import_node_path13.default.basename(w.text);
+var isOption = (w) => w.text.startsWith("-");
+function setterAt(words, at) {
+  const w = words[at];
+  if (!w || w.dynamic) return null;
+  const name = nameOf(w);
+  if (SH_SETTERS.has(name)) return `\`${name}\``;
+  if (name === "printf" && words.slice(at + 1).some((x) => !x.dynamic && /^-[a-zA-Z]*v/.test(x.text)))
+    return "`printf -v`";
+  return null;
+}
+function isWrapper(name) {
+  return WRAPPERS.has(name);
+}
+function wrappedRuns(words, judge) {
+  const git = [];
+  if (nameOf(words[0]) === "command" && words.length === 3 && /^-[vV]$/.test(words[1].text)) return { git };
+  const chain = /* @__PURE__ */ new Set([0]);
+  for (let k = 0; ; ) {
+    let m = k + 1;
+    while (m < words.length && isOption(words[m])) m++;
+    if (m >= words.length) break;
+    const setter = BUILTIN_RUNNERS.has(nameOf(words[k])) ? setterAt(words, m) : null;
+    if (setter) return { why: `${setter} behind \`${nameOf(words[k])}\`` };
+    if (words[m].dynamic || !WRAPPERS.has(nameOf(words[m]))) break;
+    k = m;
+    chain.add(m);
+  }
+  let drop = null;
+  let sudo = null;
+  let behindFind = false;
+  let gitSeen = false;
+  const consumed = /* @__PURE__ */ new Set();
+  const keep = (read, what) => {
+    if ("inner" in read) return read;
+    if (read.git.length && drop)
+      return { why: `\`${drop.what}\` before git (it may drop the git folder this run sets)` };
+    if (read.git.length && sudo) return { why: `\`${sudo.what}\` running git (${what})` };
+    git.push(...read.git);
+    return null;
+  };
+  for (let j = 0; j < words.length; j++) {
+    if (consumed.has(j)) continue;
+    const w = words[j];
+    if (j > 0 && /\s/.test(w.text)) {
+      let text = w.text;
+      if (/^--[\w-]+=/.test(text)) text = text.slice(text.indexOf("=") + 1);
+      else if (text.startsWith("-"))
+        return {
+          why: `an option with a command attached (\`${text.split(/\s/)[0]} ...\`): give the command as its own word`
+        };
+      const stop2 = keep(judge.text(text), "a command text");
+      if (stop2) return stop2;
+      continue;
+    }
+    const name = w.dynamic ? "" : nameOf(w);
+    if (name === "find") behindFind = true;
+    if (name === "sudo" || name === "doas") sudo ??= { at: j, what: name };
+    if (name === "exec" && chain.has(j)) {
+      let valued = false;
+      for (let f = j + 1; f < words.length; f++) {
+        const x = words[f];
+        if (!valued && !x.dynamic && (GIT.test(nameOf(x)) || isShellProgram(nameOf(x)))) break;
+        if (!x.dynamic && SHELL_C.test(x.text)) drop ??= { at: j, what: `exec ${x.text}` };
+        if (!x.dynamic && /^-[a-zA-Z]*a[a-zA-Z]*$/.test(x.text)) valued = true;
+      }
+    }
+    if (name === "env") {
+      for (let f = j + 1; f < words.length; f++) {
+        const t = words[f].text;
+        if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(t)) {
+          if (/^(?:GIT_|PATH=)/i.test(t))
+            return { why: `\`${t.split("=")[0]}=\` after \`env\` (it would change which git runs or where)` };
+          continue;
+        }
+        if (t === "--" || !t.startsWith("-")) break;
+        const long = /^--split-string(?:=([\s\S]*))?$/.exec(t);
+        const short = long ? null : /^-([A-RT-Za-z0-9]*)S([\s\S]*)$/.exec(t);
+        if (!long && !short) {
+          drop ??= { at: j, what: `env ${t}` };
+          continue;
+        }
+        if (short?.[1])
+          return { why: `\`env ${t.split(/\s/)[0]}\` (an option that changes the environment, with \`-S\`)` };
+        const attached = long ? long[1] : short[2];
+        const textAt = attached ? f : f + 1;
+        const text = attached || words[f + 1]?.text;
+        if (text === void 0 || !attached && words[f + 1].dynamic)
+          return { why: "`env -S` with no text it can read" };
+        const stop2 = keep(judge.command(text, words.slice(textAt + 1)), "`env -S`");
+        if (stop2) return stop2;
+        return drop ? { why: `\`${drop.what}\` before \`env -S\`` } : { git };
+      }
+    }
+    if (name === "parallel") {
+      let f = j + 1;
+      while (f < words.length && (isOption(words[f]) || /^\d+$/.test(words[f].text))) f++;
+      if (f >= words.length || /^::::?\+?$/.test(words[f].text))
+        return { why: "`parallel` taking its commands from its input" };
+    }
+    if (j === 0 || w.dynamic) continue;
+    if ((name === "docker" || name === "podman") && !behindFind) {
+      const sub = words[j + 1]?.text === "compose" ? words[j + 2] : words[j + 1];
+      if (sub && !sub.dynamic && (sub.text === "exec" || sub.text === "run")) break;
+    }
+    if (GIT.test(name)) {
+      if (drop) return { why: `\`${drop.what}\` before git (it may drop the git folder this run sets)` };
+      if (sudo) return { why: `\`${sudo.what}\` running git` };
+      if (gitSeen) return { why: `a second git behind \`${nameOf(words[0])}\`` };
+      gitSeen = true;
+      continue;
+    }
+    if (!isShellProgram(name)) continue;
+    if (drop) return { why: `\`${drop.what}\` before \`${name}\` (it may drop the git folder this run sets)` };
+    const c = words.findIndex((x, k) => k > j && !x.dynamic && SHELL_C.test(x.text));
+    if (c < 0) {
+      if (words.slice(j + 1).every(isOption)) return { why: `\`${name}\` reading its script from stdin` };
+      continue;
+    }
+    const at = words[c + 1]?.text === "--" ? c + 2 : c + 1;
+    const script = words[at];
+    if (!script || script.dynamic) return { why: `\`${name} -c\` with a script built at run time` };
+    consumed.add(at);
+    const stop = keep(judge.text(script.text), `\`${name} -c\``);
+    if (stop) return stop;
+  }
+  return { git };
+}
+
+// src/core/protected-plugin.ts
+var EXCLUDED_IDS = [
+  "render",
+  "worktree",
+  "worker-worktree",
+  "freeform-check",
+  "docker-merge",
+  "agent-forks-update",
+  "report-reconcile",
+  "approve",
+  "approval-escalate",
+  "approval-check",
+  "finish-worker",
+  "worker-image",
+  "worker-prune",
+  "install"
+];
+var HOST_ONLY_IDS = ["merge", "rebase", "switch-back"];
+var USER_RUN_IDS = ["uninstall"];
+var ENTRY_SHAPE = {
+  render: { script: "maestro-render-orchestrator.cjs", pinned: (m) => m, any: false },
+  worktree: { script: "maestro-task-status.cjs", pinned: (m) => `--project ${m} worktree`, any: true },
+  "worker-worktree": { script: "maestro-task-status.cjs", pinned: (m) => `--project ${m} worker-worktree`, any: true },
+  "freeform-check": { script: "maestro-task-status.cjs", pinned: (m) => `--project ${m} freeform-check`, any: true },
+  "docker-merge": { script: "maestro-task-status.cjs", pinned: (m) => `--project ${m} docker-merge`, any: true },
+  "agent-forks-update": { script: "maestro-agent-forks.cjs", pinned: (m) => `--project ${m} update`, any: true },
+  // `344`: the report reconcile (`list`, `show`, `apply`) opens the machine-wide report store under ~/.claude, which
+  // the sandbox hides; `apply` reads its merged texts only from inside the checkout (`readProjectTextFile`).
+  "report-reconcile": { script: "maestro-report-reconcile.cjs", pinned: (m) => `--project ${m}`, any: true },
+  approve: { script: "maestro-epic.cjs", pinned: (m) => `--project ${m} approve`, any: true },
+  "approval-escalate": { script: "maestro-epic.cjs", pinned: (m) => `--project ${m} approval-escalate`, any: true },
+  "approval-check": { script: "maestro-epic.cjs", pinned: (m) => `--project ${m} approval-check`, any: true },
+  // `330`: removes a merged Docker worker's task worktree and deletes its branch (`git branch -d`), git only.
+  "finish-worker": { script: "maestro-epic.cjs", pinned: (m) => `--project ${m} finish-worker`, any: true },
+  // `339`: builds the worker image from the inputs committed on the default branch (`committedImageInputs`), and
+  // prunes this project's labelled worker images and stopped worker containers. Exact entries: no argument passes.
+  "worker-image": { script: "maestro-worker-runtime.cjs", pinned: (m) => `--project ${m} image`, any: false },
+  "worker-prune": { script: "maestro-worker-runtime.cjs", pinned: (m) => `--project ${m} prune`, any: false },
+  install: { script: "maestro-install.js", pinned: (m) => m, any: true },
+  merge: { script: "maestro-task-status.cjs", pinned: (m) => `--project ${m} merge`, any: false },
+  rebase: { script: "maestro-task-status.cjs", pinned: (m) => `--project ${m} rebase`, any: false },
+  "switch-back": { script: "maestro-task-status.cjs", pinned: (m) => `--project ${m} switch-back`, any: false },
+  uninstall: { script: "maestro-uninstall.js", pinned: (m) => m, any: false }
+};
+var PINNED_COMMANDS_MIN_VERSION = "0.16.118";
+function tooOldForPinnedCommands(version) {
+  if (compareRuntimeVersions(version, PINNED_COMMANDS_MIN_VERSION) !== "older") return null;
+  return `the installed maestro plugin ${version} is older than ${PINNED_COMMANDS_MIN_VERSION}, the first version that runs the commands maestro pins to it; update the plugin with /plugin, then run /reload-plugins`;
+}
+var RETIRED_EXCLUDED = [
+  "node .claude/scripts/maestro-render-orchestrator.cjs",
+  "node .claude/scripts/maestro-render-orchestrator.cjs .",
+  "node .claude/scripts/maestro-task-status.cjs worktree *",
+  "node .claude/scripts/maestro-task-status.cjs worker-worktree *",
+  "node .claude/scripts/maestro-task-status.cjs freeform-check *",
+  "node .claude/scripts/maestro-task-status.cjs merge *",
+  "node .claude/scripts/maestro-agent-forks.cjs update *",
+  "node .claude/scripts/maestro-epic.cjs approve *",
+  "node .claude/scripts/maestro-epic.cjs approval-escalate *",
+  "node .claude/scripts/maestro-epic.cjs approval-check *"
+];
+var OURS_ABSOLUTE = /^node \/\S*\/scripts\/maestro-(?:render-orchestrator\.cjs \S+|task-status\.cjs --project \S+ (?:worktree|worker-worktree|freeform-check|docker-merge) \*|agent-forks\.cjs --project \S+ update \*|report-reconcile\.cjs --project \S+ \*|epic\.cjs --project \S+ (?:approve|approval-escalate|approval-check|finish-worker) \*|worker-runtime\.cjs --project \S+ (?:image|prune)|install\.js \S+ \*)$/;
+function isRetiredExcluded(value) {
+  return typeof value === "string" && RETIRED_EXCLUDED.includes(value);
+}
+function isOursAbsoluteExcluded(value) {
+  return typeof value === "string" && OURS_ABSOLUTE.test(value);
+}
+function shellQuote(s) {
+  return `'${s.replace(/'/g, `'\\''`)}'`;
+}
+function shellWord(s) {
+  return /^[A-Za-z0-9_./@+=:,-]+$/.test(s) ? s : shellQuote(s);
+}
+function realPathOr(p) {
+  try {
+    return import_node_fs12.default.realpathSync(p);
+  } catch {
+    return import_node_path14.default.resolve(p);
+  }
+}
+function readJsonOr(file) {
+  try {
+    const v = JSON.parse(import_node_fs12.default.readFileSync(file, "utf8"));
+    return v && typeof v === "object" && !Array.isArray(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+function expandHome(raw, home) {
+  let e = raw === "~" ? home : raw.startsWith("~/") ? import_node_path14.default.join(home, raw.slice(2)) : raw;
+  if (e.startsWith("//")) e = e.slice(1);
+  return e;
+}
+function under(file, root) {
+  return file === root || file.startsWith(root.endsWith(import_node_path14.default.sep) ? root : `${root}${import_node_path14.default.sep}`);
+}
+function workerWritableRoots(dir, settingsList, env = process.env) {
+  const home = env.HOME || import_node_os3.default.homedir();
+  const roots = [dir, env.TMPDIR || import_node_os3.default.tmpdir(), "/tmp/claude", "/private/tmp/claude"];
+  for (const s of settingsList) {
+    if (!s || typeof s !== "object") continue;
+    const o = s;
+    for (const list of [o.sandbox?.filesystem?.allowWrite, o.permissions?.additionalDirectories]) {
+      if (!Array.isArray(list)) continue;
+      for (const raw of list) {
+        if (typeof raw !== "string" || !raw) continue;
+        let e = import_node_path14.default.resolve(dir, expandHome(raw, home));
+        const glob = e.search(/[*?[{]/);
+        if (glob >= 0) e = import_node_path14.default.dirname(`${e.slice(0, glob)}x`);
+        roots.push(e);
+      }
+    }
+  }
+  return roots.map(realPathOr);
+}
+function managedSettingsIn(dir) {
+  let dropIns = [];
+  try {
+    dropIns = import_node_fs12.default.readdirSync(import_node_path14.default.join(dir, "managed-settings.d")).filter((f) => f.endsWith(".json")).sort().map((f) => import_node_path14.default.join(dir, "managed-settings.d", f));
+  } catch {
+    dropIns = [];
+  }
+  return [import_node_path14.default.join(dir, "managed-settings.json"), ...dropIns].map(readJsonOr);
+}
+var MANAGED_SETTINGS_DIRS = ["/etc/claude-code", "/Library/Application Support/ClaudeCode"];
+function readUserSettingsStates(mainDir, env = process.env) {
+  const sandboxed = isSandboxed(env);
+  const home = env.HOME || import_node_os3.default.homedir();
+  const main = readJsonOr(import_node_path14.default.join(mainDir, ".claude", "settings.local.json"));
+  const allowRead = main?.sandbox?.filesystem?.allowRead;
+  const allowed = (file) => Array.isArray(allowRead) && allowRead.some((raw) => {
+    if (typeof raw !== "string" || !raw) return false;
+    const e = expandHome(raw, home);
+    return import_node_path14.default.isAbsolute(e) && under(file, import_node_path14.default.resolve(e));
+  });
+  return userSettingsFiles(env).map((file) => {
+    let text;
+    try {
+      text = import_node_fs12.default.readFileSync(file, "utf8");
+    } catch (err) {
+      if (!sandboxed) return { file, state: "absent", json: null };
+      const code = err?.code;
+      const missing = code === "ENOENT" || code === "ENOTDIR";
+      return { file, state: missing && allowed(file) ? "absent" : "hidden", json: null };
+    }
+    try {
+      const v = JSON.parse(text);
+      return { file, state: "read", json: v && typeof v === "object" ? v : null };
+    } catch {
+      return { file, state: "absent", json: null };
+    }
+  });
+}
+function installAppliesTo(record, projectDir) {
+  if (record.scope === null || record.scope === "user") return "user";
+  if (record.projectPath === null || !import_node_path14.default.isAbsolute(record.projectPath)) return null;
+  const here = realPathOr(projectDir);
+  const recorded = realPathOr(record.projectPath);
+  if (recorded === here) return "project";
+  if (record.scope !== "project") return null;
+  const checkouts = verifiedCheckouts(recorded);
+  if (!checkouts || checkouts[0].root !== recorded) return null;
+  return checkouts.slice(1).some((c) => c.root === here) ? "main-checkout" : null;
+}
+var APPLIES_RANK = { project: 0, "main-checkout": 1, user: 2 };
+function recordedInstall(projectDir, env) {
+  let install = null;
+  let rank = Number.POSITIVE_INFINITY;
+  for (const e of maestroInstallEntries(userConfigDirs(env).configDir)) {
+    if (e.installPath === null) continue;
+    const applies = installAppliesTo(e, projectDir);
+    if (applies === null || APPLIES_RANK[applies] >= rank) continue;
+    rank = APPLIES_RANK[applies];
+    install = { installPath: e.installPath, version: e.version, scope: e.scope, projectPath: e.projectPath };
+  }
+  return install;
+}
+function sandboxWritableRoots(main, sessions, env = process.env) {
+  const user = readUserSettingsStates(main, env);
+  const hidden = user.filter((f) => f.state === "hidden").map((f) => f.file);
+  if (hidden.length > 0) return { hidden };
+  const userJson = user.map((f) => f.json);
+  const mainLocal = readJsonOr(import_node_path14.default.join(main, ".claude", "settings.local.json"));
+  const managed = MANAGED_SETTINGS_DIRS.flatMap(managedSettingsIn);
+  const uid = typeof process.getuid === "function" ? process.getuid() : null;
+  const roots = uid === null ? [] : [`/tmp/claude-${uid}`, `/private/tmp/claude-${uid}`].map(realPathOr);
+  for (const s of sessions) {
+    const list = [
+      ...userJson,
+      readJsonOr(import_node_path14.default.join(s.dir, ".claude", "settings.json")),
+      s.local !== void 0 ? s.local : readJsonOr(import_node_path14.default.join(s.dir, ".claude", "settings.local.json")),
+      mainLocal,
+      ...managed
+    ];
+    roots.push(...workerWritableRoots(s.dir, list, env), realPathOr(import_node_path14.default.dirname(s.dir)));
+  }
+  return { roots };
+}
+function protectedPluginCopy(projectDir, opts = {}) {
+  const env = opts.env ?? process.env;
+  const install = recordedInstall(projectDir, env);
+  if (!install) {
+    const other = maestroInstallEntries(userConfigDirs(env).configDir).find((e) => e.installPath !== null);
+    if (other)
+      return {
+        why: `the maestro plugin is not installed for this project (installed_plugins.json names only a ${other.scope}-scope install for ${other.projectPath ?? "another project"})`
+      };
+    return { why: "the maestro plugin is not installed on this machine (installed_plugins.json names none)" };
+  }
+  const root = realPathOr(install.installPath);
+  const tooOld = tooOldForPinnedCommands(install.version);
+  if (tooOld) return { why: tooOld, installRoot: root };
+  let st = null;
+  try {
+    st = import_node_fs12.default.lstatSync(import_node_path14.default.join(root, "scripts"));
+  } catch {
+    st = null;
+  }
+  if (!st || !st.isDirectory())
+    return {
+      why: `the installed maestro plugin (${install.version ?? root}) has no scripts folder; update the plugin`,
+      installRoot: root
+    };
+  const main = realPathOr(projectDir);
+  const sessions = [{ dir: main }];
+  if (opts.worktree) sessions.push({ dir: realPathOr(opts.worktree), local: opts.localSettings });
+  const writable = sandboxWritableRoots(main, sessions, env);
+  if ("hidden" in writable) {
+    const { hidden } = writable;
+    return {
+      hidden,
+      installRoot: root,
+      why: `the sandbox hides the user settings file${hidden.length > 1 ? "s" : ""} ${hidden.join(", ")}, so a write grant there that covers ${root} cannot be ruled out`
+    };
+  }
+  const { roots } = writable;
+  const holder = roots.find((r) => under(root, r));
+  if (holder)
+    return {
+      why: `${root} lies inside ${holder}, which the worker can write (or rename into), as can any sandboxed session`,
+      installRoot: root
+    };
+  const inner = roots.find((r) => under(r, root));
+  if (inner)
+    return {
+      why: `${inner}, which the worker can write, lies inside the installed plugin ${root}, as can any sandboxed session`,
+      installRoot: root
+    };
+  return {
+    root,
+    version: install.version,
+    scope: install.scope,
+    projectPath: install.projectPath,
+    script(name) {
+      const file = import_node_path14.default.join(root, "scripts", name);
+      try {
+        const s = import_node_fs12.default.lstatSync(file);
+        return s.isFile() && realPathOr(file) === file ? file : null;
+      } catch {
+        return null;
+      }
+    }
+  };
+}
+function isProtectedCopy(c) {
+  return "root" in c;
+}
+function entryText(copy, id, main) {
+  const shape = ENTRY_SHAPE[id];
+  const file = copy.script(shape.script);
+  if (!file) return null;
+  const pinned = shape.pinned(shellWord(main));
+  return `node ${shellWord(file)} ${pinned}`;
+}
+var ENTRY_WHY = {
+  render: "the orchestrator render writes .claude/skills, which the sandbox refuses",
+  worktree: "creating a task worktree writes git's worktree folders",
+  "worker-worktree": "preparing a worker's worktree writes git's worktree folders and its local settings",
+  "freeform-check": "a freeform run's worktree check reads git's worktree folders",
+  "docker-merge": "a Docker worker's merge (git only) moves the default branch",
+  "agent-forks-update": "updating a forked agent writes .claude/agents",
+  "report-reconcile": "the report reconcile opens the global report store under ~/.claude and writes .claude/reports and maestro.json",
+  approve: "the manager's approval record is written under ~/.config/maestro",
+  "approval-escalate": "the manager's escalation is written under ~/.config/maestro",
+  "approval-check": "the approval check reads the signing key under ~/.config/maestro",
+  "finish-worker": "removing a merged Docker worker's task worktree (git only) writes git's worktree folders",
+  "worker-image": "building the worker image (from committed inputs only) needs the Docker daemon",
+  "worker-prune": "removing this project's superseded worker images and stopped worker containers needs the Docker daemon",
+  install: "a re-install writes .claude/settings.json and .claude/skills"
+};
+function excludedCommands(projectDir, opts = {}) {
+  const copy = protectedPluginCopy(projectDir, { env: opts.env });
+  if (!isProtectedCopy(copy)) return { entries: [], needBang: [...EXCLUDED_IDS], why: copy.why, copy };
+  const main = realPathOr(projectDir);
+  const entries = [];
+  const needBang = [];
+  for (const id of EXCLUDED_IDS) {
+    const text = entryText(copy, id, main);
+    if (!text) {
+      needBang.push(id);
+      continue;
+    }
+    entries.push({ id, value: ENTRY_SHAPE[id].any ? `${text} *` : text, why: ENTRY_WHY[id] });
+  }
+  return {
+    entries,
+    needBang,
+    why: needBang.length ? "the installed plugin lacks some scripts; update it" : null,
+    copy
+  };
+}
+function excludedCommandText(projectDir, id, opts = {}) {
+  const copy = protectedPluginCopy(projectDir, { env: opts.env });
+  if (!isProtectedCopy(copy)) return { text: null, why: copy.why };
+  const main = realPathOr(projectDir);
+  const text = entryText(copy, id, main);
+  if (!text) return { text: null, why: `the installed plugin has no ${ENTRY_SHAPE[id].script}; update it` };
+  if (HOST_ONLY_IDS.includes(id) || USER_RUN_IDS.includes(id))
+    return { text: `! ${text}`, inEffect: false };
+  const value = ENTRY_SHAPE[id].any ? `${text} *` : text;
+  const local = readJsonOr(import_node_path14.default.join(main, ".claude", "settings.local.json"));
+  const list = local?.sandbox?.excludedCommands;
+  const inEffect = Array.isArray(list) && list.includes(value);
+  return { text: inEffect ? text : `! ${text}`, inEffect };
+}
+function unprotectedCommandText(id, projectDir) {
+  const shape = ENTRY_SHAPE[id];
+  const file = import_node_path14.default.join(projectDir, ".claude", "scripts", shape.script);
+  if (id === "install" || id === "uninstall")
+    return `! node \${CLAUDE_PLUGIN_ROOT}/scripts/${shape.script} ${shellWord(projectDir)}`;
+  return `! node ${shellWord(file)} ${shape.pinned(shellWord(projectDir))}`;
+}
+function protectedScriptOr(projectDir, script, fallback, opts = {}) {
+  try {
+    const copy = protectedPluginCopy(projectDir, { env: opts.env });
+    if (!isProtectedCopy(copy)) return { file: fallback, protected: false, why: copy.why };
+    const file = copy.script(script);
+    if (!file) return { file: fallback, protected: false, why: `the installed plugin has no ${script}; update it` };
+    return { file, protected: true, why: null };
+  } catch (err) {
+    return { file: fallback, protected: false, why: `the installed plugin could not be checked: ${String(err)}` };
+  }
+}
+var WORKER_RUNS_ITSELF = ["worktree", "freeform-check"];
+function workerRunsItself(projectDir, id, env) {
+  if (!isContainerWorker(env) || !WORKER_RUNS_ITSELF.includes(id)) return null;
+  const main = realPathOr(projectDir);
+  const file = import_node_path14.default.join(main, ".claude", "scripts", ENTRY_SHAPE[id].script);
+  return `node ${shellWord(file)} ${ENTRY_SHAPE[id].pinned(shellWord(main))}`;
+}
+function protectedCommandFor(projectDir, id, args = "", opts = {}) {
+  return protectedCommandWithWhy(projectDir, id, args, opts).text;
+}
+function protectedCommandWithWhy(projectDir, id, args = "", opts = {}) {
+  let text;
+  let why = null;
+  try {
+    const own = workerRunsItself(projectDir, id, opts.env ?? process.env);
+    if (own !== null) return { text: args ? `${own} ${args}` : own, why: null };
+    const found = excludedCommandText(projectDir, id, opts);
+    if (found.text === null) why = found.why;
+    text = found.text ?? unprotectedCommandText(id, projectDir);
+  } catch (err) {
+    why = `the installed plugin copy could not be read (${err instanceof Error ? err.message : String(err)})`;
+    text = unprotectedCommandText(id, projectDir);
+  }
+  return { text: args ? `${text} ${args}` : text, why };
+}
+function excludedCommandHint(id, args = "") {
+  return `node .claude/scripts/maestro-task-status.cjs excluded ${id}${args ? ` ${args}` : ""}`;
+}
+var SAFE_PROTOCOLS = ["file", "git", "ssh", "http", "https"];
+var GIT_FIXED = [
+  ["core.hooksPath", "/dev/null"],
+  ["core.fsmonitor", "false"],
+  ["core.pager", "cat"],
+  ["core.editor", "true"],
+  ["sequence.editor", "true"],
+  ["core.sshCommand", "false"],
+  ["core.askPass", ""],
+  ["core.alternateRefsCommand", ""],
+  ["credential.helper", ""],
+  ["diff.external", ""],
+  ["gpg.program", "false"],
+  ["commit.gpgSign", "false"],
+  ["tag.gpgSign", "false"],
+  ["merge.verifySignatures", "false"],
+  ["protocol.ext.allow", "never"],
+  // A remote helper (`<name>::<url>`) runs `git-remote-<name>` from PATH, which can hold a folder the session
+  // writes: only git's own transports are allowed (`programOverrides` turns a repo's protocol.<name>.allow off).
+  ["protocol.allow", "never"],
+  ...SAFE_PROTOCOLS.map((p) => [`protocol.${p}.allow`, "always"]),
+  ["uploadpack.packObjectsHook", ""],
+  ["interactive.diffFilter", ""]
+];
+function driverOverrides(configNames) {
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const key of configNames) {
+    const m = /^(filter|merge|diff)\.(.+)\.([^.]+)$/i.exec(key.trim());
+    if (!m) continue;
+    const kind = m[1].toLowerCase();
+    const name = m[2];
+    const id = `${kind}.${name}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    if (kind === "filter")
+      out.push([`${id}.clean`, ""], [`${id}.smudge`, ""], [`${id}.process`, ""], [`${id}.required`, "false"]);
+    else if (kind === "merge") out.push([`${id}.driver`, "false"]);
+    else out.push([`${id}.textconv`, ""], [`${id}.command`, ""]);
+  }
+  return out;
+}
+var PROGRAM_SEGMENT = /^(?:[a-z0-9]*(?:helper|command|cmd|program)|driver|textconv|clean|smudge|process)$/i;
+var FIRST_WINS = /^remote\..+\.(?:uploadpack|receivepack|vcs)$/i;
+function programOverrides(configNames) {
+  const pairs = driverOverrides(configNames);
+  const seen = new Set(pairs.map(([k]) => k.toLowerCase()));
+  const add = (k, v) => {
+    if (seen.has(k.toLowerCase())) return;
+    seen.add(k.toLowerCase());
+    pairs.push([k, v]);
+  };
+  for (const raw of configNames) {
+    const key = raw.trim();
+    if (!key) continue;
+    if (FIRST_WINS.test(key)) return { pairs, refused: key };
+    const last = key.slice(key.lastIndexOf(".") + 1);
+    const lower = key.toLowerCase();
+    if (lower.startsWith("alias.")) add(key, "");
+    else if (lower.startsWith("pager.")) add(key, "false");
+    else if (/^protocol\.[^.]+\.allow$/.test(lower)) {
+      if (!SAFE_PROTOCOLS.includes(lower.split(".")[1])) add(key, "never");
+    } else if (PROGRAM_SEGMENT.test(last)) add(key, /^(?:driver|[a-z0-9]*program)$/i.test(last) ? "false" : "");
+  }
+  return { pairs, refused: null };
+}
+function safeGitEnv(env, pairs) {
+  const out = {};
+  for (const [k, v] of Object.entries(env)) if (!/^GIT_/i.test(k)) out[k] = v;
+  out.GIT_PROXY_COMMAND = "";
+  out.GIT_CONFIG_COUNT = String(pairs.length);
+  pairs.forEach(([k, v], i) => {
+    out[`GIT_CONFIG_KEY_${i}`] = k;
+    out[`GIT_CONFIG_VALUE_${i}`] = v;
+  });
+  out.GIT_TERMINAL_PROMPT = "0";
+  return out;
+}
+var NO_REPOSITORY = "/dev/null/no-repository";
+function verifiedCheckouts(main) {
+  let top = null;
+  for (let d = realPathOr(main); ; d = import_node_path14.default.dirname(d)) {
+    let st = null;
+    try {
+      st = import_node_fs12.default.lstatSync(import_node_path14.default.join(d, ".git"));
+    } catch {
+      st = null;
+    }
+    if (st) {
+      if (!st.isDirectory()) return null;
+      top = d;
+      break;
+    }
+    if (import_node_path14.default.dirname(d) === d) return null;
+  }
+  const common = import_node_path14.default.join(top, ".git");
+  if (import_node_fs12.default.existsSync(import_node_path14.default.join(common, "commondir"))) return null;
+  const realCommon = realPathOr(common);
+  const out = [{ root: top, gitDir: common }];
+  let admins = [];
+  try {
+    admins = import_node_fs12.default.readdirSync(import_node_path14.default.join(common, "worktrees"));
+  } catch {
+    admins = [];
+  }
+  for (const name of admins) {
+    const admin = import_node_path14.default.join(common, "worktrees", name);
+    try {
+      if (!import_node_fs12.default.lstatSync(admin).isDirectory()) continue;
+    } catch {
+      continue;
+    }
+    let commondir = "";
+    try {
+      commondir = import_node_fs12.default.readFileSync(import_node_path14.default.join(admin, "commondir"), "utf8").trim();
+    } catch {
+      continue;
+    }
+    if (!commondir || realPathOr(import_node_path14.default.resolve(admin, commondir)) !== realCommon) continue;
+    let pointer = "";
+    try {
+      pointer = import_node_fs12.default.readFileSync(import_node_path14.default.join(admin, "gitdir"), "utf8").trim();
+    } catch {
+      continue;
+    }
+    if (!import_node_path14.default.isAbsolute(pointer) || import_node_path14.default.basename(pointer) !== ".git") continue;
+    const dotGit = import_node_path14.default.join(import_node_path14.default.dirname(pointer), ".git");
+    try {
+      if (!import_node_fs12.default.lstatSync(dotGit).isFile()) continue;
+      const m = /^gitdir:\s*(.+?)\s*$/m.exec(import_node_fs12.default.readFileSync(dotGit, "utf8"));
+      if (!m || realPathOr(import_node_path14.default.resolve(import_node_path14.default.dirname(dotGit), m[1])) !== realPathOr(admin)) continue;
+    } catch {
+      continue;
+    }
+    out.push({ root: realPathOr(import_node_path14.default.dirname(pointer)), gitDir: admin });
+  }
+  const nested = (c) => out.some((o) => o !== c && under(o.root, c.root)) || under(top, c.root);
+  return [out[0], ...out.slice(1).filter((c) => !nested(c))];
+}
+function checkoutHolding(checkouts, dir) {
+  const real = realPathOr(dir);
+  let hit = null;
+  for (const c of checkouts) if (under(real, c.root) && (!hit || c.root.length > hit.root.length)) hit = c;
+  return hit;
+}
+function gitActsFrom(args, cwd) {
+  let dir = import_node_path14.default.resolve(cwd);
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "-C" && typeof args[i + 1] === "string") {
+      dir = import_node_path14.default.resolve(dir, args[i + 1]);
+      i++;
+    } else if (a === "-c" || a === "--exec-path" || a === "--namespace" || a === "--config-env") i++;
+    else if (!a.startsWith("-")) break;
+  }
+  return dir;
+}
+var SAFE_CLI_CONFIG = /^(?:diff\.relative=(?:true|false)|core\.hooksPath=\/dev\/null|core\.fsmonitor=false|core\.editor=true)$/;
+var SAFE_GIT_FLAGS = /* @__PURE__ */ new Set(["--no-pager", "--no-optional-locks", "--literal-pathspecs"]);
+var GIT_COMMANDS = /* @__PURE__ */ new Set([
+  "add",
+  "apply",
+  "blame",
+  "branch",
+  "cat-file",
+  "check-attr",
+  "check-ignore",
+  "check-ref-format",
+  "checkout",
+  "checkout-index",
+  "cherry",
+  "cherry-pick",
+  "clean",
+  "clone",
+  "commit",
+  "commit-tree",
+  "config",
+  "count-objects",
+  "describe",
+  "diff",
+  "diff-files",
+  "diff-index",
+  "diff-tree",
+  "fetch",
+  "for-each-ref",
+  "format-patch",
+  "fsck",
+  "gc",
+  "grep",
+  "hash-object",
+  "init",
+  "log",
+  "ls-files",
+  "ls-remote",
+  "ls-tree",
+  "merge",
+  "merge-base",
+  "merge-file",
+  "merge-tree",
+  "mktree",
+  "mv",
+  "name-rev",
+  "notes",
+  "prune",
+  "pull",
+  "push",
+  "read-tree",
+  "rebase",
+  "reflog",
+  "remote",
+  "repack",
+  "replace",
+  "rerere",
+  "reset",
+  "restore",
+  "rev-list",
+  "rev-parse",
+  "revert",
+  "rm",
+  "shortlog",
+  "show",
+  "show-ref",
+  "sparse-checkout",
+  "stash",
+  "status",
+  "stripspace",
+  "switch",
+  "symbolic-ref",
+  "tag",
+  "update-index",
+  "update-ref",
+  "var",
+  "verify-commit",
+  "version",
+  "worktree",
+  "write-tree"
+]);
+function gitGlobalOptions(args, cwd) {
+  let gitDir = null;
+  let workTree = null;
+  let command = null;
+  const no = (refused) => ({ refused, location: null });
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (!a.startsWith("-")) {
+      command = a;
+      break;
+    }
+    const v = args[i + 1];
+    if (a === "-C") {
+      if (typeof v !== "string") return no(a);
+      i++;
+    } else if (a === "-c") {
+      if (typeof v !== "string" || !SAFE_CLI_CONFIG.test(v)) return no(`-c ${v ?? ""}`.trim());
+      i++;
+    } else if (SAFE_GIT_FLAGS.has(a)) continue;
+    else if (/^--(?:git-dir|work-tree)=./.test(a)) {
+      if (a.startsWith("--git-dir=")) gitDir = a.slice("--git-dir=".length);
+      else workTree = a.slice("--work-tree=".length);
+    } else if ((a === "--git-dir" || a === "--work-tree") && typeof v === "string") {
+      if (a === "--git-dir") gitDir = v;
+      else workTree = v;
+      i++;
+    } else return no(a);
+  }
+  if (gitDir === null !== (workTree === null)) return no(gitDir !== null ? "--git-dir" : "--work-tree");
+  const from = gitActsFrom(args, cwd);
+  return {
+    refused: null,
+    command,
+    location: gitDir !== null && workTree !== null ? { gitDir: import_node_path14.default.resolve(from, gitDir), workTree: import_node_path14.default.resolve(from, workTree) } : null
+  };
+}
+function gitOptionRefusal(option) {
+  return {
+    kind: "refuse",
+    why: `git with \`${option}\` is not run: a pinned run allows only -C, --no-pager, --no-optional-locks, --literal-pathspecs and its own -c settings before the subcommand (config on git's command line would override the settings that keep git from running programs)`
+  };
+}
+function gitCommandRefusal(command) {
+  if (command && GIT_COMMANDS.has(command)) return null;
+  return {
+    kind: "refuse",
+    why: command ? `git \`${command}\` is not run: a pinned run runs only git's own built-in commands it lists, never an alias or an external git command` : "git without a command is not run in a pinned run"
+  };
+}
+function gitArgsPlan(args, dir) {
+  const opts = gitGlobalOptions(args, dir);
+  if (opts.refused !== null) return gitOptionRefusal(opts.refused);
+  const cmd = gitCommandRefusal(opts.command);
+  if (cmd) return cmd;
+  const acts = gitActsFrom(args, dir);
+  return opts.location ? { kind: "pin", dir: acts, location: opts.location } : { kind: "pin", dir: acts };
+}
+function configPairs(env) {
+  const n = Number(env.GIT_CONFIG_COUNT) || 0;
+  const out = [];
+  for (let i = 0; i < n; i++) out.push([env[`GIT_CONFIG_KEY_${i}`] ?? "", env[`GIT_CONFIG_VALUE_${i}`] ?? ""]);
+  return out;
+}
+function appendHardening(env, hardened) {
+  const want = configPairs(hardened);
+  const have = configPairs(env);
+  if (want.every(([k, v], i) => have[i]?.[0] === k && have[i]?.[1] === v)) return;
+  want.forEach(([k, v], i) => {
+    env[`GIT_CONFIG_KEY_${have.length + i}`] = k;
+    env[`GIT_CONFIG_VALUE_${have.length + i}`] = v;
+  });
+  env.GIT_CONFIG_COUNT = String(have.length + want.length);
+  env.GIT_TERMINAL_PROMPT = "0";
+}
+var CALLER_GIT_KEPT = /^GIT_(?:INDEX_FILE|(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL|DATE)|TERMINAL_PROMPT|OPTIONAL_LOCKS|REFLOG_ACTION|MERGE_AUTOEDIT)$/;
+function pinnedGitEnv(checkouts, dir, env, hardened, git, scratch) {
+  const out = {};
+  for (const [k, v] of Object.entries(env)) if (!/^GIT_/i.test(k) || CALLER_GIT_KEPT.test(k)) out[k] = v;
+  const hit = checkoutHolding(checkouts, dir);
+  const listed = hit && git ? hardenedGitConfig(hit, hardened, git) : { env: hardened };
+  if (listed?.refused !== void 0) throw new PinnedRefusal(listed.refused);
+  const own = listed?.env ?? null;
+  appendHardening(out, own ?? hardened);
+  out.GIT_PROXY_COMMAND = "";
+  if (hit && own) {
+    out.GIT_DIR = hit.gitDir;
+    out.GIT_WORK_TREE = hit.root;
+    if (scratch !== void 0) {
+      const why = scratchObjectsRefusal(scratch, checkouts, process.env);
+      if (why) throw new PinnedRefusal(why);
+      out.GIT_OBJECT_DIRECTORY = scratch;
+      out.GIT_ALTERNATE_OBJECT_DIRECTORIES = import_node_path14.default.join(checkouts[0].gitDir, "objects");
+    }
+  } else out.GIT_DIR = NO_REPOSITORY;
+  return out;
+}
+var SCRATCH_OBJECTS = /* @__PURE__ */ Symbol.for("maestro.pinned-run.scratch-objects");
+function sessionWritableRoots(checkouts, env) {
+  const main = checkouts[0]?.root;
+  if (!main) return null;
+  const writable = sandboxWritableRoots(
+    main,
+    checkouts.map((c) => ({ dir: c.root })),
+    env
+  );
+  return "hidden" in writable ? null : writable.roots;
+}
+function writableHolder(real, checkouts, env) {
+  const roots = sessionWritableRoots(checkouts, env);
+  if (!roots) return "the sandbox hides a user settings file, so a write grant over it cannot be ruled out";
+  const holder = roots.find((r) => under(real, r));
+  return holder ? `it is inside ${holder}, which a sandboxed session can write` : null;
+}
+function scratchObjectsRefusal(dir, checkouts, env) {
+  const bad = `git is not run with ${dir} as its object folder`;
+  if (!import_node_path14.default.isAbsolute(dir)) return `${bad}: not an absolute path`;
+  let st;
+  try {
+    st = import_node_fs12.default.lstatSync(dir);
+  } catch {
+    return `${bad}: it does not exist`;
+  }
+  if (!st.isDirectory()) return `${bad}: not a folder (a link is refused)`;
+  if (typeof process.getuid === "function" && st.uid !== process.getuid()) return `${bad}: another user owns it`;
+  if ((st.mode & 511) !== 448) return `${bad}: its mode is not 0700`;
+  const real = realPathOr(dir);
+  for (const c of checkouts)
+    if (under(real, realPathOr(c.root)) || under(real, realPathOr(c.gitDir)))
+      return `${bad}: it is inside the checkout ${c.root}`;
+  const held = writableHolder(real, checkouts, env);
+  return held ? `${bad}: ${held}` : null;
+}
+function pinnedToolCheck(projectDir, names, env, cwd, execPath) {
+  const checkouts = verifiedCheckouts(realPathOr(projectDir));
+  if (!checkouts) return { refused: `${projectDir} is not a main checkout` };
+  const roots = sessionWritableRoots(checkouts, env);
+  if (!roots)
+    return {
+      refused: "the sandbox hides a user settings file, so the programs found through PATH cannot be proven outside every folder a session can write"
+    };
+  const holder = (p) => roots.find((r) => under(realPathOr(p), r)) ?? null;
+  const entries = (env.PATH ?? "").split(import_node_path14.default.delimiter);
+  const held = [];
+  const check = (what, file) => {
+    const h = holder(file);
+    if (h)
+      held.push(`${what} resolves to ${file} (${realPathOr(file)}), inside ${h}, which a sandboxed session can write`);
+  };
+  for (const name of names) {
+    for (const e of entries) {
+      const file = import_node_path14.default.resolve(cwd, e || ".", name);
+      try {
+        import_node_fs12.default.accessSync(file, import_node_fs12.default.constants.X_OK);
+        if (!import_node_fs12.default.statSync(file).isFile()) continue;
+      } catch {
+        continue;
+      }
+      check(name, file);
+      break;
+    }
+  }
+  if (execPath) check("node (the running process)", execPath);
+  if (held.length) return { refused: held.join("; ") };
+  return { path: entries.filter((e) => e && import_node_path14.default.isAbsolute(e) && !holder(e)).join(import_node_path14.default.delimiter) };
+}
+function untrustedLinkOn(p) {
+  const abs = import_node_path14.default.resolve(p);
+  const parts = abs.split(import_node_path14.default.sep).filter(Boolean);
+  let cur = import_node_path14.default.parse(abs).root;
+  for (let i = 0; i < parts.length; i++) {
+    cur = import_node_path14.default.join(cur, parts[i]);
+    let st;
+    try {
+      st = import_node_fs12.default.lstatSync(cur);
+    } catch {
+      return `${cur} does not exist`;
+    }
+    if (!st.isSymbolicLink()) continue;
+    if (i === parts.length - 1) return `${cur} is a link`;
+    let parent;
+    try {
+      parent = import_node_fs12.default.statSync(import_node_path14.default.dirname(cur));
+    } catch {
+      return `the folder holding ${cur} cannot be read`;
+    }
+    if (st.uid !== 0 || parent.uid !== 0 || (parent.mode & 18) !== 0)
+      return `${cur} is a link that root alone did not place`;
+  }
+  return null;
+}
+var GETCONF = "/usr/bin/getconf";
+function rootOwnedProgramRefusal(file) {
+  try {
+    const st = import_node_fs12.default.lstatSync(file);
+    const dir = import_node_fs12.default.lstatSync(import_node_path14.default.dirname(file));
+    if (!st.isFile() || st.uid !== 0 || (st.mode & 18) !== 0)
+      return `${file} is not a regular file only root can write`;
+    if (!dir.isDirectory() || dir.uid !== 0 || (dir.mode & 18) !== 0)
+      return `${import_node_path14.default.dirname(file)} is not a folder only root can write`;
+  } catch {
+    return `${file} cannot be read`;
+  }
+  return null;
+}
+function darwinScratchParents(run) {
+  if (process.platform !== "darwin" || rootOwnedProgramRefusal(GETCONF)) return [];
+  return ["DARWIN_USER_TEMP_DIR", "DARWIN_USER_CACHE_DIR"].map((k) => run(GETCONF, [k])?.trim() ?? "").filter((d) => import_node_path14.default.isAbsolute(d));
+}
+function makeScratchObjects(checkouts, env, darwin, prefix = "maestro-plan-") {
+  const uid = typeof process.getuid === "function" ? process.getuid() : null;
+  const candidates = [
+    ...Array.isArray(darwin) ? darwin : [darwin],
+    env.XDG_RUNTIME_DIR,
+    uid === null ? null : `/run/user/${uid}`
+  ].filter((c) => typeof c === "string" && import_node_path14.default.isAbsolute(c));
+  const why = [];
+  for (const c of candidates) {
+    const link = untrustedLinkOn(c);
+    if (link) {
+      if (!/does not exist$/.test(link)) why.push(`${c} is not a folder only this user can write (${link})`);
+      continue;
+    }
+    const real = realPathOr(c);
+    let st;
+    try {
+      st = import_node_fs12.default.lstatSync(real);
+    } catch {
+      continue;
+    }
+    if (!st.isDirectory() || uid !== null && st.uid !== uid || (st.mode & 18) !== 0) {
+      why.push(`${c} is not a folder only this user can write`);
+      continue;
+    }
+    const held = writableHolder(real, checkouts, env);
+    if (held) {
+      why.push(`${c}: ${held}`);
+      continue;
+    }
+    let dir;
+    try {
+      dir = import_node_fs12.default.mkdtempSync(import_node_path14.default.join(real, prefix));
+    } catch (err) {
+      why.push(`${c}: ${err.message}`);
+      continue;
+    }
+    const refused = scratchObjectsRefusal(dir, checkouts, env);
+    if (!refused) return { dir };
+    import_node_fs12.default.rmSync(dir, { recursive: true, force: true });
+    why.push(refused);
+  }
+  return {
+    refused: `no folder outside the sandbox's writable folders was found for its scratch objects${why.length ? ` (${why.join("; ")})` : ""}`
+  };
+}
+function hardenedGitEnvFor(checkout, env, git) {
+  const r = hardenedGitConfig(checkout, env, git);
+  return r?.env ?? null;
+}
+function hardenedGitConfig(checkout, env, git) {
+  const base = safeGitEnv(env, GIT_FIXED);
+  const located = { ...base, GIT_DIR: checkout.gitDir, GIT_WORK_TREE: checkout.root };
+  const names = git(["config", "--name-only", "--list"], checkout.root, located);
+  if (names === null) return null;
+  const { pairs, refused } = programOverrides(names.split("\n"));
+  if (refused)
+    return {
+      refused: `git is not run in ${checkout.root}: its config sets ${refused}, which runs a program and which git reads first-wins, so it cannot be turned off`
+    };
+  return { env: safeGitEnv(env, [...GIT_FIXED, ...pairs]) };
+}
+function hardenExcludedRun(argv, env, cwd, git) {
+  if (argv[0] !== "--project") return { pinned: false };
+  const raw = argv[1];
+  const rest = argv.slice(2);
+  if (typeof raw !== "string" || !import_node_path14.default.isAbsolute(raw))
+    return { pinned: true, refused: "--project needs an absolute folder" };
+  if (rest.includes("--project")) return { pinned: true, refused: "--project may be given once, first" };
+  const main = realPathOr(raw);
+  const found = verifiedCheckouts(main);
+  if (!found)
+    return {
+      pinned: true,
+      refused: `${main} has no git folder of its own (a .git that is a real folder, at it or above it), so it is not a main checkout`
+    };
+  const checkouts = () => verifiedCheckouts(main) ?? [];
+  const mainCheckout = found[0];
+  const held = checkoutHolding(found, env.CLAUDE_PROJECT_DIR || cwd || main);
+  const inWorktree = held && held !== mainCheckout ? held : null;
+  const checkout = inWorktree ? inWorktree.root : main;
+  const listed = hardenedGitConfig(inWorktree ?? mainCheckout, env, git);
+  if (!listed)
+    return {
+      pinned: true,
+      refused: `git could not list the config of ${checkout}, so its drivers cannot be turned off`
+    };
+  if (listed.refused !== void 0) return { pinned: true, refused: listed.refused };
+  const outEnv = listed.env;
+  outEnv.CLAUDE_PROJECT_DIR = checkout;
+  return { pinned: true, argv: rest, main, checkout, env: outEnv, checkouts };
+}
+var PINNED_GIT_VAR = "MAESTRO_PINNED_GIT";
+function isGitFile(file) {
+  return typeof file === "string" && /^git(?:\.exe|\.cmd)?$/i.test(import_node_path14.default.basename(file));
+}
+var PinnedRefusal = class extends Error {
+  constructor(why) {
+    super(`Maestro (pinned run): ${why}`);
+    this.name = "PinnedRefusal";
+  }
+};
+function wantsText(opts) {
+  const enc = opts && typeof opts === "object" ? opts.encoding : void 0;
+  return typeof enc === "string" && enc !== "buffer";
+}
+function refusedSpawnSync(err, opts) {
+  const text = wantsText(opts);
+  const out = text ? "" : Buffer.alloc(0);
+  const msg = `${err.message}
+`;
+  const errOut = text ? msg : Buffer.from(msg);
+  return { pid: 0, output: [null, out, errOut], stdout: out, stderr: errOut, status: 1, signal: null, error: err };
+}
+function pinGitSpawns(cp, run, cwd, live = process.env) {
+  const token = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  live[PINNED_GIT_VAR] = token;
+  const active = () => live[PINNED_GIT_VAR] === token;
+  const list = gitRunner(cp.execFileSync);
+  const envFor = (dir, env, scratch) => pinnedGitEnv(
+    run.checkouts(),
+    dir,
+    env ?? process.env,
+    run.env,
+    list,
+    typeof scratch === "string" ? scratch : void 0
+  );
+  const orig = { ...cp };
+  const failedChild = (name, err, opts, cb) => {
+    const script = `process.stderr.write(${JSON.stringify(`${err.message}
+`)});process.exit(1)`;
+    const o = opts && typeof opts === "object" ? opts : {};
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
+    if (name === "spawn") return orig.spawn(process.execPath, ["-e", script], { stdio: o.stdio, env });
+    const keep = { env, ...o.encoding !== void 0 ? { encoding: o.encoding } : {} };
+    return typeof cb === "function" ? orig.execFile(process.execPath, ["-e", script], keep, cb) : orig.execFile(process.execPath, ["-e", script], keep);
+  };
+  const refused = (name, err, opts, cb) => {
+    if (!(err instanceof PinnedRefusal) || name === "execFileSync" || name === "execSync") throw err;
+    if (name === "spawnSync") return refusedSpawnSync(err, opts);
+    return failedChild(name, err, opts, cb);
+  };
+  const apply = (plan, opts) => {
+    if (plan.kind === "refuse") throw new PinnedRefusal(plan.why);
+    if (plan.kind === "pass") return null;
+    let dir = plan.dir;
+    if (plan.location) {
+      const { gitDir, workTree } = plan.location;
+      const hit = run.checkouts().find((c) => realPathOr(c.gitDir) === realPathOr(gitDir) && realPathOr(c.root) === realPathOr(workTree));
+      if (!hit)
+        throw new PinnedRefusal(
+          `git with --git-dir=${gitDir} --work-tree=${workTree} is not run: that pair is not a checkout this run verified`
+        );
+      dir = hit.root;
+    }
+    return { ...opts ?? {}, env: envFor(dir, opts?.env, opts?.[SCRATCH_OBJECTS]) };
+  };
+  for (const name of ["execFileSync", "spawnSync", "execFile", "spawn"]) {
+    const original = orig[name];
+    cp[name] = (...a) => {
+      if (!active() || typeof a[0] !== "string") return original(...a);
+      const hasArgs = Array.isArray(a[1]);
+      const args = hasArgs ? a[1].map(String) : [];
+      const at = hasArgs ? 2 : 1;
+      const raw = a[at];
+      const opts = raw && typeof raw === "object" ? raw : null;
+      const base = opts?.cwd ? import_node_path14.default.resolve(cwd(), opts.cwd) : cwd();
+      let next;
+      try {
+        next = apply(planGitSpawn(a[0], args, !!opts?.shell, base), opts);
+      } catch (err) {
+        return refused(
+          name,
+          err,
+          opts,
+          a.find((x) => typeof x === "function")
+        );
+      }
+      if (!next) return original(...a);
+      return original(a[0], hasArgs ? a[1] : [], next, ...a.slice(opts ? at + 1 : at));
+    };
+  }
+  for (const name of ["execSync", "exec"]) {
+    const original = orig[name];
+    cp[name] = (...a) => {
+      if (!active() || typeof a[0] !== "string") return original(...a);
+      const opts = a[1] && typeof a[1] === "object" ? a[1] : null;
+      const base = opts?.cwd ? import_node_path14.default.resolve(cwd(), opts.cwd) : cwd();
+      let next;
+      try {
+        next = apply(shellGitPlan(a[0], base), opts);
+      } catch (err) {
+        return refused(
+          name,
+          err,
+          opts,
+          a.find((x) => typeof x === "function")
+        );
+      }
+      if (!next) return original(...a);
+      return original(a[0], next, ...a.slice(opts ? 2 : 1));
+    };
+  }
+}
+var PASS = { kind: "pass" };
+var GIT_WORD = /(?:^|[\s;&|(){}`'"=/\\])git(?:\.exe|\.cmd)?(?=$|[\s;&|(){}`'"])/i;
+function decodeAnsiC(body) {
+  return body.replace(
+    /\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|[\s\S])/g,
+    (_e, c) => {
+      if (/^[xuU]./.test(c)) return String.fromCodePoint(parseInt(c.slice(1), 16));
+      if (/^[0-7]+$/.test(c)) return String.fromCharCode(parseInt(c, 8));
+      return { n: "\n", t: "	", r: "\r", a: "\x07", b: "\b", e: "\x1B", f: "\f", v: "\v" }[c] ?? c;
+    }
+  );
+}
+function parseShell(cmd) {
+  const commands = [];
+  const seps = [];
+  let words = [];
+  let w = null;
+  let raw = "";
+  let redirectNext = false;
+  const start = () => w ??= { text: "", dynamic: false, tail: "", assign: false };
+  const lit = (t) => {
+    start();
+    w.text += t;
+    w.tail += t;
+  };
+  const dyn = (t) => {
+    start();
+    w.text += t;
+    w.dynamic = true;
+    w.tail = "";
+  };
+  const endWord = () => {
+    if (w) {
+      w.assign = /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/.test(raw);
+      if (redirectNext) redirectNext = false;
+      else words.push(w);
+    }
+    w = null;
+    raw = "";
+  };
+  const endCommand = (sep) => {
+    endWord();
+    if (words.length) commands.push(words);
+    words = [];
+    seps.push(sep);
+  };
+  for (let i = 0; i < cmd.length; i++) {
+    const c = cmd[i];
+    const next = cmd[i + 1];
+    if (c === " " || c === "	") endWord();
+    else if (c === "\n" || c === ";" || c === "&" || c === "|" || c === "(" || c === ")") {
+      if ((c === "&" || c === "|" || c === ";") && next === c) {
+        endCommand(c + c);
+        i++;
+      } else endCommand(c);
+    } else if (c === "<" || c === ">") {
+      if (c === "<" && next === "<") return { refuse: "a here-document" };
+      if (next === "(") return { refuse: "process substitution" };
+      const fd = w;
+      if (fd && !fd.dynamic && /^\d+$/.test(raw) && raw === fd.text) {
+        w = null;
+        raw = "";
+      } else endWord();
+      while (cmd[i + 1] === ">" || cmd[i + 1] === "&" || cmd[i + 1] === "|") i++;
+      redirectNext = true;
+    } else if (c === "#" && !w) {
+      const nl = cmd.indexOf("\n", i);
+      i = nl < 0 ? cmd.length : nl - 1;
+    } else if (c === "'") {
+      const j = cmd.indexOf("'", i + 1);
+      if (j < 0) return { refuse: "an unterminated quote" };
+      raw += cmd.slice(i, j + 1);
+      lit(cmd.slice(i + 1, j));
+      i = j;
+    } else if (c === "$" && next === "'") {
+      let j = i + 2;
+      while (j < cmd.length && cmd[j] !== "'") j += cmd[j] === "\\" ? 2 : 1;
+      if (j >= cmd.length) return { refuse: "an unterminated quote" };
+      raw += cmd.slice(i, j + 1);
+      lit(decodeAnsiC(cmd.slice(i + 2, j)));
+      i = j;
+    } else if (c === '"' || c === "$" && next === '"') {
+      let j = c === "$" ? i + 2 : i + 1;
+      let body = "";
+      let isDyn = false;
+      for (; j < cmd.length && cmd[j] !== '"'; j++) {
+        const d = cmd[j];
+        if (d === "\\" && j + 1 < cmd.length) {
+          const e = cmd[j + 1];
+          if (e === "\n") j++;
+          else if ('$`"\\'.includes(e)) {
+            body += e;
+            j++;
+          } else body += d;
+        } else if (d === "`" || d === "$" && cmd[j + 1] === "(") return { refuse: "command substitution" };
+        else if (d === "$" && /[A-Za-z0-9_{@*#?!$-]/.test(cmd[j + 1] ?? "")) {
+          isDyn = true;
+          body += d;
+        } else body += d;
+      }
+      if (j >= cmd.length) return { refuse: "an unterminated quote" };
+      raw += cmd.slice(i, j + 1);
+      if (isDyn) dyn(body);
+      else lit(body);
+      i = j;
+    } else if (c === "\\") {
+      if (next === "\n") i++;
+      else if (next !== void 0) {
+        raw += c + next;
+        lit(next);
+        i++;
+      }
+    } else if (c === "`" || c === "$" && next === "(") return { refuse: "command substitution" };
+    else if (c === "$" && next !== void 0 && /[A-Za-z0-9_{@*#?!$-]/.test(next)) {
+      let j = i + 1;
+      if (next === "{") {
+        const k = cmd.indexOf("}", j);
+        if (k < 0) return { refuse: "an unterminated ${" };
+        j = k;
+      } else if (/[A-Za-z_]/.test(next)) while (/[A-Za-z0-9_]/.test(cmd[j + 1] ?? "")) j++;
+      raw += cmd.slice(i, j + 1);
+      dyn(cmd.slice(i, j + 1));
+      i = j;
+    } else if ("*?[".includes(c) || c === "~" && !w || (c === "{" || c === "}") && (w || /[^\s;&|()<>]/.test(next ?? " "))) {
+      raw += c;
+      dyn(c);
+    } else {
+      raw += c;
+      lit(c);
+    }
+  }
+  endCommand("");
+  if (redirectNext) return { refuse: "a redirection without a target" };
+  return { commands, seps };
+}
+var SH_RESERVED = /* @__PURE__ */ new Set([
+  "if",
+  "then",
+  "else",
+  "elif",
+  "fi",
+  "do",
+  "done",
+  "while",
+  "until",
+  "!",
+  "{",
+  "}",
+  "time"
+]);
+var GIT_SPAWN_RUNNERS = /* @__PURE__ */ new Set([...WRAPPER_NAMES, ...SHELL_NAMES]);
+function shRefusal(why) {
+  return { kind: "refuse", why: `a shell command with ${why} is not run in a pinned run` };
+}
+function argvWords(file, args) {
+  return [file, ...args].map((text) => ({ text, dynamic: false, tail: text, assign: false }));
+}
+function wrapJudges(depth) {
+  const wrap = (read) => "kind" in read ? { inner: read } : { git: read.git };
+  return {
+    text: (text) => wrap(shellGitCommands(text, depth + 1)),
+    command: (text, after) => {
+      const parse2 = parseShell(text);
+      if ("refuse" in parse2) return { inner: shRefusal(parse2.refuse) };
+      if (parse2.commands.length !== 1) return { inner: shRefusal("`env -S` text that is not one command") };
+      return wrap(commandGit([...parse2.commands[0], ...after], depth + 1));
+    }
+  };
+}
+function commandGit(words, depth) {
+  if (depth > 4) return shRefusal("shells nested too deep");
+  let i = 0;
+  while (i < words.length && !words[i].dynamic && SH_RESERVED.has(words[i].text)) {
+    if (words[i].text === "time")
+      while (words[i + 1] && !words[i + 1].dynamic && /^(?:-p|--)$/.test(words[i + 1].text)) i++;
+    i++;
+  }
+  if (i >= words.length) return { git: [] };
+  const head = words[i];
+  if (!head.dynamic && /^(?:for|select|case|in|esac)$/.test(head.text)) return { git: [] };
+  if (words.some((x) => x.assign)) return shRefusal("a variable assignment");
+  let name;
+  if (head.dynamic) {
+    if (!head.tail.includes("/") || !import_node_path14.default.basename(head.tail)) return shRefusal("a command name built at run time");
+    name = import_node_path14.default.basename(head.tail);
+  } else name = import_node_path14.default.basename(head.text);
+  while (name === BUSYBOX && i + 1 < words.length && !words[i + 1].text.startsWith("-")) {
+    i++;
+    if (words[i].dynamic) return shRefusal("a `busybox` applet built at run time");
+    name = import_node_path14.default.basename(words[i].text);
+  }
+  if (SH_SETTERS.has(name)) return shRefusal(`\`${name}\``);
+  if (name === "printf" && words.some((x) => !x.dynamic && /^-[a-zA-Z]*v/.test(x.text)))
+    return shRefusal("`printf -v`");
+  const rest = words.slice(i + 1);
+  if (/^git(?:\.exe|\.cmd)?$/i.test(name)) {
+    if (rest.some((x) => x.dynamic)) return shRefusal("an expansion in git's words");
+    const args = rest.map((x) => x.text);
+    const opts = gitGlobalOptions(args, "/");
+    if (opts.refused !== null) return gitOptionRefusal(opts.refused);
+    if (opts.location) return gitOptionRefusal("--git-dir");
+    const refusedCommand = gitCommandRefusal(opts.command);
+    if (refusedCommand) return refusedCommand;
+    return { git: [args] };
+  }
+  if (isShellProgram(name)) {
+    const c = rest.findIndex((x) => !x.dynamic && /^-[a-zA-Z]*c[a-zA-Z]*$/.test(x.text));
+    if (c < 0) {
+      if (!rest.some((x) => !x.text.startsWith("-"))) return shRefusal(`\`${name}\` reading its script from stdin`);
+      if (rest.some((x) => x.dynamic)) return shRefusal(`\`${name}\` with an expansion in its words`);
+      return { git: [] };
+    }
+    const at = rest[c + 1]?.text === "--" ? c + 2 : c + 1;
+    const script = rest[at];
+    if (!script || script.dynamic) return shRefusal(`\`${name} -c\` with a script built at run time`);
+    return shellGitCommands(script.text, depth + 1);
+  }
+  const git = [];
+  const g = rest.findIndex((x) => !x.dynamic && /^git(?:\.exe|\.cmd)?$/i.test(import_node_path14.default.basename(x.text)));
+  if (g >= 0) {
+    const after = rest.slice(g + 1);
+    if (after.some((x) => x.dynamic)) return shRefusal("an expansion in git's words");
+    const args = after.map((x) => x.text);
+    const opts = gitGlobalOptions(args, "/");
+    if (opts.refused !== null) return gitOptionRefusal(opts.refused);
+    if (opts.location) return gitOptionRefusal("--git-dir");
+    const refusedCommand = gitCommandRefusal(opts.command);
+    if (refusedCommand) return refusedCommand;
+    if (name === "env" && rest.slice(0, g).some((x) => x.text.startsWith("-")))
+      return shRefusal("an `env` option before git");
+    git.push(args);
+  }
+  if (isWrapper(name)) {
+    if (rest.some((x) => x.dynamic)) return shRefusal(`\`${name}\` running a command built at run time`);
+    const program = { text: name, dynamic: false, tail: name, assign: false };
+    const wrapped = wrappedRuns([program, ...rest], wrapJudges(depth));
+    if ("inner" in wrapped) return wrapped.inner;
+    if ("why" in wrapped) return shRefusal(wrapped.why);
+    git.unshift(...wrapped.git);
+  }
+  return { git };
+}
+function shellGitCommands(cmd, depth = 0) {
+  if (depth > 4) return shRefusal("shells nested too deep");
+  const parse2 = parseShell(cmd);
+  if ("refuse" in parse2) return shRefusal(parse2.refuse);
+  const git = [];
+  for (const words of parse2.commands) {
+    const read = commandGit(words, depth);
+    if ("kind" in read) return read;
+    git.push(...read.git);
+  }
+  return { git, parse: parse2 };
+}
+function shellGitPlan(cmd, base) {
+  const read = shellGitCommands(cmd);
+  if ("kind" in read) return read;
+  const { commands, seps } = read.parse;
+  const gitWord = (x) => !!x && !x.dynamic && /^git(?:\.exe|\.cmd)?$/i.test(import_node_path14.default.basename(x.text));
+  const isGit = (ws) => gitWord(ws[0]) || ws[0].text === "env" && !ws[0].dynamic && gitWord(ws[1]);
+  if (commands.length === 1 && isGit(commands[0])) return { kind: "pin", dir: gitActsFrom(read.git[0], base) };
+  const [cd, second] = commands;
+  if (commands.length === 2 && seps[0] === "&&" && cd.length === 2 && cd[0].text === "cd" && !cd[0].dynamic && !cd[1].dynamic && isGit(second))
+    return { kind: "pin", dir: gitActsFrom(read.git[0], import_node_path14.default.resolve(base, cd[1].text)) };
+  return { kind: "pin", dir: base };
+}
+function planGitSpawn(file, args, shell, base) {
+  if (shell) return shellGitPlan([file, ...args].join(" "), base);
+  if (isGitFile(file)) return gitArgsPlan(args, base);
+  const name = import_node_path14.default.basename(file);
+  if (name === BUSYBOX)
+    return args[0] && !args[0].startsWith("-") ? planGitSpawn(args[0], args.slice(1), false, base) : PASS;
+  if (!GIT_SPAWN_RUNNERS.has(name)) return PASS;
+  if (isShellProgram(name)) {
+    const c = args.findIndex((x) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(x));
+    const at = c >= 0 && args[c + 1] === "--" ? c + 2 : c + 1;
+    if (c >= 0) return typeof args[at] === "string" ? shellGitPlan(args[at], base) : shRefusal("an empty `-c`");
+    if (!args.some((x) => !x.startsWith("-"))) return shRefusal(`\`${name}\` reading its script from stdin`);
+    return { kind: "pin", dir: base };
+  }
+  if (name === "env") {
+    let i = 0;
+    for (; i < args.length; i++) {
+      const a = args[i];
+      if (a.startsWith("-"))
+        return { kind: "refuse", why: `\`env ${a}\` before a command may drop the git folder this run sets` };
+      if (!/^[A-Za-z_][A-Za-z0-9_]*=/.test(a)) break;
+      if (/^(?:GIT_|PATH=)/i.test(a))
+        return { kind: "refuse", why: `\`${a.split("=")[0]}=\` before a command would change which git runs or where` };
+    }
+    if (i < args.length && isGitFile(args[i])) return gitArgsPlan(args.slice(i + 1), base);
+  }
+  if (args.some((x) => isGitFile(x) || GIT_WORD.test(x) || /GIT_[A-Za-z0-9_]*=/.test(x)))
+    return {
+      kind: "refuse",
+      why: `\`${name}\` running git is not run: it could reach a git folder this run did not verify`
+    };
+  const read = commandGit(argvWords(file, args), 0);
+  if ("kind" in read) return read;
+  return { kind: "pin", dir: base };
+}
+function gitRunner(execFile) {
+  return (args, cwd, env) => {
+    try {
+      return String(execFile("git", args, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })).trim();
+    } catch {
+      return null;
+    }
+  };
+}
+function applyExcludedRun(proc, cp) {
+  let cwd = "";
+  try {
+    cwd = proc.cwd();
+  } catch {
+    cwd = "";
+  }
+  const run = hardenExcludedRun(proc.argv.slice(2), proc.env, cwd, gitRunner(cp.execFileSync));
+  if (!run.pinned || run.refused !== void 0) return run;
+  proc.argv.splice(2, proc.argv.length - 2, ...run.argv);
+  for (const k of Object.keys(proc.env)) delete proc.env[k];
+  Object.assign(proc.env, run.env);
+  proc.chdir(run.checkout);
+  pinGitSpawns(cp, run, () => proc.cwd(), proc.env);
+  return run;
+}
+function pinInstallerGit(cp, projectDir, env = process.env) {
+  if (!import_node_path14.default.isAbsolute(projectDir) || !verifiedCheckouts(projectDir)) return false;
+  const main = realPathOr(projectDir);
+  pinGitSpawns(
+    cp,
+    { checkouts: () => verifiedCheckouts(main) ?? [], env: safeGitEnv(env, GIT_FIXED) },
+    () => process.cwd(),
+    env
+  );
+  return true;
+}
+function linkOnPath(root, file) {
+  const rel = import_node_path14.default.relative(root, file);
+  if (rel.startsWith("..") || import_node_path14.default.isAbsolute(rel)) return file;
+  let at = root;
+  for (const part of rel.split(import_node_path14.default.sep)) {
+    at = import_node_path14.default.join(at, part);
+    let st;
+    try {
+      st = import_node_fs12.default.lstatSync(at);
+    } catch {
+      return null;
+    }
+    if (st.isSymbolicLink()) return at;
+  }
+  return null;
+}
+function userEntryRunsWritableFile(value, projectDir, env = process.env) {
+  const m = /^(?:node|bash|sh|python3?)\s+(\S+)/.exec(value.trim());
+  if (!m) return null;
+  const file = m[1].replace(/^['"]|['"]$/g, "");
+  const main = realPathOr(projectDir);
+  const abs = import_node_path14.default.resolve(main, expandHome(file, env.HOME || import_node_os3.default.homedir()));
+  if (!import_node_path14.default.isAbsolute(file) && !file.startsWith("~")) return abs;
+  const user = readUserSettingsStates(main, env).map((f) => f.json);
+  const list = [
+    ...user,
+    readJsonOr(import_node_path14.default.join(main, ".claude", "settings.json")),
+    readJsonOr(import_node_path14.default.join(main, ".claude", "settings.local.json"))
+  ];
+  const roots = [...workerWritableRoots(main, list, env), import_node_path14.default.dirname(main)];
+  return roots.some((r) => under(realPathOr(abs), r)) ? abs : null;
+}
+
+// src/core/worktree-list.ts
+var import_node_child_process = require("node:child_process");
+var import_node_path15 = __toESM(require("node:path"), 1);
+function parseWorktreeList(porcelain) {
+  const out = [];
+  for (const block of porcelain.split(/\r?\n\r?\n/)) {
+    const lines = block.split(/\r?\n/).filter(Boolean);
+    const first = lines.find((l) => l.startsWith("worktree "));
+    if (!first) continue;
+    const info = {
+      path: first.slice("worktree ".length),
+      branch: null,
+      head: null,
+      isMain: out.length === 0,
+      detached: false,
+      locked: false,
+      prunable: false
+    };
+    for (const l of lines) {
+      if (l.startsWith("HEAD ")) info.head = l.slice(5);
+      else if (l.startsWith("branch ")) info.branch = l.slice(7).replace(/^refs\/heads\//, "");
+      else if (l === "detached") info.detached = true;
+      else if (l === "locked" || l.startsWith("locked ")) info.locked = true;
+      else if (l === "prunable" || l.startsWith("prunable ")) info.prunable = true;
+    }
+    out.push(info);
+  }
+  return out;
+}
+function listWorktrees(projectRoot) {
+  if (!projectRoot) return [];
+  try {
+    const text = (0, import_node_child_process.execFileSync)("git", ["-C", projectRoot, "worktree", "list", "--porcelain"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 5e3
+    });
+    return parseWorktreeList(text);
+  } catch {
+    return [];
+  }
+}
+
+// src/core/hook-delivery.ts
+var MAESTRO_HOOK_SCRIPT_NAMES = new Set(HOOK_REGISTRATIONS.map((r) => r.script));
+function realPathOr2(p) {
+  try {
+    return import_node_fs13.default.realpathSync(p);
+  } catch {
+    return import_node_path16.default.resolve(p);
+  }
+}
+function pluginStems(reg) {
+  const stem = reg.script.replace(/\.cjs$/, "");
+  return [`${stem}.js`, `${stem}.sh`];
+}
+function undeliveredHooks(hooksJson, regs = HOOK_REGISTRATIONS) {
+  const hooks = hooksJson && typeof hooksJson === "object" ? hooksJson.hooks : void 0;
+  const byEvent = hooks && typeof hooks === "object" ? hooks : {};
+  return regs.filter((reg) => {
+    const entries = byEvent[reg.event];
+    if (!Array.isArray(entries)) return true;
+    const targets = pluginStems(reg).map((s) => `\${CLAUDE_PLUGIN_ROOT}/scripts/${s}`);
+    return !entries.some((entry) => {
+      if (!entry || typeof entry !== "object") return false;
+      const e = entry;
+      if ((typeof e.matcher === "string" ? e.matcher : "") !== reg.matcher || !Array.isArray(e.hooks)) return false;
+      return e.hooks.some((h) => {
+        if (!h || typeof h !== "object") return false;
+        const c = h;
+        const words = [c.command, ...Array.isArray(c.args) ? c.args : []].filter(
+          (w) => typeof w === "string"
+        );
+        return words.some((w) => targets.some((t) => w === t || w.includes(t)));
+      });
+    });
+  }).map((reg) => reg.id);
+}
+function hookDelivery(projectRoot, opts = {}) {
+  const env = opts.env ?? process.env;
+  const project = (why) => ({
+    protected: false,
+    delivery: "project",
+    why,
+    pluginRoot: null,
+    pluginVersion: null
+  });
+  const copy = protectedPluginCopy(projectRoot, { env });
+  if (!isProtectedCopy(copy)) return project(copy.why);
+  const scope = copy.scope ?? null;
+  if (installAppliesTo({ scope, projectPath: copy.projectPath ?? null }, projectRoot) === null)
+    return project(
+      `the installed maestro plugin is a ${scope}-scope install for ${copy.projectPath ?? "another project"}, not this project`
+    );
+  const home = opts.homeDir ?? (env.HOME || import_node_os4.default.homedir());
+  const enabled = readSkillSettings(projectRoot, home, isSandboxed(env)).plugins.get("maestro");
+  if (enabled !== true) return project("the maestro plugin is not enabled (enabledPlugins) for this project");
+  let hooksJson = null;
+  try {
+    hooksJson = JSON.parse(import_node_fs13.default.readFileSync(import_node_path16.default.join(copy.root, "hooks", "hooks.json"), "utf8"));
+  } catch {
+    return project(`the installed maestro plugin (${copy.version ?? copy.root}) has no readable hooks/hooks.json`);
+  }
+  const missing = undeliveredHooks(hooksJson);
+  if (missing.length > 0)
+    return project(
+      `the installed maestro plugin (${copy.version ?? copy.root}) does not deliver ${missing.join(", ")}; update the plugin with /plugin, then re-run the install`
+    );
+  return { protected: true, delivery: "plugin", why: null, pluginRoot: copy.root, pluginVersion: copy.version };
+}
+function removeMaestroHooks(settings) {
+  return removeHooksWhere(settings, (command) => scriptNameIn(command, MAESTRO_HOOK_SCRIPT_NAMES));
+}
+function registersMaestroHooks(settings) {
+  const hooks = settings && typeof settings === "object" ? settings.hooks : void 0;
+  if (!hooks || typeof hooks !== "object") return false;
+  return Object.values(hooks).some(
+    (entries) => Array.isArray(entries) && entries.some(
+      (e) => e && Array.isArray(e.hooks) && e.hooks.some((h) => h && scriptNameIn(h.command, MAESTRO_HOOK_SCRIPT_NAMES) !== null)
+    )
+  );
+}
+function linkedWorktrees(projectRoot) {
+  const main = realPathOr2(projectRoot);
+  return listWorktrees(projectRoot).map((w) => w.path).filter((p) => p && realPathOr2(p) !== main);
+}
+function oldFormWorktrees(worktrees) {
+  return worktrees.filter(
+    (wt) => ["settings.json", "settings.local.json"].some((file) => {
+      try {
+        return registersMaestroHooks(JSON.parse(import_node_fs13.default.readFileSync(import_node_path16.default.join(wt, ".claude", file), "utf8")));
+      } catch {
+        return false;
+      }
+    })
   );
 }
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
+  EXCLUDED_IDS,
+  HOST_ONLY_IDS,
+  NO_REPOSITORY,
+  PINNED_COMMANDS_MIN_VERSION,
+  PINNED_GIT_VAR,
+  RETIRED_EXCLUDED,
+  SCRATCH_OBJECTS,
+  USER_RUN_IDS,
+  applyExcludedRun,
+  checkoutHolding,
+  darwinScratchParents,
+  driverOverrides,
+  excludedCommandHint,
+  excludedCommandText,
+  excludedCommands,
   findStaleSkillRefs,
+  gitActsFrom,
+  gitGlobalOptions,
+  hardenExcludedRun,
+  hardenedGitEnvFor,
+  hookDelivery,
+  isContainerWorker,
+  isOursAbsoluteExcluded,
+  isProtectedCopy,
+  isRetiredExcluded,
   isSandboxed,
+  linkOnPath,
+  linkedWorktrees,
+  makeScratchObjects,
+  oldFormWorktrees,
+  pinGitSpawns,
+  pinInstallerGit,
+  pinnedGitEnv,
+  pinnedToolCheck,
+  planGitSpawn,
   planPrLanding,
+  programOverrides,
+  protectedCommandFor,
+  protectedCommandWithWhy,
+  protectedPluginCopy,
+  protectedScriptOr,
   readSkillSources,
+  readUserSettingsStates,
+  registersMaestroHooks,
+  removeMaestroHooks,
+  safeGitEnv,
   seedSkillsFor,
+  shellGitPlan,
+  shellWord,
+  tooOldForPinnedCommands,
+  undeliveredHooks,
+  unprotectedCommandText,
   userConfigDirs,
+  userEntryRunsWritableFile,
   userSettingsFiles,
-  whyUnavailable
+  verifiedCheckouts,
+  whyUnavailable,
+  workerWritableRoots,
+  writableHolder
 });
