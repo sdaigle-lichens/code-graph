@@ -1,6 +1,6 @@
 ---
 name: update-concept-skills
-description: "Reconciles the concept-skill list with what changed since its last update (added, removed and outdated concepts), then refreshes the graph and re-enriches revised concepts. Use after a feature lands, when an agent is added or removed, to fold in a code-change report, or when the concept list is stale."
+description: "Reconciles the concept skills and graph with what changed. Use after a feature lands, when an agent is added or removed, to fold in a code-change report, or when the concept list is stale."
 ---
 
 # Update Concept Skills
@@ -10,7 +10,7 @@ whole list against what changed. `update-single-concept-skill` is the deep, narr
 **code-change report** in `$ARGUMENTS` makes it much cheaper.
 
 Every command is `node "${CLAUDE_PLUGIN_ROOT}/scripts/code-graph.cjs" …` (written `cg`; when
-`$ARGUMENTS` names `command:`, `cg` is that command instead, see "Unattended mode"). Run each
+`$ARGUMENTS` names `command:`, `cg` is that command instead, typed exactly). Run each
 `stamp`, `extract`, `apply` alone in its own Bash call, and use their **batch forms**: one call
 names every concept (`cg extract a b c`, `cg skills stamp a b c --bump minor`), not one call per
 concept. A batch goes on past a failing concept and exits non-zero at the end, naming the failures.
@@ -34,120 +34,21 @@ caller settled it. Step 5 is done: apply it in step 6 without re-proposing, and 
 
 Any of those can also run **unattended**: `$ARGUMENTS` says `unattended` (the code-graph Stop hook's
 background run says so), or you have no `AskUserQuestion` (a subagent, such as the Maestro scribe).
-Read the next section first in that case.
+**Unattended: Read `references/unattended.md` in this skill's directory
+(`${CLAUDE_PLUGIN_ROOT}/skills/update-concept-skills/references/unattended.md`) now, before any step or
+command below.** It holds the command form, the claim, the scope, staging and what replaces each question;
+this file alone is not enough. If it cannot be read, stop and report `incomplete:` with the error.
 
-## Unattended mode
+**To finish an earlier incomplete run** (a report's "To finish" section, a staged draft; a normal session,
+never the hook's run): Read
+`${CLAUDE_PLUGIN_ROOT}/skills/update-concept-skills/references/finish-incomplete-run.md`.
 
-Nobody answers questions in this mode, and nobody relays a proposal to a main session: the run goes to
-the end and reports. Only **step 1's NO LIST stop** remains. Installing the plugin and writing the first
-concept list (`create-concept-skills`) always ask the user; this mode never creates a first list.
+## Never advance the record over a failure
 
-- **The command (the hook's run).** When `$ARGUMENTS` names `command: <node> <script>`, that text is
-  `cg` for the whole run: type it exactly as written, then the arguments, one command per Bash call.
-  `<node>` is the plain word `node` when the `node` on `PATH` is the runner's own binary, else that
-  binary's absolute path; keep whichever the prompt gives, even when a hook or a rule suggests another.
-  It replaces the `${CLAUDE_PLUGIN_ROOT}` form here, in every skill and file this run loads (scribe,
-  `enrichment.md`, `cleanup-skill`) and in each subagent's prompt. Type no other form: the quoted
-  `node "${CLAUDE_PLUGIN_ROOT}/…"` form fails the run's allow rule (and the variable may also point at
-  another plugin version), as does a shell variable, a `cd` or a pipe. Step 1: if the list did not
-  load, run `cg skills list` yourself. A denied `cg` call means the text differs from `command:`: retype
-  it, and if it is still denied report the exact line under `incomplete:`.
-- **Claim the run first** so a session and the hook never do the same work twice. They share the
-  refresh-skills lock and a minimum interval between runs (60 minutes by default):
-
-  ```bash
-  cg refresh-skills --claim-update --concepts <concept>,<concept>
-  ```
-
-  Exit 14 = not claimed (another update is running, holds the lock, or started within the interval):
-  stop and report the reason it printed. After the report, run `cg refresh-skills --finish-update`.
-  **Exception, the hook's run:** when `$ARGUMENTS` names `claimed: by the runner`, the runner
-  already holds the claim and the lock (a claim would exit 14). Run neither `--claim-update` nor
-  `--finish-update`, and do not check an environment variable or the state file to decide. Without that
-  line (a session-started run, such as the Maestro scribe), claim and finish as above.
-- **Scope**: the concepts you were given (the hook passes the ones behind HEAD; the scribe passes the
-  ones its task touched). Do not widen it to the whole list; the Stop hook catches the rest.
-- **What starts the hook's run**: a concept behind HEAD at a stop (at most one run per interval). While
-  another worktree's branch is unmerged the hook is paused and starts none. A session's own run is not
-  paused.
-- **Step 5 is not a stop.** Revisions, additions and removals are applied in step 6 without asking:
-  - **Add** a concept for a directory of core code that no glob covers (a new top-level directory under
-    a source root, not a single stray file): new `concepts.<key>` with `globs` and `skill`, a lean
-    SKILL.md, `--bump initial`, and the first-time graph build of step 6 (no enrichment).
-  - **Remove** a concept only when its globs match no file at all now **and** git shows its files were
-    deleted, not moved: `cg delete-concept <name> --yes --keep-enriched` (the enrichment is moved to
-    `scribe-output/deleted/`, never deleted).
-  - **Moved files** (`cg git diff --name-status -M <lastUpdate>..HEAD` shows `R` lines out of a concept's
-    globs) are a **glob revision** of that concept, never a remove plus an add: the files keep their
-    concept, so `apply` re-keys their enrichment.
-  - The `agents` list (step 4.5) stays a proposal: write it in the report, do not run `agents-set`.
-- **Renames**: run `cg apply <concept>... --approve-unambiguous-renames`, never `--approve-drift`. A
-  rename with exactly one candidate on each side is applied and its enriched entries are re-keyed. An
-  ambiguous candidate does not block its concept: `apply` still applies the concept (exit 0), leaves
-  that rename unapplied, keeps its enriched entry in `scribe-output/<concept>.enriched.json` as an
-  orphan and prints `Not applied: N ambiguous rename candidate(s)` with one `ambiguous:` line each. It
-  also records them in `scribe-output/ambiguous-renames.json`, and every update report lists them until a
-  person settles each with `enrich prune <concept>` (the hook run's report prints the full command) or a
-  re-enrich. Copy the lines into the
-  report under "ambiguous renames left for a person"; settle none of them yourself.
-- **Staging (the hook's run).** When `$ARGUMENTS` names `staging: <dir>`, a headless session cannot
-  write under the project's `.claude/` (the sandbox and Claude Code's own protection refuse it, whatever
-  the permission mode). So never Edit or Write a concept's SKILL.md there and never run `skills stamp`
-  (per skill or repo-level). Write each revised or created SKILL.md **in full** to
-  `<dir>/<concept>/SKILL.md`. Then, as the last step before the report, write `<dir>/manifest.json`:
-  `{"concepts":[{"id":"<concept>","action":"revised|created|stamp-only|untouched|failed","reason":"..."}]}`,
-  one entry per concept in scope and per concept added (`stamp-only` = reviewed, prose still holds;
-  `failed` = you could not produce it). The runner stamps each `stamp-only` concept too, then re-extracts
-  and applies every concept it stamped before it commits, so its `.ast.json` matches the stamped SKILL.md.
-  Your `extract` and `apply` write and read `<dir>/.ast/<concept>.ast.json` (the checkout's file stays as
-  committed; the runner extracts the concepts it installs). A concept you removed from `scribe.config.json`
-  (with `delete-concept`) gets an `untouched` entry with the reason `removed`: in an incomplete run, without
-  it the removal stays uncommitted.
-  Everything else runs as usual: `scribe.config.json`, extract, apply, enrichment. Enrichment partials go to `<dir>/partials/<concept>.partial.<n>.json` instead of
-  `$TMPDIR` (give that path as `outPath` to any enrichment subagent too): the session cannot read its
-  environment, and a path outside the project would need a permission prompt. Use only the tools and
-  commands this skill names (`cg …`, read-only `git status|rev-parse|rev-list|ls-files`, Read, Glob,
-  Grep); anything else is denied. Read history with `cg git diff|log|show <args>`: the plain
-  forms are denied directly (their `--output` writes a file, which `cg git` refuses). Edit and Write work only under `<dir>/` and on
-  `scribe.config.json`: an edit to any other file is denied, so never retry one; write it to staging or
-  report it. After the session the runner installs the files, stamps them, re-applies their
-  docs, and advances the repo-level record only when every entry succeeded. A missing manifest makes
-  the run incomplete, and its report ends with a "To finish" section for each concept left undone. The
-  runner already stamped, without you, any concept whose SKILL.md moved with its code (every commit since its
-  last update that touched its files also made a real update of its SKILL.md); those are left out of your
-  concept scope. Its check covers the concepts you were given, or those behind HEAD when none were given. The runner never installs a draft over a
-  SKILL.md edited while you ran: that concept is left to finish (the draft is kept). One it holds no record
-  for is installed, and the report says its stale-draft check was skipped.
-  If `claude` is not logged in the runner ends the run as a skip (report `result: SKIPPED`), never an
-  incomplete run: nothing is installed, stamped or committed, and the hook says so once per HEAD. You will
-  never see this case yourself (no session did any work); a skipped run needs no "To finish".
-- **Finishing an earlier incomplete run** (a normal session, never the hook's run). Install a staged
-  draft with `cg refresh-skills --install-staged <concept>`, only when the draft is complete, then run the
-  stamp, `extract` and `apply` it names. Exit 9 = the write was refused (the sandbox protects
-  `.claude/skills`) and nothing was written: Read the staged file it names and Write its whole content,
-  unchanged, to the target it names (Read the target first), then run the same commands. Do not replay the
-  differences with Edit. `--print` shows the paths and commands without writing. Exit 1 with `changed since
-  the draft ... was staged` (also under `--print`) = the SKILL.md moved on after the draft: do not Write the
-  staged file over it; carry over by hand only what it still lacks, then run the stamp, `extract` and
-  `apply` that message names (do not retry `--install-staged`: it refuses again). A `stale-draft check skipped` line = nothing
-  could be compared: before installing, check yourself that the SKILL.md did not move on after the draft.
-- **Never advance the record over a failure.** When any in-scope concept's revision or stamp was not
-  written (a blocked edit, a stamp exit 9 you could not apply, a failed command), stamp nothing for that
-  concept, skip the repo-level `cg skills stamp --bump minor`, and start the report with
-  `incomplete:` naming each one and why. The concept stays visibly behind, and the next run retries it.
-- **Never orphan an enrichment entry.** `apply` prints a `note:` line for entries it could not remap:
-  copy it into the report. Never run `enrich prune`, and never delete a `scribe-output/*.enriched.json`.
-- **Never commit.** No `git add`, no `git commit`. In the hook's run (`claimed: by the runner`) the
-  runner commits, after you end, the files of the concepts it finished, also when the run is incomplete,
-  and nothing of a concept it did not finish; it commits nothing when a file of a finished concept (a
-  `.ast.json` aside) was uncommitted before the run, and leaves `scribe.config.json` uncommitted when a
-  change in it belongs to no finished concept. Otherwise, and in a session's own run, the user reviews the
-  working-tree diff. A command in a report that untracks state files is the user's: never run it.
-- Enrichment sizing (step 6) does not ask: incremental concepts only, within the 20-target cap; list
-  first-time builds and the rest under "left to enrich".
-- **Known limit**: the quality of a concept-list reconcile run by Haiku (the scribe subagent's model) is
-  unmeasured. Scoping each run to the touched concepts keeps it small, and the Stop hook's run catches
-  what a scoped run left behind; review the run's commit or the working-tree diff.
+In every mode: when any in-scope concept's revision or stamp was not
+written (a blocked edit, a stamp exit 9 you could not apply, a failed command), stamp nothing for that
+concept, skip the repo-level `cg skills stamp --bump minor`, and start the report with
+`incomplete:` naming each one and why. The concept stays visibly behind, and the next run retries it.
 
 ## Workflow
 
@@ -157,10 +58,11 @@ Create a task per step with `TaskCreate`, wired with `TaskUpdate addBlockedBy`.
 
 ```bash
 cg skills state
+cg skills list
 ```
 
-Run the `load-concept-skills` skill for the list. **NO LIST** → stop; tell the user to run
-`create-concept-skills`. A list that exists but whose `state` is `{"present": false}` is real, just
+Empty `skills list` output, `No concept skills found.` or a blocked command is **NO LIST** → stop; tell
+the user to run `create-concept-skills`. A list that exists but whose `state` is `{"present": false}` is real, just
 unrecorded: carry on, step 6 records it.
 
 ### 2. Find the freshness picture
@@ -257,7 +159,7 @@ the code.
 step 5.
 
 **Unattended** (no `AskUserQuestion`, or `unattended` in `$ARGUMENTS`): no stop and no proposal; apply
-the additions and removals under the rules of "Unattended mode" above, which are the only judgement
+the additions and removals under the rules of `references/unattended.md`, which are the only judgement
 this skill allows itself. Outside that mode, never create or delete a concept skill on your own
 judgement.
 
@@ -280,9 +182,6 @@ in-scope one over 300 (keep the trigger words). Move dropped detail into the bod
 it. Such a rewrite is a revision like any other (a minor bump; with `staging:`, the full SKILL.md in
 staging and `revised` in the manifest).
 
-Unattended, every `apply` in this step is `cg apply <concept>... --approve-unambiguous-renames` (see
-"Unattended mode"); it applies every concept, and its ambiguous renames go into the report.
-
 **Before stamping, warn the user** when any skill to stamp lives under the project's own
 `.claude/skills`: the sandbox often blocks writes there, so those stamps may come back unwritten
 (exit 9) with lines to set by hand, and you will offer to apply them with Edit.
@@ -303,7 +202,7 @@ heading, lines }], failed[] }`). A skill you did not touch is **not** stamped: i
 stale skill invisible. Then the repo-level record, but only once every skill you meant to revise is
 written and stamped (a revision or stamp still missing means no repo-level stamp; say so in the
 report). It is always minor, even when concepts were added or deleted (a major is a wholesale
-re-derivation, `create-concept-skills`' job). With `staging:` in `$ARGUMENTS` (see "Unattended mode")
+re-derivation, `create-concept-skills`' job). With `staging:` in `$ARGUMENTS` (an unattended run)
 skip both stamps: the runner does them.
 
 ```bash
@@ -342,7 +241,7 @@ Then run `extract` + `apply` for every concept whose skill you revised, every co
 
 ```bash
 cg extract <concept>...
-cg apply <concept>...
+cg apply <concept>...   # unattended: add --approve-unambiguous-renames, to every apply of this step
 ```
 
 All named in one call each (`--all` when every concept needs it).
@@ -400,11 +299,4 @@ had more than 20 targets; "core grew from N to M with this run's skill edit" whe
 in this run grew a concept's core (`core.size` before and after the edit); and what the repo-level
 version moved to.
 
-Unattended, add: the concepts in scope and whether the run was claimed (or why not); the concepts
-added and removed with the reason for each (and where `--keep-enriched` moved the enrichment); "ambiguous
-renames left for a person" (each `ambiguous:` line, with `enrich prune <concept>` or a re-enrich to
-settle it; `--finish-update` prints every unsettled one, from this run or an earlier one); every `note:`
-line about enrichment entries `apply` could not remap; the files the inline large-diff read left
-unread; the proposed `agents` list changes; and one closing line. In the hook's run:
-"the runner commits the files of the concepts it finished; its report names the commit or why not". In a session's
-own run: "changes left uncommitted; review the working-tree diff".
+Unattended, add what the "Report" section of `references/unattended.md` lists.

@@ -23,16 +23,15 @@ developer-facing under `plugin/`): `.claude/rules/plugin-skills.md`. Do not copy
 | `code-graph-install` | user-run: enables the plugin (shared or local install), migrates a legacy list, records agents | `create-concept-skills` |
 | `create-concept-skills` | builds the concept list from scratch: config, skeleton skills, graph; repo-level stamp `--bump initial` | `update-single-concept-skill` per thin skill |
 | `add-concept` | adds one concept to an existing config, then extract + apply | |
-| `update-concept-skills` | reconciles the list with what changed since its last update (added, removed, outdated); repo-level stamp `--bump minor`; has an unattended mode (Stop hook) | `update-single-concept-skill`, `scribe` (enrich), `cleanup-skill` (offered for `oversized` skills, not unattended) |
+| `update-concept-skills` | reconciles the list with what changed since its last update (added, removed, outdated); repo-level stamp `--bump minor`; has an unattended mode (Stop hook), whose rules are `references/unattended.md`; finishing an earlier run is `references/finish-incomplete-run.md` | `update-single-concept-skill`, `scribe` (enrich), `cleanup-skill` (offered for `oversized` skills, not unattended) |
 | `update-single-concept-skill` | deepens one skill from skeleton to useful; `--bump major` | `cleanup-skill` |
 | `write-concept-overview` | writes or updates a concept's human page, `docs/concepts/<concept>.md`; its frontmatter, box numbers and box-to-files table are a format the desktop app will parse; no stamp, no extract | |
 | `code-graph-update` | user-run: checks the setup is current after a plugin update | `update-concept-skills` |
 | `code-graph-uninstall` | user-run: turns the plugin off, one consent per artefact | |
 | `scribe` | where docs go, extract + apply after a SKILL.md edit, the skill-gap channel (an `enrich only:` gap is handed to `update-single-concept-skill`), enrichment (`enrichment.md`, `refresh-hook.md`) | `add-concept` (offered for a concept skill missing from the config) |
-| `code-graph-retrieval` | user-run graph search for `@file:line` pointers | |
+| `code-graph-retrieval`, `/graph` | user-only (`disable-model-invocation`): graph search for `@file:line` pointers | |
 | `refactor-scout` | advisory PROPOSALS scan through its read-only agent; the one flow that needs a tsconfig | |
-| `load-concept-skills`, `explore-concept-skills` | helpers called from another flow's step | |
-| `code-architecture-design`, `use-code-architecture-design-check` | design gate and design flow before implementation | |
+| `code-architecture-design`, `use-code-architecture-design-check` | design gate and design flow before implementation; explore is `code-architecture-design/references/explore-concepts.md`; design steps run `query impact` and `query cross`, never `search` or `query concept` | |
 | `cleanup-skill` | trims a skill, splits it into `sub-concepts/` or `references/`; on a concept skill ends with `cg skills cleaned <skill>`, which records the size the next cleanup is measured from; has an unattended mode (Stop hook) | |
 
 **`cleanup-skill`'s unattended mode is a contract with the runner** (`draftProblem` and `cleanupPrompt`

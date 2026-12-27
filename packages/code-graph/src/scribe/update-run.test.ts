@@ -537,11 +537,13 @@ describe("the real Stop hook through the CLI (real git repo, real store, fake cl
 describe("skill and doc pins for the unattended run", () => {
   const plugin = (rel: string) => fs.readFileSync(path.join(PKG, "..", "..", "plugin", rel), "utf8");
   const docs = (rel: string) => fs.readFileSync(path.join(PKG, "..", "..", rel), "utf8");
+  const UNATTENDED_RULES = "skills/update-concept-skills/references/unattended.md";
 
   it("update-concept-skills tells a claimed run to skip the claim, keyed on the prompt line, not an env var", () => {
-    const skill = plugin("skills/update-concept-skills/SKILL.md");
+    const skill = plugin(UNATTENDED_RULES);
     assert.ok(skill.includes("claimed: by the runner"), "the skill keys on the claimed line");
     assert.ok(!skill.includes("CODE_GRAPH_UNATTENDED"), "the skill does not check the environment");
+    assert.ok(!plugin("skills/update-concept-skills/SKILL.md").includes("CODE_GRAPH_UNATTENDED"));
   });
 
   it("refresh-hook.md names the claimed line", () => {
@@ -559,7 +561,7 @@ describe("skill and doc pins for the unattended run", () => {
 
   it("the first concept list still asks the user (create-concept-skills), and unattended mode never creates one", () => {
     assert.ok(plugin("skills/create-concept-skills/SKILL.md").includes("AskUserQuestion"));
-    const skill = plugin("skills/update-concept-skills/SKILL.md");
+    const skill = plugin(UNATTENDED_RULES);
     assert.match(skill, /never creates a first list/);
   });
 
@@ -585,9 +587,10 @@ describe("skill and doc pins for the unattended run", () => {
   });
 
   it("the staging run reads history through cg git diff|log|show, never git diff|log|show directly", () => {
-    const skill = plugin("skills/update-concept-skills/SKILL.md");
+    const skill = plugin(UNATTENDED_RULES);
     assert.match(skill, /Read history with `cg git diff\|log\|show <args>`/);
     assert.doesNotMatch(skill, /read-only `git diff\|log\|show/);
+    assert.doesNotMatch(plugin("skills/update-concept-skills/SKILL.md"), /read-only `git diff\|log\|show/);
     assert.match(docs("docs/usage.md"), /`code-graph git diff\|log\|show\s+\[args\.\.\.\]`, which refuses `--output`/);
   });
 
@@ -597,7 +600,9 @@ describe("skill and doc pins for the unattended run", () => {
       "skills/update-concept-skills/SKILL.md",
       "skills/scribe/SKILL.md",
       "skills/scribe/refresh-hook.md",
-      "skills/load-concept-skills/SKILL.md",
+      UNATTENDED_RULES,
+      "skills/update-concept-skills/references/finish-incomplete-run.md",
+      "skills/code-architecture-design/references/explore-concepts.md",
     ];
     for (const rel of files) {
       for (const [i, line] of plugin(rel).split("\n").entries()) {

@@ -671,15 +671,16 @@ so `query cross`, `impact` and `concept` see it with no enrichment (since 0.3.27
 ## Plugin surface
 
 Everything a user can invoke from the plugin. `/graph` is the only slash command; the rest are skills
-(slash-invocable; the lifecycle trio is hidden from the model and must be typed by the user).
+(slash-invocable). `/graph`, `code-graph-retrieval`, `write-concept-overview` and the lifecycle trio are
+hidden from the model and must be typed by the user.
 
-- `/graph <query>` — query the graph (Explore-agent fallback on exit 2/6)
+- `/graph <query>` — query the graph (user-only; Explore-agent fallback on exit 2/6)
 - Concept skills: `create-concept-skills`, `update-concept-skills`, `update-single-concept-skill`,
-  `add-concept`, `scribe` (incl. enrichment), `cleanup-skill`, `load-concept-skills`,
-  `explore-concept-skills`
+  `add-concept`, `scribe` (incl. enrichment), `cleanup-skill`
 - Human docs (user-run: `/code-graph:write-concept-overview <concept>`; Claude does not load it by itself): writes or updates `docs/concepts/<concept>.md` (diagram, worked
   example, box-to-files table); never referenced from a concept skill, not in the graph
-- Design: `code-architecture-design`, `use-code-architecture-design-check`
+- Design: `code-architecture-design`, `use-code-architecture-design-check` (the explore step is
+  `code-architecture-design/references/explore-concepts.md`; design steps run `query impact` and `query cross`, never `search` or `query concept`)
 - Retrieval (on demand, user-run: `/code-graph:code-graph-retrieval` or `/graph`; Claude does not load it by itself): `code-graph-retrieval`
 - Advisory scan: `refactor-scout <scope-file>` — spawns its own read-only Haiku agents (`code-graph:refactor-scout`) over a list of files and prints a `PROPOSALS:` block for a person to triage; changes no code (see [`scout`](#scout-refactor-scout))
 - Lifecycle: `code-graph-install`, `code-graph-update`, `code-graph-uninstall`
@@ -844,11 +845,11 @@ window of `skills status` and the graph steps are skipped.
 | Skill | Use | Version effect |
 | --- | --- | --- |
 | `create-concept-skills` | No list yet: catalog → proposal → `scribe.config.json` + SKILL.md skeletons → `bootstrap`/`extract`/`apply` | repo and skills stamped `1.0` (`--bump initial`) |
-| `update-concept-skills` | List exists, code moved: `skills status --json` / `drift --json`, revise, `extract` + `apply`, re-enrich revised | `--bump minor` |
+| `update-concept-skills` | List exists, code moved: `skills status --json` / `drift --json`, revise, `extract` + `apply`, re-enrich revised. Unattended rules: `references/unattended.md`; finishing an earlier run: `references/finish-incomplete-run.md` | `--bump minor` |
 | `update-single-concept-skill` | One thin skill or a reported gap: deepen from `query concept` / `impact`. An "enrich only" gap just enriches the named vertices (`enrich merge` + `apply`), no SKILL.md edit | `--bump major` (none for "enrich only") |
 | `scribe` | Skill vs `docs/` placement; extract + apply after a SKILL.md (enforced by the Stop hook); gap channel (incl. "enrich only" gaps for un-enriched search hits); enrichment procedure | none |
-| `cleanup-skill`, `load-concept-skills`, `explore-concept-skills` | Building blocks the flows call | none |
-| `code-architecture-design`, `use-code-architecture-design-check` | Design gate and brief; explore uses `query cross` / `impact` | none |
+| `cleanup-skill` | Building block the flows call | none |
+| `code-architecture-design`, `use-code-architecture-design-check` | Design gate and brief; explore is `references/explore-concepts.md`; design steps use `query cross` / `impact` only | none |
 | `refactor-scout` | Advisory `PROPOSALS:` block for a scope file, from its own Haiku agents; needs an index and a `tsconfig` key in `scribe.config.json`, else it says so in one line and stops. A person triages the output; it changes no code | none |
 | `code-graph-install` / `-update` / `-uninstall` | Enable/check/disable the plugin per project; install first asks local (nothing committed) or shared (default), and migrates `.claude/concept-skills.json` into `scribe.config.json` keeping its version; update suggests `code-graph:scribe` in a Maestro scribe agent that lacks it; uninstall offers to remove the local exclude block | none |
 | `add-concept` | Add one concept to an existing config via seed-driven expansion (`/add-concept [seed]`) | none (hands off to `update-single-concept-skill` for the SKILL.md) |
@@ -958,7 +959,7 @@ The `<location>` argument supports four forms. Detection: if the segment after t
 
 ## `/graph` Slash Command
 
-Routing logic (inside `plugin/commands/graph.md`):
+User-only: Claude never starts it (`disable-model-invocation: true`). Routing logic (inside `plugin/commands/graph.md`):
 
 - First token is `concept`, `impact`, `cross`, or `vertex` → `code-graph query <args>`
 - Otherwise → `code-graph search "<args joined>"`
