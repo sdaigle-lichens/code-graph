@@ -798,5 +798,17 @@
       "sha": "d4a60ab65746858732db5f7c5061c3f649f9da83",
       "at": "2026-12-27T21:43:53.366Z"
     }
+  },
+  "112-stop-task-branches-from-conflicting-on-skill-stamps-and-generated-graph-files.md": {
+    "status": "ready",
+    "blockedBy": [],
+    "epic": "concept-skills-auto-update"
+  },
+  "113-make-the-unattended-concept-skill-update-run-cheaper-and-able-to-update-sub-concepts.md": {
+    "status": "blocked",
+    "blockedBy": [
+      "112-stop-task-branches-from-conflicting-on-skill-stamps-and-generated-graph-files.md"
+    ],
+    "epic": "concept-skills-auto-update"
   }
 }
