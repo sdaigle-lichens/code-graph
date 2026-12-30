@@ -411,6 +411,9 @@ var import_node_path28 = __toESM(require("node:path"), 1);
 var import_node_fs30 = __toESM(require("node:fs"), 1);
 var import_node_os4 = __toESM(require("node:os"), 1);
 var import_node_path29 = __toESM(require("node:path"), 1);
+var MANAGER_AUTOCOMPACT = "140k";
+var MANAGER_AUTOCOMPACT_ARGS = ["--autocompact", MANAGER_AUTOCOMPACT];
+var MANAGER_AUTOCOMPACT_FLAG = MANAGER_AUTOCOMPACT_ARGS.join(" ");
 var CHANNELS_BLOCKED_FILE = import_node_path29.default.join(".claude", "maestro_channels_blocked.json");
 
 // src/core/epics.ts

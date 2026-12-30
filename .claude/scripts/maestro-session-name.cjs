@@ -26,6 +26,10 @@
 // `manager_channels` is on and the session is a recorded manager in a herdr pane). The two herdr calls
 // run in a detached child of this script (`--herdr-resume`), so neither a start nor a prompt waits on
 // them; the child ends after at most two calls of HERDR_RESUME_CALL_TIMEOUT_MS each.
+//
+// `446`: on SessionStart (startup, resume or clear; never compact) a recorded manager also gets one line of
+// `additionalContext` telling it to call watch_epic for its epic (lib/maestro-epic.cjs's
+// manager-watch-reminder module decides). Text only; any failure leaves the start as it was.
 
 const path = require("path");
 const {
@@ -73,6 +77,19 @@ function startHerdrResume(projectDir, sessionId, event) {
   }
 }
 
+/** The SessionStart reminder to call watch_epic, or null. Never throws; compact and fork never load the bundle. */
+function managerReminder(projectDir, p) {
+  if (!["startup", "resume", "clear"].includes(p.source)) return null;
+  try {
+    const epic = require("./lib/maestro-epic.cjs");
+    if (typeof epic.managerWatchReminder !== "function") return null;
+    const text = epic.managerWatchReminder({ projectDir, payload: p, env: process.env });
+    return typeof text === "string" && text ? text : null;
+  } catch {
+    return null;
+  }
+}
+
 if (process.argv[2] === "--herdr-resume") runHerdrResumeChild(process.argv[3] || "{}");
 
 /** The entrance this payload is, or null: `worker` for /maestro, `manager` for /maestro-manager. */
@@ -110,6 +127,7 @@ function entranceOf(p) {
   if (!sessionId) process.exit(0);
 
   let title = null;
+  let reminder = null;
   try {
     const projectDir = sessionProjectDir(cwd, sessionId, process.env.CLAUDE_PROJECT_DIR);
     if (!projectDir) process.exit(0);
@@ -123,12 +141,16 @@ function entranceOf(p) {
       title = titleFor(claudeDir, p);
       startHerdrResume(projectDir, sessionId, event);
     }
+    if (event === "SessionStart") reminder = managerReminder(projectDir, p);
   } catch {
     process.exit(0);
   }
 
-  if (title) {
-    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: event, sessionTitle: title } }));
+  if (title || reminder) {
+    const out = { hookEventName: event };
+    if (title) out.sessionTitle = title;
+    if (reminder) out.additionalContext = reminder;
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: out }));
   }
   process.exit(0);
 })().catch(() => process.exit(0));
