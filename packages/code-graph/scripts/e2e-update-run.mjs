@@ -133,14 +133,14 @@ function buildFixture(repo, cli) {
   return cg("skills", "status", "--summary").trim();
 }
 
-/** `value` without session ids, and with the home and temp directories blanked. */
+/** `value` without session ids or credential expiry, and with the home and temp directories blanked. */
 function sanitize(value, dirs) {
   if (typeof value === "string") return dirs.reduce((s, dir) => s.split(dir).join("<dir>"), value);
   if (Array.isArray(value)) return value.map((v) => sanitize(v, dirs));
   if (value === null || typeof value !== "object") return value;
   return Object.fromEntries(
     Object.entries(value)
-      .filter(([k]) => !["session_id", "uuid", "cwd"].includes(k))
+      .filter(([k]) => !["session_id", "uuid", "cwd", "credential_expires_at"].includes(k))
       .map(([k, v]) => [k, sanitize(v, dirs)])
   );
 }

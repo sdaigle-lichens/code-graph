@@ -40,7 +40,8 @@ concept list (`create-concept-skills`) always ask the user; this mode never crea
 - **Step 5 is not a stop.** Revisions, additions and removals are applied in step 6 without asking:
   - **Add** a concept for a directory of core code that no glob covers (a new top-level directory under
     a source root, not a single stray file): new `concepts.<key>` with `globs` and `skill`, a lean
-    SKILL.md, `--bump initial`, and the first-time graph build of step 6 (no enrichment).
+    SKILL.md, `--bump initial`, no enrichment. Its graph is step 6's job in a session's own run; the hook's run
+    follows **Skill text only** below, its one exception included.
   - **Remove** a concept only when its globs match no file at all now **and** git shows its files were
     deleted, not moved: `cg delete-concept <name> --yes --keep-enriched` (the enrichment is moved to
     `scribe-output/deleted/`, never deleted).
