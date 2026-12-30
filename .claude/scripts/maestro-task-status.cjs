@@ -303,6 +303,7 @@ const {
   CLAIM_IDLE_CAP_MS,
   HEARTBEAT_STALE_MS,
   SESSION_HEARTBEAT_NAME,
+  isSessionEnded,
   storedName,
   missingDependenciesNotice,
   pendingResumeDeliveries,
@@ -634,10 +635,12 @@ function readClaimFile(filePath) {
 // Live iff the claiming session's directory still exists AND (`141`): when it holds a `heartbeat`
 // file, that file's mtime is within HEARTBEAT_STALE_MS (a present-but-stale heartbeat is dead even
 // with a fresh log); otherwise its log.jsonl was modified within CLAIM_IDLE_CAP_MS. A missing
-// directory (clean SessionEnd) is dead immediately. Same rule as isSessionLive in claims.ts.
+// directory, or (`443`) one a final SessionEnd marked ended, is dead immediately. Same rule as isSessionLive
+// in claims.ts.
 function isSessionLive(sessionId, now) {
   const paths = sessionPathsFor(path.join(projectDir, ".claude"), sessionId);
   if (!paths || !fs.existsSync(paths.dir)) return false;
+  if (isSessionEnded(paths.dir)) return false;
   let heartbeat = null;
   try {
     heartbeat = fs.statSync(path.join(paths.dir, SESSION_HEARTBEAT_NAME));
@@ -739,8 +742,8 @@ function liveForeignClaim(sessionId, now) {
 
 // `098`: a freeform /maestro run claims nothing, so its presence is its own session.json: a recorded
 // `workflow` and no `active_task` (a task session records `active_task` in the same call and is
-// found through its claim instead). It reads live by the same rule as a claim — SessionEnd removes
-// the session directory, and an idle log ages it out — and it writes nothing to claims/ or
+// found through its claim instead). It reads live by the same rule as a claim — a final SessionEnd marks
+// the kept session directory ended (`443`), and an idle log ages it out — and it writes nothing to claims/ or
 // status.json, so it can never show up as a task. Returns { file: null, sessionId } or null.
 function liveFreeformSession(sessionId, now) {
   const claudeDir = path.join(projectDir, ".claude");

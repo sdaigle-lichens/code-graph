@@ -43,6 +43,7 @@ const {
   parsePsLine,
   writeStartMark,
   cleanFinishedScopes,
+  reopenSessionState,
 } = require("./lib/maestro-session.cjs");
 
 // `/proc` where it exists (Linux), else one `ps` call (macOS) — used only to skip a wrapping shell
@@ -149,6 +150,15 @@ async function runHook() {
   // Create the session directory now so the watcher has somewhere to write; the watcher itself never recreates one.
   const paths = ensureSessionPaths(claudeDir, p);
   if (!paths) return;
+
+  // `443`: a final SessionEnd kept the folder but marked it ended; the same session starting again (a resume)
+  // is live again, so the mark goes before the watcher starts (it stops on a marked folder). An older lib has
+  // no such function.
+  try {
+    if (typeof reopenSessionState === "function") reopenSessionState(claudeDir, sessionId);
+  } catch {
+    // the watcher stops at its first tick; the session still runs
+  }
 
   // `406`: in a Docker worker, the proof that session-start hooks run here. Written before the spawn and before
   // this hook returns, so the start step never races the detached process. Nothing on the host.

@@ -2,15 +2,15 @@
 // SessionEnd hook — the PROJECT-LOCAL cleanup, copied into <project>/.claude/scripts/ by the
 // desktop app's installer (apps/maestro/src/core/install.ts).
 //
-// It removes ONLY THE ENDING SESSION'S state (`064`): the directory
-// .claude/maestro_sessions/<session_id>/, plus the three pre-`064` flat files
-// (maestro_session.json, maestro_session.log.jsonl, maestro_session_tasks.json) if an older
-// runtime left them behind. A SIBLING session's directory is never touched — before `064` this
-// hook deleted the one shared log out from under a concurrent session mid-run, which is half of
-// what that task exists to fix. With no session id resolvable it removes nothing at all: a
-// SessionEnd that cannot say which session it is has no business deleting anyone's state.
-// `077`: when the payload's `reason` says the session can be resumed under the same id
-// (`prompt_input_exit`, `other`, `resume`) nothing is removed — see `isResumableEnd`.
+// It ends ONLY THE ENDING SESSION'S state (`064`, `endSessionState` in session-end.ts). `443`: a FINAL end
+// keeps the directory .claude/maestro_sessions/<session_id>/ (its log stays readable for 7 days, then the
+// app-start sweep deletes it) and marks it ended (ended.json): it no longer counts as live, holds no task claim
+// (its claims are released) and gives its name to no one. The three pre-`064` flat files
+// (maestro_session.json, maestro_session.log.jsonl, maestro_session_tasks.json) are removed if an older runtime
+// left them behind. A SIBLING session's directory is never touched. With no session id resolvable it changes
+// nothing at all. `077`: when the payload's `reason` says the session can be resumed under the same id
+// (`prompt_input_exit`, `other`, `resume`) only a `session_end` line is logged — see `isResumableEnd`;
+// a resumed session's SessionStart removes any ended mark.
 // The source of truth (.claude/maestro.json) and the orchestrator skill are kept.
 //
 // Then (`036`) it SWEEPS `.claude/channels/` — retiring THIS session's own scope's `.consumed/`
@@ -70,7 +70,7 @@ async function main() {
     // ignored
   }
   // `144`: the scope names the session's `active_task`, which lives in the session.json that
-  // `endSessionState` may delete just below — so it is read first.
+  // `endSessionState` ends just below — so it is read first.
   let scope = null;
   try {
     scope = channelScopeOf(cwd, resolveSessionId(payload));
@@ -79,15 +79,15 @@ async function main() {
   }
   try {
     // `064`: the payload's own `session_id` first, CLAUDE_CODE_SESSION_ID second, and nothing at
-    // all when neither resolves. `removeSessionState` owns the "only mine, plus the legacy flat
-    // files" rule so this hook and its bash twin cannot disagree about what SessionEnd deletes.
+    // all when neither resolves. `endSessionState` owns the "only mine, plus the legacy flat
+    // files" rule so this hook and its bash twin cannot disagree about what SessionEnd changes.
     endSessionState(path.join(cwd, ".claude"), resolveSessionId(payload), payload.reason);
   } catch {
-    // A session file we cannot delete is not worth failing the session's exit over.
+    // A session file we cannot mark is not worth failing the session's exit over.
   }
   try {
     // `416`: finished tasks' folders, this ending session not counted as an owner. Its scope was read
-    // above, before a final end deleted its session.json (a container cleans only that scope).
+    // above, before a final end changed its state (a container cleans only that scope).
     if (typeof cleanFinishedScopes === "function")
       cleanFinishedScopes(cwd, { self: { id: resolveSessionId(payload), ending: true, scope } });
   } catch {

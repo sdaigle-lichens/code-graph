@@ -2335,6 +2335,7 @@ var SESSION_STATE_NAME = "session.json";
 var SESSION_TASKS_NAME = "tasks.json";
 var SESSION_WORKTREE_NAME = "worktree.json";
 var SESSION_HEARTBEAT_NAME = "heartbeat";
+var SESSION_ENDED_NAME = "ended.json";
 var SESSION_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 function isValidSessionId(id) {
   return typeof id === "string" && SESSION_ID_RE.test(id);
@@ -2379,6 +2380,13 @@ function listSessionIds(claudeDir) {
     return [];
   }
   return names2.filter((d) => d.isDirectory() && isValidSessionId(d.name)).map((d) => d.name).sort();
+}
+function isSessionEnded(dir) {
+  try {
+    return import_node_fs14.default.lstatSync(import_node_path15.default.join(dir, SESSION_ENDED_NAME)).isFile();
+  } catch {
+    return false;
+  }
 }
 
 // src/core/gate-project.ts
@@ -3127,6 +3135,7 @@ var EMPTY_DIR_GRACE_MS = 60 * 60 * 1e3;
 var import_node_fs23 = __toESM(require("node:fs"), 1);
 var import_node_path22 = __toESM(require("node:path"), 1);
 function heartbeatVerdict(dir, now2 = Date.now()) {
+  if (isSessionEnded(dir)) return false;
   let mtimeMs;
   try {
     mtimeMs = import_node_fs23.default.statSync(import_node_path22.default.join(dir, SESSION_HEARTBEAT_NAME)).mtimeMs;
@@ -3165,7 +3174,7 @@ function claimSessionName(tasksDir, filename) {
 function isSessionLive(claudeDir, sessionId, now2 = Date.now()) {
   const paths = sessionPathsFor(claudeDir, sessionId);
   if (!paths) return false;
-  if (!import_node_fs24.default.existsSync(paths.dir)) return false;
+  if (!import_node_fs24.default.existsSync(paths.dir) || isSessionEnded(paths.dir)) return false;
   const heartbeat = heartbeatVerdict(paths.dir, now2);
   if (heartbeat !== null) return heartbeat;
   try {
