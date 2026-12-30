@@ -267,3 +267,33 @@ describe("files a skill Reads (Claude Code expands nothing in them)", () => {
     assert.ok(design.includes(`\${CLAUDE_PLUGIN_ROOT}/${EXPLORE}`));
   });
 });
+
+describe("the skill flows' linked-worktree rules", () => {
+  const FLOWS = [
+    "skills/scribe/SKILL.md",
+    "skills/update-concept-skills/SKILL.md",
+    "skills/update-single-concept-skill/SKILL.md",
+  ];
+
+  for (const rel of FLOWS) {
+    it(`${rel} has a linked-worktree section that names --in-worktree and the skipped steps`, () => {
+      const text = read(rel);
+      const at = text.search(/^## In a linked git worktree$/m);
+      assert.ok(at >= 0, "section present");
+      const section = text.slice(at, text.indexOf("\n## ", at + 1) === -1 ? undefined : text.indexOf("\n## ", at + 1));
+      assert.match(section, /--in-worktree/);
+      assert.match(section, /stamp/);
+      assert.match(section, /extract/);
+      assert.match(section, /apply/);
+      assert.match(section, /created on the branch|initial stamp/);
+    });
+  }
+
+  it("update-single-concept-skill: an enrich only gap runs extract and apply, and skips enrichment where .enriched.json is ignored", () => {
+    const text = read("skills/update-single-concept-skill/SKILL.md");
+    assert.match(text, /enrich only/);
+    assert.match(text, /\.enriched\.json/);
+    assert.match(text, /not done/);
+    assert.match(text, /main checkout/);
+  });
+});

@@ -21,7 +21,7 @@ Most documentation mistakes are a file in the wrong home rather than a file badl
 | A **`docs/` file** | A diagram or schema drawing. An onboarding narrative. Screenshots. Rationale written to persuade. Anything whose value is in being *looked at*. |
 | A **`docs/` file that a concept skill references** | Knowledge both audiences need: how to run a migration, how to add a route, the release process. One home, two readers. |
 
-The third row is the one people skip, and it is the most useful. A `docs/migration-instructions.md`
+The third row matters most. A `docs/migration-instructions.md`
 written for a person, linked from the backend concept skill, is better than the same content twice —
 because the two copies drift, and nothing reports it when they do.
 
@@ -39,9 +39,8 @@ because the two copies drift, and nothing reports it when they do.
 When you find one, **offer to move it** and leave a reference behind. Never move it silently: the
 author put it there on purpose.
 
-**A `docs/` file that should be a concept skill:** a doc nobody has read in a year that agents keep
-rediscovering the hard way. If its content is mechanism and traps, it is a concept skill wearing the
-wrong extension.
+**A `docs/` file that should be a concept skill:** mechanism and traps that nobody reads there and agents
+keep rediscovering.
 
 ## Writing a concept skill
 
@@ -56,8 +55,7 @@ wrong extension.
 
 - Lead with what the reader is trying to do.
 - A diagram earns its place when it shows a relationship prose makes the reader hold in their head.
-- Say when it was true. A human can tell a stale doc from a current one given a date; an agent
-  usually can't, which is the other reason mechanism belongs in a skill.
+- Say when it was true: a date lets a human spot a stale doc.
 
 ## After writing a SKILL.md: extract + apply
 
@@ -79,6 +77,15 @@ an update run, Read `${CLAUDE_PLUGIN_ROOT}/skills/scribe/refresh-hook.md`.
 **No tsconfig, or no `concepts` in `scribe.config.json`** (Terraform, docs-only repos): there is no
 graph to feed. Skip extract + apply, and say so. Writing the SKILL.md and stamping it
 (`skills stamp`) is the whole job; nothing else in this skill depends on a graph.
+
+## In a linked git worktree
+
+When `git rev-parse --git-dir` and `--git-common-dir` differ, main stamps after the merge. This overrides
+the flows: fix only text the task made wrong or a reported gap names (no behind-HEAD review), and skip
+`skills stamp`, `extract` and `apply`. Exceptions: a skill created on the branch gets its initial stamp;
+an `enrich only:` gap may extract + apply, only when `git check-ignore -q
+scribe-output/<concept>.enriched.json` exits 1, else enrich nothing and report it not done, for main.
+`--in-worktree` stamps anyway, for a user who works only in worktrees.
 
 ## The concept-skill flows
 
@@ -105,7 +112,7 @@ deepening, you run the flows yourself:
 5. **Confirm.** Report which flow ran, which concept skills changed, and their new versions.
 
 These flows call `code-graph.cjs` with `Bash` and read widely with `Agent`. Your `Bash` is for that
-script and read-only `git` (`diff`, `log`, `show`, `rev-parse`) only; never a build, test run, install
+script and read-only `git` (`diff`, `log`, `show`, `rev-parse`, `check-ignore`) only; never a build, test run, install
 or a write outside `.claude/`, `docs/` and `scribe.config.json`; never a commit.
 
 Never hand-edit a concept skill's `metadata.version` or `metadata.last-update`; `skills stamp` writes
@@ -142,7 +149,4 @@ flows and the retrieval skill's "yes, build it" path; never run it unprompted. *
 Read `${CLAUDE_PLUGIN_ROOT}/skills/scribe/enrichment.md` (incremental and whole-concept paths, output
 schema, hard rules). Do not read it otherwise.
 
-## Also true of the other files
-
-`CHANGELOG.md`, `AGENTS.md` File Structure sections and `.claude/rules/` follow the scribe agent's own
-file, not this skill.
+`CHANGELOG.md`, `AGENTS.md`, rules follow the scribe agent's own file.

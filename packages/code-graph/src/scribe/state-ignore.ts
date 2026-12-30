@@ -1,8 +1,12 @@
-// Keeps the update run's own state files out of git: a `.gitignore` in the directory that holds them
-// (next to graph.db, `scribe-output/` by default). The folder itself stays tracked (a consumer commits
-// `<concept>.ast.json` and `.enriched.json` there). The file is written when missing and only ever
-// appended to: a user's own lines are never rewritten or removed. A state file git already tracks is not
+// Keeps the update run's own state files, and the extracted `.ast.json` cache, out of git: a `.gitignore`
+// in the directory that holds them (the state next to graph.db, `scribe-output/` by default; the cache
+// always in `<configRoot>/scribe-output/`). The folder itself stays tracked (a consumer commits
+// `.enriched.json` there, which cannot be regenerated). The file is written when missing and only ever
+// appended to: a user's own lines are never rewritten or removed. A file git already tracks is not
 // helped by an ignore line: it is named, with the command that untracks it, and left to the user.
+//
+// The `.ast.json` pattern is its own category, not a state file: `isStateFile` does not read a leading
+// wildcard, and the commit step leaves state files out, which would stop tracked ones being committed.
 //
 // Node builtins only: the hook path loads this.
 
@@ -14,6 +18,10 @@ import { addExcludePatterns, anchorPrefix, readInstallMode } from "../install-mo
 export const STATE_IGNORE_FILE = ".gitignore";
 
 export const STATE_IGNORE_HEADER = "# code-graph: runner state, never committed (added by code-graph)";
+
+export const AST_IGNORE_HEADER =
+  "# code-graph: extracted graph cache, rebuilt by `code-graph extract` (added by code-graph)";
+export const AST_IGNORE_PATTERN = "/*.ast.json";
 
 /** The HEAD at which the hook last named the tracked state files. */
 export const UNTRACK_NOTICE_FILE = ".update-skills.tracked";
@@ -113,6 +121,19 @@ export function keepAsideCopy(configRoot: string, name: string, bytes: Uint8Arra
  */
 export function ensureStateIgnore(dir: string, dbName?: string): void {
   if (ensureLocalStateExclude(dir, dbName)) return;
+  appendIgnoreLines(dir, STATE_IGNORE_HEADER, patternsFor(dir, dbName));
+}
+
+/**
+ * Ignores the extracted `.ast.json` files in `<configRoot>/scribe-output/` (they always are there). Best
+ * effort, and only where that directory exists. A local install already excludes them (`localExcludePatterns`).
+ */
+export function ensureAstIgnore(configRoot: string): void {
+  if (readInstallMode(configRoot) === "local") return;
+  appendIgnoreLines(join(configRoot, "scribe-output"), AST_IGNORE_HEADER, [AST_IGNORE_PATTERN]);
+}
+
+function appendIgnoreLines(dir: string, header: string, patterns: string[]): void {
   const path = join(dir, STATE_IGNORE_FILE);
   try {
     let current = "";
@@ -123,9 +144,9 @@ export function ensureStateIgnore(dir: string, dbName?: string): void {
     }
     const eol = current.includes("\r\n") ? "\r\n" : "\n";
     const have = new Set(current.split("\n").map((l) => l.trim()));
-    const missing = patternsFor(dir, dbName).filter((p) => !have.has(p));
+    const missing = patterns.filter((p) => !have.has(p));
     if (missing.length === 0) return;
-    const add = have.has(STATE_IGNORE_HEADER) ? missing : [STATE_IGNORE_HEADER, ...missing];
+    const add = have.has(header) ? missing : [header, ...missing];
     const gap = current && !current.endsWith("\n") ? eol : "";
     writeFileSync(path, gap + add.join(eol) + eol, { flag: "a" });
   } catch {
@@ -195,10 +216,42 @@ export function trackedStateFiles(root: string, dirs: string[], dbName?: string)
   return [...found].sort();
 }
 
+/** The `<configRoot>/scribe-output/*.ast.json` files git tracks, relative to `root`; [] outside a repository. */
+export function trackedAstFiles(root: string, configRoot: string): string[] {
+  const base = realish(root);
+  const dir = join(realish(configRoot), "scribe-output");
+  const out = gitText(base, ["ls-files", "-z", "--", `:(literal)${dir}`]);
+  const found = (out?.split("\0").filter(Boolean) ?? []).filter(
+    (path) => path.endsWith(".ast.json") && dirname(resolve(base, path)) === dir
+  );
+  return found.sort();
+}
+
 export const shellWord = (s: string): string => (/^[\w./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
 
-/** The command (run in the project root) that stops git tracking `files`, or null when there are none. */
-export function untrackCommand(files: string[]): string | null {
+/**
+ * The command (run in the project root) that stops git tracking `files`, or null when there are none.
+ * `alsoAdd` is committed with it (the ignore file, so a clone ignores what it no longer tracks).
+ */
+export function untrackCommand(files: string[], alsoAdd: string[] = []): string | null {
   if (files.length === 0) return null;
-  return `git rm --cached ${files.map(shellWord).join(" ")} && git commit -m 'stop tracking code-graph state files'`;
+  const add = alsoAdd.length > 0 ? ` && git add ${alsoAdd.map(shellWord).join(" ")}` : "";
+  return `git rm --cached ${files.map(shellWord).join(" ")}${add} && git commit -m 'stop tracking code-graph state files'`;
+}
+
+/** The command that untracks everything code-graph keeps out of git but git still tracks, or null. */
+export function untrackTrackedCommand(
+  root: string,
+  configRoot: string,
+  dirs: string[],
+  dbName?: string
+): string | null {
+  const ast = trackedAstFiles(root, configRoot);
+  // The ignore lines are in place before the command is shown, so the command can commit them.
+  if (ast.length > 0) ensureAstIgnore(configRoot);
+  const ignore = join(configRoot, "scribe-output", STATE_IGNORE_FILE);
+  // Not one the project ignores itself: `git add` refuses it, and the `&&` chain would stop before the commit.
+  const addable = ast.length > 0 && existsSync(ignore) && gitText(root, ["check-ignore", "--", ignore]) === null;
+  const alsoAdd = addable ? [relative(realish(root), realish(ignore))] : [];
+  return untrackCommand([...trackedStateFiles(root, dirs, dbName), ...ast], alsoAdd);
 }

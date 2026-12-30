@@ -22,6 +22,22 @@ $ARGUMENTS
 (The concept skill to work on, or a gap report naming it. If nothing was passed, run step 1 and ask
 which one.)
 
+## In a linked git worktree
+
+When `git rev-parse --git-dir` and `git rev-parse --git-common-dir` differ, the main checkout stamps after
+the merge. This overrides the steps below:
+
+- Fix only skill and sub-concept text that the task made wrong or that a reported gap names: no broad
+  research pass, and no review driven by the behind-HEAD status (the main checkout would repeat it).
+- Skip `skills stamp`, `extract` and `apply` (steps 7 and 8). `stamp` writes nothing over an existing stamp
+  here; `--in-worktree` stamps anyway, only when the user says they work only in worktrees. Read the graph
+  only where it is already built; otherwise read the source.
+- Exception: a skill created on this branch gets its initial stamp (`--bump initial`).
+- Exception: an `enrich only:` gap runs `extract` and `apply`, because it needs a graph, only when
+  `git check-ignore -q scribe-output/<concept>.enriched.json` exits 1 (not ignored). Where it is ignored the
+  result would vanish with the worktree: enrich nothing and report the gap as not done, to be enriched on
+  the main checkout.
+
 ## Workflow
 
 ### 1. Find it, and read how mature it is
@@ -47,7 +63,9 @@ your starting question.
 that starts with `enrich only:` (search hits an agent used that had no purpose), the skill text is
 not in question: go straight to step 8's **Only a reported gap to close** branch with the named
 vertices. No research pass, no SKILL.md or sub-concept edit, no cleanup, no `skills stamp` (the text
-did not change, so no major bump) and no `extract`. With no graph there is nothing to enrich: stop.
+did not change, so no major bump) and no `extract`. With no graph there is nothing to enrich: stop. A
+graph that is only not built here (no `.ast.json`: a fresh clone or worktree) is built first with
+`cg extract <concept>` then `cg apply <concept>` (in a linked worktree, under the rule above).
 A mix of "enrich only" and ordinary gaps runs the full pass; the named vertices join step 8's
 enrichment.
 

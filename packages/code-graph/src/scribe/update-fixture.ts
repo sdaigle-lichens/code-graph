@@ -163,6 +163,8 @@ function runBehindRecipe(root: string, { concepts }: BehindOptions): void {
   mustCg(root, ["extract", ...names]);
   mustCg(root, ["apply", ...names]);
   git(root, "add", "-A");
+  // A project from before .ast.json was ignored: it tracks them, and they are committed as before.
+  git(root, "add", "-f", ...names.map((n) => `scribe-output/${n}.ast.json`));
   git(root, "commit", "-q", "-m", "stamp concept skills 1.0 and graph");
   writeRel(
     root,

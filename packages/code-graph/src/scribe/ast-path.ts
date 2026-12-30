@@ -30,6 +30,10 @@ function trackedAstPath(configRoot: string, concept: string): string {
   return join(configRoot, "scribe-output", `${concept}.ast.json`);
 }
 
+/** What builds a concept's graph where there is no `.ast.json` (a fresh clone or worktree: it is a local cache). */
+export const buildSteps = (concept: string): string =>
+  `code-graph extract ${concept}, then code-graph apply ${concept}`;
+
 /** Where `extract` writes. */
 export function astWritePath(configRoot: string, concept: string): string {
   const dir = stagingFor(configRoot);

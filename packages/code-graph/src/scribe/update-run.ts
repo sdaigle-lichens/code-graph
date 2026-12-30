@@ -66,7 +66,7 @@ import {
   type CommitOutcome,
   type RunSnapshot,
 } from "./update-commit.js";
-import { ensureStateIgnore, STATE_IGNORE_FILE, trackedStateFiles, untrackCommand } from "./state-ignore.js";
+import { ensureStateIgnore, STATE_IGNORE_FILE, untrackTrackedCommand } from "./state-ignore.js";
 import { count, type HookItem, renderHookMessage } from "./hook-message.js";
 import { takeLoginNotice, takeSettingsNotice, takeUndeclaredNotice, takeUntrackNotice } from "./hook-notice.js";
 import { type CleanupResult, type CleanupSession, dueCleanups, runCleanup } from "./update-cleanup.js";
@@ -503,11 +503,13 @@ function stateDirs(configRoot: string, stateDir: string): [string, string] {
   return [stateDir, join(configRoot, "scribe-output")];
 }
 
-/** The report's line naming the command that untracks state files, or none. The runner never runs it. */
+/** The report's line naming the command that untracks state files and `.ast.json`, or none. The runner never runs it. */
 function untrackReportLines(configRoot: string, stateDir: string, dbName?: string): string[] {
-  const command = untrackCommand(trackedStateFiles(configRoot, stateDirs(configRoot, stateDir), dbName));
+  const command = untrackTrackedCommand(configRoot, configRoot, stateDirs(configRoot, stateDir), dbName);
   return command
-    ? [`- git tracks runner state files (no run commits them); to untrack them, run in ${configRoot}: \`${command}\``]
+    ? [
+        `- git tracks files code-graph keeps out of git (state files, .ast.json cache); to untrack them, run in ${configRoot}: \`${command}\``,
+      ]
     : [];
 }
 
@@ -521,19 +523,28 @@ function pendingRenamesLines(stateDir: string, configRoot: string, command?: str
   }
 }
 
+const LINKED_STAMPS_NOTE =
+  "linked worktree: already stamped concept skills and the repo-level record are left for the main checkout, which stamps after the merge";
+
 /**
  * `refresh-skills --finish-update` (a session's run): marks it finished and, when it was unfinished,
  * writes `UPDATE_REPORT_FILE` with the ambiguous renames still left for a person, so a session run
- * lists them like a hook run. Returns whether a run was finished and those lines (also for stdout).
+ * lists them like a hook run. Returns whether a run was finished and those lines (also for stdout), and
+ * in a linked worktree the line saying which stamps stay with the main checkout.
  */
-export function finishSessionRun(root: string, now: number = Date.now()): { finished: boolean; pending: string[] } {
+export function finishSessionRun(
+  root: string,
+  now: number = Date.now()
+): { finished: boolean; pending: string[]; note?: string } {
   const config = tryLoadConfig(root);
   if (!config) return { finished: false, pending: [] };
   const stateDir = dirname(dbPathFor(config));
   const state = readUpdateState(stateDir);
+  const note = checkoutOf(config.configRoot)?.linked ? LINKED_STAMPS_NOTE : undefined;
+  const said = note ? { note } : {};
   // Only a session's own claim: a stray --finish-update must not end a hook run that the runner still
   // holds, nor overwrite the report the runner will write.
-  if (state?.by !== "session" || !finishUpdateRun(stateDir, 0, now)) return { finished: false, pending: [] };
+  if (state?.by !== "session" || !finishUpdateRun(stateDir, 0, now)) return { finished: false, pending: [], ...said };
   const pending = pendingRenamesLines(stateDir, config.configRoot);
   const lines = [
     `# update-concept-skills (session run)`,
@@ -541,11 +552,12 @@ export function finishSessionRun(root: string, now: number = Date.now()): { fini
     `- finished: ${new Date(now).toISOString()}`,
     `- concepts: ${state.concepts.join(", ") || "(all)"}`,
     `- the session's own report holds the details; changes are left uncommitted (a session's own run never commits): review with git diff`,
+    ...(note ? [`- ${note}`] : []),
     ...untrackReportLines(config.configRoot, stateDir, basename(dbPathFor(config))),
     ...(pending.length > 0 ? ["", ...pending] : []),
   ];
   writeFileSync(join(stateDir, UPDATE_REPORT_FILE), lines.join("\n") + "\n");
-  return { finished: true, pending };
+  return { finished: true, pending, ...said };
 }
 
 async function defaultSelfStamp(root: string, concepts: string[]): Promise<Map<string, JustifyingCommit[]>> {
@@ -842,7 +854,7 @@ export function updateItems(t: UpdateTrigger, env: NodeJS.ProcessEnv = process.e
   if (t.untrack) {
     items.push({
       section: "needs-you",
-      text: `Git tracks code-graph's own state files, so every run leaves them modified. To untrack them (they stay on disk), run in ${t.untrack.root}:`,
+      text: `Git tracks files code-graph keeps out of git (its state files or the rebuildable .ast.json cache). To untrack them (they stay on disk), run in ${t.untrack.root}:`,
       command: t.untrack.command,
     });
   }
@@ -985,6 +997,83 @@ export function cleanupStep(o: {
 }
 
 /**
+ * The self-stamp of a run with no behind concept (the cleanup-only run): stamps the covered concepts whose
+ * SKILL.md moved with the code, refreshes their graph and commits that by itself, as the update run does.
+ * Null when there is nothing to stamp: then nothing is written, the repo-level record included.
+ */
+export async function selfStampStep(o: {
+  root: string;
+  env: NodeJS.ProcessEnv;
+  cliScript: string;
+  cli?: CliRun | undefined;
+}): Promise<{ lines: string[]; complete: boolean; unfinished: string[]; commit?: CommitOutcome } | null> {
+  const config = tryLoadConfig(o.root);
+  if (!config) return null;
+  const { configRoot } = config;
+  const found = await defaultSelfStamp(o.root, Object.keys(config.concepts ?? {})).catch(() => null);
+  if (!found || found.size === 0) return null;
+  const env = { ...o.env, [UNATTENDED_ENV]: "1", [UNATTENDED_ROOT_ENV]: configRoot };
+  const dbPath = dbPathFor(config);
+  const stateDir = dirname(dbPath);
+  const stagingDir = stagingDirFor(stateDir);
+  const command = unattendedCommand(o.cliScript, { env: o.env, cwd: o.root });
+  const snapshot = await snapshotBeforeRun(config, o.env);
+  const artifacts = captureArtifacts(config);
+  const configBefore = readFileSync(join(configRoot, "scribe.config.json"), "utf-8");
+  const install = await installStaged({
+    config,
+    stagingDir,
+    dbPath,
+    inScope: [],
+    cli: o.cli ?? nodeCli(o.cliScript, configRoot),
+    baselines: {},
+    command,
+    selfStamped: [...found].map(([id, commits]) => ({ id, commits })),
+    noSession: true,
+    keepStaging: true,
+  });
+  const unfinished = (install.unfinished ?? []).map((u) => u.id);
+  const lines = [...install.lines];
+  await refreshLocalExclude(configRoot);
+  const dropped = await restoreFailedArtifacts({ before: artifacts, snapshot, configRoot, failed: unfinished, env });
+  lines.push(...dropped.map((n) => `- ${n}`));
+  const owned = declarationOwnership(configRoot, configBefore, install.finished ?? [], install.complete);
+  const output = join(configRoot, "scribe-output");
+  if (existsSync(output)) ensureStateIgnore(output);
+  const commit = await commitRun({
+    snapshot,
+    config: tryLoadConfig(o.root),
+    concepts: [...found.keys()],
+    finished: { ids: (install.finished ?? []).filter((id) => !owned.concerned.includes(id)), config: owned.commit },
+    ignoreFiles: [stateDir, output].map((dir) => join(dir, STATE_IGNORE_FILE)),
+    dbName: basename(dbPath),
+    summary: install.lines,
+    env,
+  });
+  lines.push(
+    readInstallMode(configRoot) === "local"
+      ? `- local install: nothing was committed because ${LOCAL_NO_COMMIT_REASON}; the files stay on disk, excluded from git`
+      : "sha" in commit
+        ? `- commit: ${commit.sha} ${commit.subject} (${commit.files.length} file(s))` +
+          (commit.trouble ? `; git reported: ${commit.trouble}` : "")
+        : `- changes are left uncommitted (review with git diff) because ${commit.reason}`
+  );
+  if (!install.complete) {
+    const toFinish = await toFinishSection({
+      config,
+      configRoot,
+      stagingDir,
+      stagedByThisRun: false,
+      graph: existsSync(dbPath),
+      command,
+      unfinished: install.unfinished ?? [],
+    });
+    lines.push("", ...toFinish);
+  }
+  return { lines, complete: install.complete, unfinished, commit };
+}
+
+/**
  * The detached runner (`refresh-skills --run-update <token>`): heartbeats the lock it was handed, runs
  * `claude -p` on the update-concept-skills skill, writes the report, marks the run finished and
  * releases the lock. A complete run's files are committed (`update-commit.ts`). Returns the claude exit
@@ -1092,8 +1181,12 @@ export async function runUpdate(
       try {
         const scope = concepts.length > 0 ? concepts : await conceptsBehindHead(root);
         for (const id of scope) runConcepts.add(id);
-        const found = await (o.selfStamp ?? defaultSelfStamp)(root, scope);
+        // A concept whose commits all updated its skill is not behind, so it is never in `scope`: every
+        // started run stamps those too (their recorded commit is older than the covered ones).
+        const declared = Object.keys(config?.concepts ?? {});
+        const found = await (o.selfStamp ?? defaultSelfStamp)(root, [...new Set([...scope, ...declared])]);
         selfStamped = [...found].map(([id, commits]) => ({ id, commits }));
+        for (const id of found.keys()) runConcepts.add(id);
         if (selfStamped.length > 0) concepts = scope.filter((c) => !found.has(c));
       } catch {
         selfStamped = []; // the check is an optimisation: any failure sends everything to the session

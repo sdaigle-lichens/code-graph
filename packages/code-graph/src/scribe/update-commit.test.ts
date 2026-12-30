@@ -155,10 +155,24 @@ describe("a complete run whose files were clean", () => {
     mustCg(root, ["apply", "alpha", "beta"]);
     assert.deepEqual(status(), []);
 
-    const r = await runOnce();
+    // A draft that keeps the skill's stamp, as a session's copy of the SKILL.md does.
+    const r = await runOnce(
+      session((staging) => {
+        stageSkill(staging, "alpha", readRel(root, ALPHA_PATH) + "\nBefore any discount.\n");
+        writeManifest(staging, [{ id: "alpha", action: "revised" }]);
+      })
+    );
 
     assert.ok(r.state.commit, r.report);
-    assert.deepEqual(committedFiles(), RUN_FILES);
+    // No --in-worktree from the runner: the stamped skill keeps its stamp and the repo record stays for main.
+    assert.deepEqual(
+      committedFiles(),
+      RUN_FILES.filter((f) => f !== "scribe.config.json")
+    );
+    assert.match(r.report, /not stamped, left for the main checkout .*: alpha, the repo-level record$/m);
+    assert.doesNotMatch(r.report, /record was advanced/);
+    const stamp = /last-update: .*/;
+    assert.equal(stamp.exec(readRel(root, ALPHA_PATH))?.[0], stamp.exec(readRel(main, ALPHA_PATH))?.[0]);
     assert.equal(git(root, "branch", "--show-current").trim(), "worker");
     assert.deepEqual(status(), []);
     assert.equal(git(main, "rev-parse", "HEAD").trim(), mainHead);
@@ -245,7 +259,9 @@ describe("a complete run whose files were clean", () => {
     );
     assert.ok(r.state.commit, r.report);
     const files = committedFiles();
-    for (const f of [...RUN_FILES, ".claude/skills/gamma/SKILL.md", "scribe-output/gamma.ast.json"]) {
+    // A new concept's .ast.json is ignored from the start, also where older ones are tracked.
+    assert.ok(!files.includes("scribe-output/gamma.ast.json"), files.join(", "));
+    for (const f of [...RUN_FILES, ".claude/skills/gamma/SKILL.md"]) {
       assert.ok(files.includes(f), `${f} in ${files.join(", ")}`);
     }
     assert.ok(files.includes("scribe-output/beta.ast.json"), files.join(", "));
@@ -394,6 +410,7 @@ describe("review fixes: a project nested below the repository top", () => {
     mustCg(app, ["extract", "alpha", "beta"]);
     mustCg(app, ["apply", "alpha", "beta"]);
     git(outer, "add", "-A");
+    git(outer, "add", "-f", "packages/app/scribe-output/alpha.ast.json", "packages/app/scribe-output/beta.ast.json");
     git(outer, "commit", "-q", "-m", "stamp concept skills 1.0 and graph");
     writeRel(
       app,

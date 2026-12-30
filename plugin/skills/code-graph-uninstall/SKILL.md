@@ -48,7 +48,9 @@ $ARGUMENTS
 
    b. **The `.gitignore` line** from install step 6: `scribe-output/graph.db*` (or `<dbPath>*` when
       `scribe.config.json` sets `dbPath`) in `${CLAUDE_PROJECT_DIR:-.}/.gitignore`. Removing it makes
-      the store files show up in `git status` again. On yes, remove only that line.
+      the store files show up in `git status` again. On yes, remove only that line. The lines code-graph
+      itself wrote in `scribe-output/.gitignore` (state files, the `.ast.json` cache) are part of the kept
+      `scribe-output/` directory: leave them.
 
    c. **The `sandbox.filesystem.allowRead` entry** from install step 7: the absolute
       `<XDG_CACHE_HOME|~/.cache>/code-graph` path, in `~/.claude/settings.json` (user) or

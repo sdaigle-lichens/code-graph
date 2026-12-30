@@ -279,6 +279,8 @@ export async function installStaged(o: {
   selfStamped?: { id: string; commits: { sha: string; subject: string }[] }[];
   /** No session ran (every behind concept was self-stamped): no manifest is expected. */
   noSession?: boolean;
+  /** Leave the staging directory alone: a run that never wrote to it keeps an earlier run's drafts. */
+  keepStaging?: boolean;
 }): Promise<InstallResult> {
   const root = o.config.configRoot;
   const problems: string[] = [];
@@ -371,7 +373,7 @@ export async function installStaged(o: {
   }
   // Concepts the runner stamps itself: remember each SKILL.md's bytes so a failed graph refresh puts it back.
   const selfIds: string[] = [];
-  const selfLines: string[] = [];
+  const selfLines = new Map<string, string[]>();
   // A stamp-only concept's SKILL.md changes only by its stamp, but its committed .ast.json holds the SKILL.md
   // body and hash: it is extracted and applied after the stamp like every other stamped concept (task 091).
   const stampOnlyIds: string[] = [];
@@ -400,8 +402,10 @@ export async function installStaged(o: {
       continue;
     }
     selfIds.push(s.id);
-    selfLines.push(`- ${s.id}: ${s.commits.length} commit(s) touched its files and its SKILL.md`);
-    for (const c of s.commits) selfLines.push(`  - ${c.sha} ${c.subject}`);
+    selfLines.set(s.id, [
+      `- ${s.id}: ${s.commits.length} commit(s) touched its files and its SKILL.md`,
+      ...s.commits.map((c) => `  - ${c.sha} ${c.subject}`),
+    ]);
   }
 
   const restored = new Set<string>();
@@ -433,7 +437,12 @@ export async function installStaged(o: {
   };
   const step = async (label: string, args: string[]) => {
     const r = await o.cli(args);
-    if (r.code === 0) return true;
+    if (r.code === 0) {
+      for (const m of `${r.stdout}\n${r.stderr}`.matchAll(/not stamped: (.+?) \(linked worktree:/g)) {
+        for (const name of (m[1] as string).split(", ")) leftToMain.add(name);
+      }
+      return true;
+    }
     // A refused write (stamp exit 9, or an extract/apply/stamp errno) names its path in the output.
     // SQLite reports a refused graph.db write without an errno path.
     const hit =
@@ -449,6 +458,9 @@ export async function installStaged(o: {
     problems.push(`${label} exited ${r.code ?? "without starting"}: ${detail}`);
     return false;
   };
+  // What `skills stamp` left for the main checkout: in a linked worktree it keeps an existing stamp and exits 0.
+  // Only a person passes --in-worktree, so the runner reports what stayed unstamped instead.
+  const leftToMain = new Set<string>();
   /** The bytes of the SKILL.md `skills stamp <id>` writes (resolved as the CLI does); null when unreadable. */
   const stampTarget = async (id: string): Promise<Buffer | null> => {
     try {
@@ -515,7 +527,7 @@ export async function installStaged(o: {
 
   const complete =
     problems.length === 0 && (await step("skills stamp --bump minor", ["skills", "stamp", "--bump", "minor"]));
-  if (complete) {
+  if (complete && !o.keepStaging) {
     try {
       removeStaging(o.stagingDir);
     } catch (err) {
@@ -559,23 +571,31 @@ export async function installStaged(o: {
     }
     notes.push(...rollbackNotes(back));
   }
+  const stampedAlone = [...selfLines].filter(([id]) => !leftToMain.has(id)).flatMap(([, l]) => l);
   const lines = [
     "## Installed by the runner",
     "",
     complete
-      ? "- status: complete; the repo-level record was advanced"
+      ? leftToMain.has("the repo-level record")
+        ? "- status: complete"
+        : "- status: complete; the repo-level record was advanced"
       : "- status: **incomplete**; the repo-level record was not advanced, and the staging directory was kept",
     ...notes.map((n) => `- ${n}`),
+    ...(leftToMain.size > 0
+      ? [
+          `- linked worktree: not stamped, left for the main checkout to stamp after the merge: ${[...leftToMain].join(", ")}`,
+        ]
+      : []),
     ...problems.map((p) => `- failed: ${p}`),
     ...refused.map((r) => `- refused: ${r.code} on ${r.path}`),
     ...(refused.length > 0 ? [`- ${SANDBOXED_RUNNER}`] : []),
-    ...(selfLines.length > 0
+    ...(stampedAlone.length > 0
       ? [
           "",
           "## Stamped without a session",
           "",
           "The SKILL.md moved with the code in every commit below.",
-          ...selfLines,
+          ...stampedAlone,
         ]
       : []),
   ];

@@ -50,6 +50,7 @@ import {
   readAgentsList,
   readConceptSkillsState,
   resolveProjectRoot,
+  checkoutOf,
   writeAgentsList,
   writeConceptSkillsState,
 } from "./state.js";
@@ -103,6 +104,35 @@ interface StampOpts extends RootOpts {
   print?: boolean;
   json?: boolean;
   reviewed?: boolean;
+  inWorktree?: boolean;
+}
+
+const MAIN_STAMPS = "linked worktree: the main checkout stamps after the merge; --in-worktree stamps here";
+
+/** The targets that already carry a stamp. One that cannot be resolved is left to the planner's own error. */
+async function alreadyStamped(projectRoot: string, targets: string[]): Promise<Set<string>> {
+  const found = new Set<string>();
+  for (const target of targets) {
+    try {
+      // Resolved as the planner resolves it: a directory name need not be the skill's frontmatter `name`.
+      const skill =
+        (await findConceptSkill(projectRoot, target)) ??
+        (await findConceptSkill(projectRoot, (await resolveSkillPath(projectRoot, target)) ?? target));
+      if (skill?.lastUpdate) found.add(target);
+    } catch {
+      // ambiguous or unreadable: the planner reports it
+    }
+  }
+  return found;
+}
+
+/** Says, in one line, what a linked worktree leaves for the main checkout to stamp. */
+function reportNotStamped(skipped: string[], asJson: boolean | undefined, others: boolean): void {
+  const line = `not stamped: ${skipped.join(", ")} (${MAIN_STAMPS})`;
+  // With other skills stamped in the same call, stdout stays their output alone.
+  if (others) process.stderr.write(`code-graph skills: ${line}\n`);
+  else if (asJson) json({ written: false, skipped, reason: MAIN_STAMPS });
+  else out(line);
 }
 
 /** One skill's stamp, computed but not yet written. */
@@ -320,14 +350,23 @@ export function registerSkillsCommands(program: Command): void {
       "--reviewed",
       "silence the blind-stamp warning: only after reading the SKILL.md against the changed mapped files"
     )
+    .option(
+      "--in-worktree",
+      "stamp in a linked git worktree too (by default an existing stamp is left for the main checkout)"
+    )
     .option(rootOption, rootHelp)
     .action(async (targetsArg: string[] | undefined, opts: StampOpts) => {
-      const targets = targetsArg ?? [];
+      let targets = targetsArg ?? [];
       const projectRoot = resolveProjectRoot(opts.root, process.env, "create");
       const lastUpdate = stampCommit(projectRoot, opts.sha);
+      // A stamp made on a branch conflicts with the next one: in a linked worktree only a first stamp is written.
+      const leaveStamps = !opts.inWorktree && !!checkoutOf(projectRoot)?.linked;
 
       if (targets.length === 0) {
         const current = readConceptSkillsState(projectRoot);
+        if (leaveStamps && (current?.version || current?.last_update)) {
+          return reportNotStamped(["the repo-level record"], opts.json, false);
+        }
         // No version yet: the first stamp is `initial`. An existing one is never reset implicitly;
         // create (initial), update (minor) and deepen (major) differ, so the caller must say which.
         if (!opts.bump && current?.version) {
@@ -345,6 +384,15 @@ export function registerSkillsCommands(program: Command): void {
           die((err as Error).message);
         }
         return json({ written, version, last_update: lastUpdate, path: configPath(projectRoot) });
+      }
+
+      if (leaveStamps) {
+        const skip = await alreadyStamped(projectRoot, targets);
+        if (skip.size > 0) {
+          targets = targets.filter((t) => !skip.has(t));
+          reportNotStamped([...skip], opts.json, targets.length > 0);
+          if (targets.length === 0) return;
+        }
       }
 
       if (targets.length > 1) return stampBatch(projectRoot, targets, { ...opts, lastUpdate });
@@ -487,6 +535,12 @@ export function registerSkillsCommands(program: Command): void {
         const { dbPathFor, tryLoadConfig } = await import("../config.js");
         const config = tryLoadConfig(projectRoot);
         const dbFile = config ? dbPathFor(config) : null;
+        if (config) {
+          const { astReadPath } = await import("../scribe/ast-path.js");
+          for (const c of report.concepts) {
+            if (c.concept && !existsSync(astReadPath(config.configRoot, c.concept))) c.notBuilt = true;
+          }
+        }
         if (config && dbFile && existsSync(dbFile)) {
           const { graphFreshness } = await import("../scribe/freshness.js");
           const fresh = graphFreshness(
@@ -516,7 +570,9 @@ export function registerSkillsCommands(program: Command): void {
           : c.commitsSince === null
             ? c.reason
             : `${c.commitsSince} commit(s), ${c.filesChanged.length} file(s)`;
-        const g = c.graph ? `  graph: ${c.graph.changed} changed, ${c.graph.stale} stale` : "";
+        let g = c.graph ? `  graph: ${c.graph.changed} changed, ${c.graph.stale} stale` : "";
+        if (c.notBuilt && c.concept)
+          g = `  graph: not built (run code-graph extract ${c.concept}, then apply ${c.concept})`;
         const u = c.unextracted && (c.unextracted.files.length > 0 ? `  ${formatUnextracted(c.unextracted)}` : "");
         out(
           `  ${name}  ${v}  ${since}${g}${u ?? ""}${c.path ? `  ${relative(process.cwd(), join(projectRoot, c.path))}` : ""}`

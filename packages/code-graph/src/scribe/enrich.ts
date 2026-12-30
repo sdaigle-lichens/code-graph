@@ -16,7 +16,7 @@ import {
   type EnrichedVertex,
   type Vertex,
 } from "../schema.js";
-import { astReadPath } from "./ast-path.js";
+import { astReadPath, buildSteps } from "./ast-path.js";
 import { writeFileAtomic } from "./atomic-write.js";
 
 /**
@@ -68,7 +68,9 @@ function agentEdgeKey(e: AgentEdge): string {
 
 function loadAst(configRoot: string, concept: string): AstDoc {
   const astPath = astReadPath(configRoot, concept);
-  if (!existsSync(astPath)) fail(`${astPath} not found — run: code-graph extract ${concept}`);
+  if (!existsSync(astPath)) {
+    fail(`graph of ${concept} is not built: ${astPath} not found — run: ${buildSteps(concept)}`);
+  }
   try {
     const doc = AstDocSchema.parse(JSON.parse(readFileSync(astPath, "utf-8")));
     if (doc.concept !== concept) fail(`ast.json concept "${doc.concept}" !== arg "${concept}"`);
@@ -308,6 +310,9 @@ export function enrichTargetsRollup(opts: Pick<EnrichTargetsOptions, "json" | "a
   }
   if (neverApplied.length > 0) {
     console.log(`  never applied (first-time build, not incremental): ${neverApplied.join(", ")}`);
+  }
+  if (notExtracted.length > 0) {
+    console.log(`  graph not built: ${notExtracted.join(", ")} — run: ${buildSteps("<concept>")}`);
   }
 }
 

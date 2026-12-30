@@ -94,6 +94,12 @@ Shortens at most one concept skill per run, the one furthest over its limit (siz
 - Batch (`runForConcepts`): one name without `--all` runs the single-concept path. Several names or `--all` run in config order, go past a failure, then print `<command>: N of M concept(s) failed: …` and exit 1. `drift --json` in a batch prints one `{ concepts, failed }` line.
 - **Errors print, then throw `ReportedError`; never `process.exit`** in `apply` and `extract`, so a batch reaches the next concept. A dry run returns instead of exiting 0. `reportAndThrow` is the one place for this; do not write another.
 
+**Cache (`.ast.json` is local)**
+
+- `ensureAstIgnore` (`state-ignore.ts`) writes `/*.ast.json` into `<configRoot>/scribe-output/.gitignore` under its own header, also with a custom `dbPath` and also where `.ast.json` files are tracked. It is not a state file: the state-file matcher does not read a leading wildcard, and the runner's commit step leaves out state files only.
+- Tracked `.ast.json` files are never untracked automatically. `untrackTrackedCommand` names them with the state files in the once-per-HEAD notice (and the run's report); only the user runs `git rm --cached`. Until then they are refreshed and committed as before. An ignored `.ast.json` is never added, committed or reported as uncommitted.
+- No `.ast.json`: `buildSteps` (`ast-path.ts`) gives `code-graph extract <c>, then code-graph apply <c>`. `skills status` says `notBuilt`, `enrich targets --summary` (no concept) prints `graph not built:`, and query commands say `not built` only when the store holds no vertex and no doc row (`noteNotBuilt`, `query/preflight.ts`). Never stale.
+
 **Store**
 
 - **`ensure-store.mjs` (`just store-fresh`)** builds a concept the store lacks, or one behind the code: no readable `.ast.json`, no `meta.files`, `unextractedChanges` reports a file, the store's `key -> contentHash` differs from the `.ast.json`, or `changedSkillsIn` (the `refresh-skills` comparison) reports its SKILL.md. A current concept is never rebuilt (enriched file untouched). It applies with `--defer-renames`; exit 10 makes it exit 3 naming `just regraph` / `code-graph apply <concept>`, before any score.

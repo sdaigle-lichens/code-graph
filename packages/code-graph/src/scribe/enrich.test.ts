@@ -746,6 +746,7 @@ describe("enrich targets --summary with no concept (cross-concept roll-up)", () 
       `  fresh: 0 (never applied, not extracted)`,
       `  guide: ${t("guide")}`,
       `  never applied (first-time build, not incremental): pending, fresh`,
+      `  graph not built: fresh — run: code-graph extract <concept>, then code-graph apply <concept>`,
     ]);
   });
 

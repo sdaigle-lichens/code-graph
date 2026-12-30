@@ -15,7 +15,11 @@ not merged into HEAD, the hook refreshes and starts nothing and writes nothing; 
 worktree path and branch. Merging the branch or removing the worktree resumes it. Commands you run
 yourself are not paused.
 
-**The hook commits the `.ast.json` files its refresh left different (0.3.63).** When the refresh leaves a
+**`.ast.json` files are a local cache, like `graph.db`:** code-graph has git ignore them
+(`scribe-output/.gitignore`). Where git already tracks them, nothing is untracked: the hook names the
+`git rm --cached` command once per HEAD (only the user runs it), and until then:
+
+**The hook commits the tracked `.ast.json` files its refresh left different (0.3.63).** When the refresh leaves a
 concept's `<concept>.ast.json` different from HEAD, the hook commits exactly those files, in one commit
 `chore(skills): re-extract <concepts> after merge`, under the refresh lock and before it starts any update
 run (so it also commits when a run starts). Its message names the commit, or the reason nothing was
@@ -23,7 +27,7 @@ committed for each concept. It is skipped, with the reason, during a rebase, mer
 cherry-pick, revert or on a detached HEAD; with `CODE_GRAPH_AUTO_COMMIT=0`; in a local install; inside an
 unattended run; when the file already had an uncommitted change before the refresh, or its removal is
 staged; when its SKILL.md or mapped files had uncommitted changes (the extract read them); when git does
-not track the file yet; or when less than 5 s of the hook's budget is left. The budget is 105 s of the
+not track the file yet (an ignored one is never added or reported); or when less than 5 s of the hook's budget is left. The budget is 105 s of the
 hook's 120 s timeout, and the commit gets at most 60 s. A refused commit is reported, not retried, and
 hooks are never bypassed (no `--no-verify`). No other file goes into it.
 
@@ -86,7 +90,9 @@ as it was, and the hook tries it again after 24 hours at the earliest. The repor
 `type: concept-skill` marker but no concept, so no update or refresh ever covers it. It is named once.
 Offer the user to declare it with `add-concept`; do not edit the config unasked.
 
-**At the end of a task, update the concepts it touched.** Run
+**At the end of a task, update the concepts it touched.** Not in a linked git worktree: there, follow the
+scribe skill's "In a linked git worktree" rules instead (no status-driven review, no stamp). On the main
+checkout, run
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/code-graph.cjs" skills status --summary`. When a concept the task
 touched (its globs cover a file the task changed, or its SKILL.md was the subject) shows `commits > 0`
 or a non-zero `unextracted` count, run `update-concept-skills` with

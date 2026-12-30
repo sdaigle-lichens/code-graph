@@ -149,7 +149,7 @@ describe("takeUntrackNotice: the same gate as the rename question", () => {
     const cmd = takeUntrackNotice(true, root, stateDir, [stateDir]);
     assert.match(
       cmd ?? "",
-      /^git rm --cached .*\.update-skills\.json && git commit -m 'stop tracking code-graph state files'$/
+      /^git rm --cached .*\.update-skills\.json .*\.ast\.json && git commit -m 'stop tracking code-graph state files'$/
     );
   });
 
@@ -162,6 +162,8 @@ describe("takeUntrackNotice: the same gate as the rename question", () => {
   });
 
   it("nothing tracked: no command, no record", () => {
+    git(root, "rm", "-q", "--cached", "scribe-output/alpha.ast.json", "scribe-output/beta.ast.json");
+    git(root, "commit", "-q", "-m", "untrack the .ast.json files");
     assert.equal(takeUntrackNotice(true, root, stateDir, [stateDir]), null);
     assert.equal(recordOf(UNTRACK_NOTICE_FILE), null);
   });

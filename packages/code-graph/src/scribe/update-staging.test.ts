@@ -664,7 +664,7 @@ describe("a concept whose SKILL.md moved with the code is stamped without a sess
     assert.equal(fs.existsSync(stagingDirFor(path.join(project, "scribe-output"))), false, "no staging dir is left");
   });
 
-  it("a run resolved from HEAD leaves alone a concept whose SKILL.md moved with the code", async () => {
+  it("a run resolved from HEAD also stamps a covered concept, without passing it to the session", async () => {
     const project = buildStampedProject({ alpha: "both", beta: "code" });
     const skill = readRel(project, ".claude/skills/alpha/SKILL.md");
     const r = await runProject(project, [], {
@@ -674,9 +674,10 @@ describe("a concept whose SKILL.md moved with the code is stamped without a sess
       },
     });
     assert.equal(r.prompts.length, 1);
-    assert.doesNotMatch(r.report, /^## Stamped without a session$/m);
+    assert.match(r.report, /^## Stamped without a session$/m);
     assert.match(r.report, /^- result: complete$/m);
-    assert.equal(readRel(project, ".claude/skills/alpha/SKILL.md"), skill, "alpha is not behind HEAD");
+    assert.notEqual(readRel(project, ".claude/skills/alpha/SKILL.md"), skill, "alpha is covered: stamped");
+    assert.doesNotMatch(r.prompts[0] as string, /concepts:[^;\n]*alpha/);
   });
 
   for (const concepts of [["alpha", "beta"]]) {

@@ -13,10 +13,9 @@ import {
   LOGIN_NOTICE_FILE,
   RENAME_NOTICE_FILE,
   SETTINGS_NOTICE_FILE,
-  trackedStateFiles,
   UNDECLARED_NOTICE_FILE,
   UNTRACK_NOTICE_FILE,
-  untrackCommand,
+  untrackTrackedCommand,
 } from "./state-ignore.js";
 import { isUnattended } from "./unattended-guard.js";
 
@@ -114,7 +113,7 @@ export function takeUndeclaredNotice(
 }
 
 /**
- * `untrackCommand` for the hook, behind the same gate; null when nothing is tracked or the notice is not
+ * `untrackTrackedCommand` for the hook (state files and `.ast.json`), behind the same gate; null when nothing is tracked or the notice is not
  * due (the run's report still names the command).
  */
 export function takeUntrackNotice(
@@ -125,6 +124,6 @@ export function takeUntrackNotice(
   dbName?: string
 ): string | null {
   if (!allowed) return null;
-  const command = untrackCommand(trackedStateFiles(root, dirs, dbName));
+  const command = untrackTrackedCommand(root, root, dirs, dbName);
   return command && takeOncePerHead(root, stateDir, UNTRACK_NOTICE_FILE, dbName) ? command : null;
 }
