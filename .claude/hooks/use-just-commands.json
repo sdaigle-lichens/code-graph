@@ -20,6 +20,10 @@
     { "command": "pnpm format", "message": "Use `just format-file <file>` or `just format`." },
     { "command": "pnpm run format", "message": "Use `just format-file <file>` or `just format`." },
     { "command": "prettier", "message": "Use `just check`, `just format-file <file>` or `just format`." },
+    {
+      "command": "turbo",
+      "message": "Use `just build`, `just typecheck`, `just test`, `just check` or `just verify`."
+    },
     { "command": "cargo build", "message": "Use `just zed-build`." }
   ]
 }
