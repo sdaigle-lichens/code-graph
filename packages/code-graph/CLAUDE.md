@@ -264,8 +264,8 @@ write to stdout, which would crash a host process) and `extract.ts` / `catalog.t
   (`update-run.ts`) serves both callers: `runUpdate` after its own commit, and `runCleanupOnly` (`cleanup-run.ts`) when nothing is
   behind. A failure restores every byte and goes in `.update-skills.cleanup.json` for 24 h; without that record a refused draft would
   be paid for again every interval. `skills stamp` must keep the `cleaned-size` keys. Tests: `scribe/update-cleanup.test.ts`.
-- **Behind count**: a commit whose own SKILL.md change is a real update is not counted (`conceptWindow`, `skills/report.ts`).
-  Every consumer reads that one count; do not count commits again elsewhere.
+- **Behind count**: a commit that makes a real update (more than the stamp lines) of the concept's SKILL.md or one of its
+  `sub-concepts/*.md` is not counted (`conceptWindow`, `skills/report.ts`). Every consumer reads that one count; do not count commits again elsewhere.
 - Edits to `extract.ts` change `contentHash`; drift shows "changed" until `apply` runs.
 - A repo-level `skills stamp` without `--bump` **refuses** (exit 1, nothing written) when a
   version exists (config or legacy file); `--bump initial` resets to 1.0 on purpose. Always pass `--bump`.
@@ -276,6 +276,6 @@ write to stdout, which would crash a host process) and `extract.ts` / `catalog.t
   resolves: no `--sha` and HEAD unreadable, or a `--sha` that is not hex and not a commit (`isCommitSha`). Refs like `HEAD~1` are refused.
 - `skills check` reports `badStamps` (`stampProblem`: `empty` or `unresolvable`; repo-level record as `concept: null`); any entry makes `ok` false.
 - `skills stamp <skill>` **warns, never refuses** on a blind stamp (`blindStampWarning`, `skills/report.ts`):
-  mapped files changed since the previous `last-update`, SKILL.md unchanged in the window and in the working
-  tree (staged or not). Stderr + `warning` in the JSON; `--reviewed` suppresses; exit 9 is unaffected.
+  mapped files changed since the previous `last-update`, SKILL.md and `sub-concepts/*.md` unchanged in the window and in
+  the working tree (staged or not). Stderr + `warning` in the JSON; `--reviewed` suppresses; exit 9 is unaffected.
   `skills status <skill>` lists changed files with commit counts (`filesChangedCounts`) and unchanged ones.
