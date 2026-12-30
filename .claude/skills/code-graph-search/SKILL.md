@@ -4,8 +4,8 @@ description: Reference for how `code-graph search` works — BM25 seed → graph
 allowed-tools: Read
 metadata:
   type: concept-skill
-  version: "1.7"
-  last-update: cbd57a0986b107e492e9b7ee37c24d4ebf531016
+  version: "1.8"
+  last-update: 5ccc6782cc736498f869d4e1cfb07763a47abbc4
 ---
 
 ## When to use
