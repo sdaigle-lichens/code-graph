@@ -283,3 +283,36 @@ describe("unattended skill cleanup: the run", () => {
     assert.ok(!cleanupTools.some((t) => t.includes("cli.js")));
   });
 });
+
+describe("the cleanup session's usage and text in the report (task 113)", () => {
+  const RESULT = JSON.stringify({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    result: "Trimmed beta.",
+    total_cost_usd: 0.5,
+    modelUsage: {
+      "model-c": { inputTokens: 7, outputTokens: 8, cacheReadInputTokens: 9, cacheCreationInputTokens: 0 },
+    },
+  });
+
+  it("shows the cleanup session's tokens, cost and model, and its text readably", async () => {
+    growBeta();
+    const { report } = await cleanup(async (args, o) => ({ ...(await cleaning(trim)(args, o)), stdout: RESULT }));
+    assert.ok(
+      report.includes(
+        "- cleanup session usage: model model-c; tokens: input 7, output 8, cache read 9, cache write 0; cost $0.5000"
+      ),
+      report
+    );
+    assert.match(report, /Trimmed beta\./);
+    assert.doesNotMatch(report, /"subtype"/);
+  });
+
+  it("says the cleanup usage is unavailable for plain text, and the cleanup still lands", async () => {
+    const grown = growBeta();
+    const { report } = await cleanup(cleaning(trim));
+    assert.match(report, /- cleanup session usage: unavailable \(claude gave no token, cost or model figures\)/);
+    assert.notEqual(readRel(root, BETA), grown);
+  });
+});

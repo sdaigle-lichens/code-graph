@@ -46,7 +46,7 @@ task whose commits updated its skills starts no run for them. A merge commit cou
 under the globs (a conflict resolution). A local install, whose SKILL.md is untracked, counts every commit. The run
 is detached (the stop is not delayed) and holds the refresh-skills lock while it works; its report is
 `scribe-output/update-skills-report.md`, announced at the next stop after it ends. The run commits the files
-of the concepts it finished (`docs(skills): unattended update (...)`), complete or incomplete, by name only: a `sub-concepts/` file, or a concept added to `scribe.config.json` during the run, stays uncommitted and the report names it. The report and that message name the commit (with git's error text, trimmed, when git refused), or say why nothing was
+of the concepts it finished (`docs(skills): unattended update (...)`), complete or incomplete; an incomplete run commits by name only: a `sub-concepts/` file the runner did not install, or a concept added to `scribe.config.json` during the run, stays uncommitted and the report names it. The report and that message name the commit (with git's error text, trimmed, when git refused), or say why nothing was
 committed (a file of a finished concept, other than its `.ast.json`, already uncommitted before the run; a
 rebase, merge, squash merge, cherry-pick, revert or detached HEAD; a refused commit; or `CODE_GRAPH_AUTO_COMMIT=0`).
 A modified `<concept>.ast.json` does not block: the runner re-extracts each concept it stamps and commits it,
@@ -55,20 +55,23 @@ unless the user staged its removal, which stays staged. The session's own extrac
 runner's state files are never committed; when git tracks one, the report and the hook (under the rename question's once-per-HEAD rule)
 name the `git rm --cached` command. Only the user runs it. No run starts while the lock is held (the
 message names its holder: kind of run, pid, start time, concepts), while another update (hook- or session-started) is
-unfinished, or within the minimum interval since the last one started (60 minutes;
-`CODE_GRAPH_UPDATE_INTERVAL_MINUTES`). `CODE_GRAPH_AUTO_UPDATE=0` turns the trigger off;
+unfinished, or within the minimum interval since the last one started (240 minutes before a hook-started
+run, 60 before a session's own claim; `CODE_GRAPH_UPDATE_INTERVAL_MINUTES` or `--update-interval` sets both). `CODE_GRAPH_AUTO_UPDATE=0` turns the trigger off;
 `CODE_GRAPH_UPDATE_MODEL` picks the run's model (the `claude` CLI's default otherwise). The run is
 `--permission-mode dontAsk`: it may edit only its staging directory and `scribe.config.json`, and
 anything else is denied. Its prompt names the one code-graph command it may run (`command:`, `node`
 (or the runner's Node by absolute path when `PATH`'s `node` is missing or another binary) and the CLI
 path): the session types that text in place of the quoted `${CLAUDE_PLUGIN_ROOT}` form, which fails the
 allow rule. The headless run cannot write `.claude/`, so it
-stages its SKILL.md files and a manifest in `scribe-output/update-staging/`. The runner installs and
-stamps them afterwards, and reports the run as incomplete (repo-level record untouched) when any concept
-failed, or its SKILL.md was edited during the run (the runner does not overwrite it). An incomplete run's report ends with "To finish": each unfinished concept, its staged file and
-the command or skill that finishes it; the lock is released however the run ends. A staged file is
-installed with `refresh-skills --install-staged <concept>` (it refuses a draft whose SKILL.md changed since
-it was staged): first Read `../update-concept-skills/references/finish-incomplete-run.md`, relative to this
+stages its SKILL.md and `sub-concepts/*.md` files and a manifest in `scribe-output/update-staging/`; it
+writes skill text only and enriches nothing. The runner installs, stamps, extracts and applies them
+afterwards, and reports the run as incomplete (repo-level record untouched) when any concept failed, one of
+its files was edited during the run (the runner does not overwrite it), or its staged set added a broken
+sub-concept link. No sub-concept file is deleted: the report lists the obsolete ones for the user. Each
+session's tokens, cost and model are in the report. An incomplete run's report ends with "To finish": each
+unfinished concept, its staged files and the command or skill that finishes it; the lock is released
+however the run ends. A staged set is installed with `refresh-skills --install-staged <concept>` (it
+refuses a set whose target changed since it was staged): first Read `../update-concept-skills/references/finish-incomplete-run.md`, relative to this
 file's directory. Before starting `claude`, the runner stamps by itself (no session) every concept whose SKILL.md
 already moved with its code (every commit since its `last-update` that touched its files made a real update
 of its SKILL.md, and no uncommitted change to them), among the concepts it was given, or those behind HEAD when

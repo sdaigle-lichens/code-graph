@@ -159,15 +159,15 @@ Do not run the `scribe` enrichment — no SKILL.md exists yet, and enrichment is
 
 The concept needs a SKILL.md, and writing one is that skill's job, not this one's. Offer to invoke
 the `update-single-concept-skill` skill for the new concept (a new concept is a skeleton, so the pass is
-broad — mechanism, file map, relationships, traps — then it stamps, runs `extract` + `apply` and
-offers the `scribe` enrichment). If the user declines, leave it declared and say so.
+broad — mechanism, file map, relationships, traps — then it stamps and runs `extract` + `apply`; it
+enriches nothing unless asked). If the user declines, leave it declared and say so.
 
 Report to the user:
 ```
 Added and built `web/workorder-store` structurally (N vertices, M edges).
 
 Next: update-single-concept-skill web/workorder-store  (writes its SKILL.md, stamps it)
-Then: enrich web/workorder-store (scribe skill)
+Optional, only if you ask for it: enrich web/workorder-store (scribe skill)
 ```
 
 **No tsconfig:** `catalog`, `extract` and `apply` need one. Without it, still add the config key

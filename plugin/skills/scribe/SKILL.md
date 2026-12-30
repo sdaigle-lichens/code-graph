@@ -69,7 +69,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/code-graph.cjs" apply <concept>
 ```
 
 Run each alone in its own Bash call. `apply` reports drift; enrichment (`enrichment.md`) is a separate,
-token-spending step, run only when asked or called for by `update-concept-skills`.
+token-spending step, on demand only (below).
 
 A Stop/SubagentStop hook also runs both at each stop; if its message has an item under "Needs you" or names
 an update run, Read `${CLAUDE_PLUGIN_ROOT}/skills/scribe/refresh-hook.md`.
@@ -140,12 +140,12 @@ relies on this exact path and shape; do not rename either.
 hits an agent relied on that had no purpose (`enrich only: <name> (<filepath>), … — found by search
 "<query>"`, written when the user-run `code-graph-retrieval` skill answered a search). The SKILL.md did not fail anyone, so do not
 revise it, research the concept or run `skills stamp`. Run `update-single-concept-skill`, which takes
-its **Only a reported gap to close** branch directly and enriches the named vertices.
+its **A reported gap that starts with `enrich only:`** branch directly and enriches the named vertices.
 
 ## Enrichment
 
-Enrichment (adding `purpose`, `tags` and edge reasons to a concept's vertices) is invoked by the update
-flows and the retrieval skill's "yes, build it" path; never run it unprompted. **Only when a run enriches,**
+Enrichment (adding `purpose`, `tags` and edge reasons) is on demand only: a person asks (retrieval's "yes,
+build it" included) or a gap starts with `enrich only:`, never an update flow by itself. **Only when a run enriches,**
 Read `${CLAUDE_PLUGIN_ROOT}/skills/scribe/enrichment.md` (incremental and whole-concept paths, output
 schema, hard rules). Do not read it otherwise.
 

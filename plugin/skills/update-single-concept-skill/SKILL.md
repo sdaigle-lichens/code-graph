@@ -61,13 +61,13 @@ your starting question.
 
 **An "enrich only" gap skips the deepening.** When every gap passed for this skill has a `missing`
 that starts with `enrich only:` (search hits an agent used that had no purpose), the skill text is
-not in question: go straight to step 8's **Only a reported gap to close** branch with the named
+not in question: go straight to step 8's **A reported gap that starts with `enrich only:`** branch with the named
 vertices. No research pass, no SKILL.md or sub-concept edit, no cleanup, no `skills stamp` (the text
 did not change, so no major bump) and no `extract`. With no graph there is nothing to enrich: stop. A
 graph that is only not built here (no `.ast.json`: a fresh clone or worktree) is built first with
 `cg extract <concept>` then `cg apply <concept>` (in a linked worktree, under the rule above).
-A mix of "enrich only" and ordinary gaps runs the full pass; the named vertices join step 8's
-enrichment.
+A mix of "enrich only" and ordinary gaps runs the full pass; step 8 then enriches the `enrich only:`
+vertices, and nothing for the ordinary gaps.
 
 ### 2. Understand the concept, and its neighbours
 
@@ -157,31 +157,30 @@ cg extract <concept>
 cg apply <concept>
 ```
 
-The new SKILL.md body is ingested as the concept's doc vertex. Then enrich:
+The new SKILL.md body is ingested as the concept's doc vertex.
 
-- **Skill deepened (this pass rewrote the SKILL.md):** a deepened skill's tags and invariants are
-  what enrichment reads, and a concept enriched against the skeleton is the stale one, so offer the
-  `scribe` skill's **whole-concept** enrichment (the vertices already enriched plus the core, not
-  every vertex; never-enriched non-core vertices stay lazy), then `cg enrich merge` and `cg apply`.
-  `--all` is only for a full pass the user explicitly asks for. From a subagent there is no Agent
-  tool: enrich **up to 20** of them inline (changed and stale first, then vertices the SKILL.md
-  names, then hubs, then the rest) and report the remainder under "left to enrich". When this
-  pass's SKILL.md edit grew the core, the report says "core grew from N to M with this run's skill
-  edit" (`core.size` before and after).
-- **Only a reported gap to close** (no SKILL.md revision needed for the graph; an "enrich only" gap
-  lands here directly from step 1): enrich just the vertices the gap names (an "enrich only" gap
-  lists them as `<name> (<filepath>)`; pass the names, or a `_key` from `cg query vertex
-  <filepath>:<name>` when a name is ambiguous). Decide with `cg enrich targets <concept> --summary --json`, which adds
-  whatever else is changed, stale, core or touched since the last apply, with `core.size`,
-  `core.leftOut`, `core.thin` and `core.message`; each batch reads full details for its own targets
-  only with `cg enrich targets <concept> --json --vertex <key>...`. In the main session, fan the
-  targets out in small batches to **Haiku** subagents. In a subagent (no Agent tool): enrich up to
-  20 yourself in the same partial format, gap-named vertices first, then the order above, and
-  report the rest as a "left to enrich" list (names, filepaths, reasons; they stay targets on the
-  next run). Then `cg enrich merge <concept> <partial>` each, spot-check a few against the code
-  (re-ask or drop bad ones), then `cg apply <concept>`. The scribe skill's "Incremental path" has
-  the detail. A thin core is what this skill exists to fix: this pass is the deepening, so the
-  rewritten SKILL.md names more and the whole-concept enrichment above covers the grown core.
+**Enrichment is on demand only**, so this pass enriches nothing by itself and offers none: not after
+deepening the skill, not for an ordinary skill gap. Existing `.enriched.json` entries stay. It runs in two
+cases:
+
+- **A person asked for it** (in `$ARGUMENTS` or the conversation): the `scribe` skill's **whole-concept**
+  enrichment (the vertices already enriched plus the core, not every vertex; never-enriched non-core
+  vertices stay lazy), then `cg enrich merge` and `cg apply`. `--all` is only for a full pass the user
+  explicitly asks for. From a subagent there is no Agent tool: enrich **up to 20** of them inline
+  (changed and stale first, then vertices the SKILL.md names, then hubs, then the rest) and report the
+  remainder under "left to enrich". When this pass's SKILL.md edit grew the core, the report says "core
+  grew from N to M with this run's skill edit" (`core.size` before and after).
+- **A reported gap that starts with `enrich only:`** (it lands here directly from step 1): enrich just the
+  vertices it names, listed as `<name> (<filepath>)` (pass the names, or a `_key` from `cg query vertex
+  <filepath>:<name>` when a name is ambiguous). Decide with `cg enrich targets <concept> --summary
+  --json`, which adds whatever else is changed, stale, core or touched since the last apply, with
+  `core.size`, `core.leftOut`, `core.thin` and `core.message`; each batch reads full details for its own
+  targets only with `cg enrich targets <concept> --json --vertex <key>...`. In the main session, fan the
+  targets out in small batches to **Haiku** subagents. In a subagent (no Agent tool): enrich up to 20
+  yourself in the same partial format, gap-named vertices first, then the order above, and report the
+  rest as a "left to enrich" list (names, filepaths, reasons; they stay targets on the next run). Then
+  `cg enrich merge <concept> <partial>` each, spot-check a few against the code (re-ask or drop bad
+  ones), then `cg apply <concept>`. The scribe skill's "Incremental path" has the detail.
 
 In a repo with no tsconfig, stop at the stamp.
 

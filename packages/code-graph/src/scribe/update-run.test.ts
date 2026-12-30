@@ -137,12 +137,12 @@ describe("Stop hook trigger: when a run starts", () => {
     const first = await startRun();
     runnerEnds(first.lockToken, clock + 10 * MIN, true);
 
-    const within = await maybeStartUpdate(root, deps({ now: () => clock + 59 * MIN }));
+    const within = await maybeStartUpdate(root, deps({ now: () => clock + 239 * MIN }));
     assert.equal(within.started, false);
-    assert.match(within.reason ?? "", /within the 60-minute minimum interval/);
+    assert.match(within.reason ?? "", /within the 240-minute minimum interval/);
     assert.equal(launches.length, 1);
 
-    const after = await maybeStartUpdate(root, deps({ now: () => clock + 61 * MIN }));
+    const after = await maybeStartUpdate(root, deps({ now: () => clock + 241 * MIN }));
     assert.equal(after.started, true, `one again after the interval: ${after.reason}`);
     assert.equal(launches.length, 2);
   });
@@ -150,10 +150,11 @@ describe("Stop hook trigger: when a run starts", () => {
   it("an unfinished run older than two hours counts as dead; a younger one still blocks", async () => {
     const first = await startRun();
     releaseLock(lockPath, first.lockToken); // the dead runner's lock goes stale (here: released at once)
-    const young = await maybeStartUpdate(root, deps({ now: () => clock + 119 * MIN }));
+    // A 60-minute interval, so that only the two-hour rule decides.
+    const young = await maybeStartUpdate(root, deps({ intervalMinutes: 60, now: () => clock + 119 * MIN }));
     assert.equal(young.started, false);
     assert.match(young.reason ?? "", /has not finished/);
-    const old = await maybeStartUpdate(root, deps({ now: () => clock + 121 * MIN }));
+    const old = await maybeStartUpdate(root, deps({ intervalMinutes: 60, now: () => clock + 121 * MIN }));
     assert.equal(old.started, true, `a 2 h-old unfinished run is dead: ${old.reason}`);
   });
 
@@ -237,12 +238,16 @@ describe("Stop hook trigger: when a run starts", () => {
 
 describe("interval and the session claim", () => {
   it("the interval comes from the env var, and an explicit minutes value wins over it", () => {
-    assert.equal(intervalMs(undefined, {}), 60 * MIN, "the default is 60 minutes");
+    assert.equal(intervalMs(undefined, {}), 240 * MIN, "a hook-started run: 240 minutes");
+    assert.equal(intervalMs(undefined, {}, "session"), 60 * MIN, "a session's claim: 60 minutes");
+    const five = { CODE_GRAPH_UPDATE_INTERVAL_MINUTES: "5" };
+    assert.equal(intervalMs(undefined, five, "session"), 5 * MIN, "the env var applies to a claim too");
+    assert.equal(intervalMs(10, five, "session"), 10 * MIN, "and so does an explicit value");
     assert.equal(intervalMs(undefined, { CODE_GRAPH_UPDATE_INTERVAL_MINUTES: "5" }), 5 * MIN);
     assert.equal(intervalMs(10, { CODE_GRAPH_UPDATE_INTERVAL_MINUTES: "5" }), 10 * MIN);
     assert.equal(
       intervalMs(undefined, { CODE_GRAPH_UPDATE_INTERVAL_MINUTES: "bogus" }),
-      60 * MIN,
+      240 * MIN,
       "a bad value falls back"
     );
   });

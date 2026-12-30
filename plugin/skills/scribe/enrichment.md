@@ -1,8 +1,9 @@
 # Enrichment procedure
 
 Read on demand by the `scribe` skill, only when a run enriches a concept. Enrichment adds semantic
-fields to a concept's AST JSON. It is invoked by the update flows and the retrieval skill's "yes, build
-it" path; never run it unprompted. Two paths, incremental first.
+fields to a concept's AST JSON. It runs on demand only (a person asks, the retrieval skill's "yes, build
+it" path included, or a gap starts with `enrich only:`); no update flow runs it by itself. Two paths,
+incremental first.
 
 ### Incremental path (default)
 
@@ -48,7 +49,8 @@ edge `reason` only. They never write `sig_seen` or `hash_seen`. Each alone in it
 
 ### Whole-concept path
 
-Use it when the concept's SKILL.md was revised (descriptions read the skill's tags and invariants).
+Use it when a person asks to enrich a concept whose SKILL.md was revised (descriptions read the skill's
+tags and invariants).
 A revised SKILL.md does not mean every vertex: re-enrich the vertices **already enriched** (the
 `_key`s with a `purpose` in `scribe-output/<concept>.enriched.json`; their descriptions read the
 old skill) **plus the core** (the `core: true` lines of `cg enrich targets <concept> --summary

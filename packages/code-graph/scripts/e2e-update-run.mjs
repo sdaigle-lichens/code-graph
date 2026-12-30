@@ -3,6 +3,13 @@
 // `pnpm test`: the real mode needs a `claude` CLI on PATH and spends tokens.
 //
 //   node packages/code-graph/scripts/e2e-update-run.mjs [checkout] [--sim revised|failed|readonly] [--keep]
+//   node packages/code-graph/scripts/e2e-update-run.mjs --capture <dir>
+//
+// --capture is the host check of the claude output the runner reads (task 113): it runs one cheap
+// `claude -p --output-format json` as you are logged in, and one with an empty CLAUDE_CONFIG_DIR and no
+// token in the environment (logged out; your own login is not touched), and writes success.json and
+// logged-out.json to <dir> with session ids and paths removed. Then compare their field names with
+// src/scribe/claude-output.ts.
 //
 // Builds a throwaway fixture in a fresh mkdtemp dir under os.tmpdir(): a git repo with concepts alpha
 // (one commit behind its stamp) and beta (current), both stamped 1.0, graph extracted and applied, no
@@ -28,7 +35,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -41,7 +48,10 @@ function parseArgs(argv) {
     if (a === "--sim") o.sim = argv[++i];
     else if (a.startsWith("--sim=")) o.sim = a.slice(6);
     else if (a === "--keep") o.keep = true;
-    else if (a === "-h" || a === "--help") o.help = true;
+    else if (a === "--capture") {
+      if (!argv[i + 1]) throw new Error("--capture takes a directory");
+      o.capture = resolve(argv[++i]);
+    } else if (a === "-h" || a === "--help") o.help = true;
     else o.checkout = resolve(a);
   }
   if (o.sim !== null && !SIM_MODES.has(o.sim))
@@ -123,6 +133,54 @@ function buildFixture(repo, cli) {
   return cg("skills", "status", "--summary").trim();
 }
 
+/** `value` without session ids, and with the home and temp directories blanked. */
+function sanitize(value, dirs) {
+  if (typeof value === "string") return dirs.reduce((s, dir) => s.split(dir).join("<dir>"), value);
+  if (Array.isArray(value)) return value.map((v) => sanitize(v, dirs));
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([k]) => !["session_id", "uuid", "cwd"].includes(k))
+      .map(([k, v]) => [k, sanitize(v, dirs)])
+  );
+}
+
+async function capture(dir) {
+  const { spawnSync } = await import("node:child_process");
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), "e2e-capture-")));
+  const emptyConfig = join(scratch, "config");
+  mkdirSync(emptyConfig);
+  mkdirSync(dir, { recursive: true });
+  const loggedOut = { ...process.env, CLAUDE_CONFIG_DIR: emptyConfig };
+  delete loggedOut.ANTHROPIC_API_KEY;
+  delete loggedOut.ANTHROPIC_AUTH_TOKEN;
+  delete loggedOut.CLAUDE_CODE_OAUTH_TOKEN;
+  const args = ["-p", "Reply with the word OK.", "--output-format", "json", "--model", "haiku"];
+  try {
+    for (const [name, env] of [
+      ["success", process.env],
+      ["logged-out", loggedOut],
+    ]) {
+      const r = spawnSync("claude", args, { cwd: scratch, env, encoding: "utf-8", timeout: 120_000 });
+      if (r.error) throw new Error(`claude: ${r.error.message}`);
+      let parsed;
+      try {
+        parsed = JSON.parse(r.stdout);
+      } catch {
+        parsed = { notJson: r.stdout };
+      }
+      const out = { exit: r.status, stdout: parsed, stderr: r.stderr };
+      const text = JSON.stringify(sanitize(out, [scratch, tmpdir(), homedir()]), null, 2) + "\n";
+      writeFileSync(join(dir, `${name}.json`), text);
+      console.log(`=== ${name}.json\n${text}`);
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+  console.log(`captured in ${dir}; read both before committing them`);
+  return 0;
+}
+
 /** The injected session for --sim: what a well-behaved headless run leaves in staging. */
 function simSession(mode, repo, cli, claimedLine) {
   return async (args) => {
@@ -156,16 +214,25 @@ function simSession(mode, repo, cli, claimedLine) {
       JSON.stringify({ concepts: [{ id: "alpha", action, reason: `sim ${mode}` }] })
     );
     if (mode === "readonly") chmodSync(join(repo, ".claude/skills/alpha/SKILL.md"), 0o444);
-    return { code: 0, stdout: `simulated session (${mode})`, stderr: "" };
+    // The shape the runner asks claude for (--output-format json); its field names are claude's.
+    const said = {
+      type: "result",
+      result: `simulated session (${mode})`,
+      total_cost_usd: 0,
+      usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+      modelUsage: { simulated: {} },
+    };
+    return { code: 0, stdout: JSON.stringify(said), stderr: "" };
   };
 }
 
 async function main() {
   const o = parseArgs(process.argv.slice(2));
   if (o.help) {
-    console.log("usage: node e2e-update-run.mjs [checkout] [--sim revised|failed|readonly] [--keep]");
+    console.log("usage: node e2e-update-run.mjs [checkout] [--sim revised|failed|readonly] [--keep] | --capture <dir>");
     return 0;
   }
+  if (o.capture) return capture(o.capture);
   const cli = join(o.checkout, "plugin", "scripts", "code-graph.cjs");
   const dist = join(o.checkout, "packages", "code-graph", "dist", "scribe", "update-run.js");
   for (const p of [cli, dist]) if (!existsSync(p)) throw new Error(`missing ${p}: run pnpm build in ${o.checkout}`);

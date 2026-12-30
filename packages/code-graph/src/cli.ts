@@ -365,13 +365,17 @@ program
   .option("--finish-update", "mark the claimed update-concept-skills run finished")
   .option(
     "--install-staged <concept>",
-    "write a concept's staged draft to its SKILL.md; exit 9 when the write is refused, with how to install it by hand"
+    "install a concept's staged set (SKILL.md and sub-concepts/*.md); exit 9 when a write is refused, with how to install it by hand"
   )
   .option("--print", "with --install-staged: print the paths and the follow-up commands, write nothing (exit 0)")
   .option("--run-update <token>", "internal: the detached runner the hook starts (holds the lock with <token>)")
   .option("--cleanup-only", "internal: with --run-update, only clean up the concept skill furthest over its size limit")
   .option("--concepts <list>", "with --claim-update / --run-update: comma-separated concepts the run covers")
-  .option("--update-interval <minutes>", "minimum minutes between update runs (default 60)", Number)
+  .option(
+    "--update-interval <minutes>",
+    "minimum minutes between update runs (default 240 for a hook-started run, 60 for --claim-update)",
+    Number
+  )
   .action(
     async (opts: {
       hook?: boolean;
@@ -471,7 +475,7 @@ program
           by: "session",
           concepts,
           now: Date.now(),
-          interval: intervalMs(opts.updateInterval),
+          interval: intervalMs(opts.updateInterval, process.env, "session"),
           keepLock: false,
         });
         if (opts.json) {

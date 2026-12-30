@@ -27,6 +27,7 @@ import {
   type OversizedPart,
 } from "../skills/skill-size.js";
 import { astWritePath } from "./ast-path.js";
+import { parseClaudeOutput, usageLine } from "./claude-output.js";
 import { CLEANUP_FAILURES_FILE, CLEANUP_STAGING_DIR, STATE_IGNORE_FILE } from "./state-ignore.js";
 import {
   CLEANUP_SUBJECT,
@@ -305,9 +306,18 @@ export async function runCleanup(o: {
     exitCode = session.code;
     if (o.notLoggedIn(session)) {
       removeTree(stagingDir);
-      return { status: "not-logged-in", concept: id, summary: "", lines: [], exitCode };
+      const usage = usageLine("cleanup session usage", parseClaudeOutput(session.stdout).usage);
+      return { status: "not-logged-in", concept: id, summary: "", lines: [usage], exitCode };
     }
-    output = ["", "### Cleanup session report", "", session.stdout.trim() || "(no output)"];
+    const said = parseClaudeOutput(session.stdout);
+    // The usage line belongs to the list above the session's own report, so it leads `output`.
+    output = [
+      usageLine("cleanup session usage", said.usage),
+      "",
+      "### Cleanup session report",
+      "",
+      said.text || "(no output)",
+    ];
     if (session.code !== 0) {
       if (session.stderr.trim()) output.push("", ...session.stderr.trim().split("\n").slice(-10));
       return failed(`claude ${session.code === null ? "did not start or was stopped" : `exited ${session.code}`}`);

@@ -1,7 +1,7 @@
 // The hook-started update run cannot write concept skills itself: inside a headless `claude -p` the
 // sandbox (and Claude Code's own protection of `.claude/`) refuses writes under the project's
 // `.claude/skills`, whatever the permission mode. So the session writes each revised or created
-// SKILL.md to a staging directory next to graph.db and lists every in-scope concept in a manifest;
+// SKILL.md and `sub-concepts/*.md` to a staging directory next to graph.db and lists every in-scope concept in a manifest;
 // after `claude` exits, the detached runner (a plain node process, outside that sandbox) installs the
 // staged files, stamps them, re-applies their docs and advances the repo-level record only when every
 // concept succeeded. Anything less is reported as an incomplete run and the record is left alone, so
@@ -11,8 +11,17 @@
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, join, posix, relative, resolve } from "node:path";
 import type { ScribeConfig } from "../config.js";
 import { removeTree } from "../remove-tree.js";
 import {
@@ -20,16 +29,24 @@ import {
   isWriteBlocked,
   resolveConceptSkillPath,
   resolveSkillPath,
+  SUB_CONCEPTS_DIR,
 } from "../skills/concept-skills.js";
 import { BASELINE_FILE, keepAsideCopy } from "./state-ignore.js";
 import { astWritePath } from "./ast-path.js";
+import { newLinkProblems, readSubFiles, subFilesIn } from "./staged-skill.js";
 
 /** Next to graph.db; reset before each hook-started run. */
 export const STAGING_DIR = "update-staging";
 export const STAGING_MANIFEST = "manifest.json";
 
 export type StagedAction = "revised" | "created" | "stamp-only" | "untouched" | "failed";
-export type StagedConcept = { id: string; action: StagedAction; reason?: string };
+export type StagedConcept = {
+  id: string;
+  action: StagedAction;
+  reason?: string;
+  /** `sub-concepts/` file names the session found obsolete: reported for a person to remove, never deleted. */
+  obsolete?: string[];
+};
 
 const ACTIONS: ReadonlySet<string> = new Set(["revised", "created", "stamp-only", "untouched", "failed"]);
 
@@ -73,12 +90,17 @@ export function readStagingManifest(dir: string): StagedConcept[] | null {
     const raw = JSON.parse(readFileSync(join(dir, STAGING_MANIFEST), "utf-8")) as { concepts?: unknown };
     if (!Array.isArray(raw.concepts)) return null;
     const out: StagedConcept[] = [];
-    for (const e of raw.concepts as { id?: unknown; action?: unknown; reason?: unknown }[]) {
+    for (const e of raw.concepts as { id?: unknown; action?: unknown; reason?: unknown; obsolete?: unknown }[]) {
       if (typeof e?.id !== "string" || typeof e.action !== "string" || !ACTIONS.has(e.action)) return null;
+      // By file name, however the session wrote the path; a malformed list drops nothing else.
+      const obsolete = Array.isArray(e.obsolete)
+        ? e.obsolete.filter((n): n is string => typeof n === "string").map((n) => basename(n))
+        : [];
       out.push({
         id: e.id,
         action: e.action as StagedAction,
         ...(typeof e.reason === "string" ? { reason: e.reason } : {}),
+        ...(obsolete.length > 0 ? { obsolete } : {}),
       });
     }
     return out;
@@ -95,8 +117,11 @@ export function baselinePathFor(stagingDir: string): string {
   return join(dirname(stagingDir), BASELINE_FILE);
 }
 
-/** Per concept: the skill path (relative to the root) and its sha256, null when the file did not exist. */
-type Baseline = { path: string; sha256: string | null };
+/**
+ * Per concept: the skill path (relative to the root) and its sha256, null when the file did not exist; and
+ * the sha256 of each `sub-concepts/` file that existed, by name ("" when it could not be read).
+ */
+type Baseline = { path: string; sha256: string | null; subs?: Record<string, string> };
 export type StagedBaselines = Record<string, Baseline>;
 
 const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
@@ -118,7 +143,8 @@ function readStagedBaselines(stagingDir: string): { entries: StagedBaselines; wh
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { entries, why: `${path} is not a record` };
     for (const [id, e] of Object.entries(raw as Record<string, Partial<Baseline> | null>)) {
       if (typeof e?.path !== "string" || (typeof e.sha256 !== "string" && e.sha256 !== null)) continue;
-      entries[id] = { path: e.path, sha256: e.sha256 };
+      const subs = Object.entries(e.subs ?? {}).filter(([, hash]) => typeof hash === "string");
+      entries[id] = { path: e.path, sha256: e.sha256, ...(subs.length > 0 ? { subs: Object.fromEntries(subs) } : {}) };
     }
     return { entries, why: null };
   } catch (err) {
@@ -161,7 +187,14 @@ export async function snapshotBaselines(
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== "ENOENT") continue;
       }
-      baselines[id] = { path: rel, sha256: hash };
+      const skillDir = dirname(resolve(root, rel));
+      const subs = Object.fromEntries(
+        subFilesIn(skillDir).map((name) => {
+          const bytes = readIfPresent(join(skillDir, SUB_CONCEPTS_DIR, name));
+          return [name, bytes ? sha256(bytes) : ""];
+        })
+      );
+      baselines[id] = { path: rel, sha256: hash, ...(Object.keys(subs).length > 0 ? { subs } : {}) };
     } catch {
       // unresolvable: the install reports it
     }
@@ -176,12 +209,80 @@ function baselineFor(entries: StagedBaselines, id: string, rel: string): Baselin
 }
 
 /**
- * Whether writing `draft` over `target` would lose a change made since `baseline` was taken: the file
- * exists and holds neither the draft nor the recorded bytes.
+ * Whether writing `draft` over `target` would lose a change made since its hash `was` was recorded (null: it
+ * did not exist then): the file exists and holds neither the draft nor the recorded bytes.
  */
-function wouldLoseChange(target: string, draft: Buffer, baseline: Baseline): boolean {
+function wouldLoseChange(target: string, draft: Buffer, was: string | null): boolean {
   const current = readIfPresent(target);
-  return current !== null && !current.equals(draft) && sha256(current) !== baseline.sha256;
+  return current !== null && !current.equals(draft) && sha256(current) !== was;
+}
+
+/** One file of a staged set: where it is staged and where it goes (`rel` is relative to the root). */
+type StagedFile = { rel: string; source: string; content: Buffer; sub: string | null };
+
+/** The staged SKILL.md (when there is one) and `sub-concepts/*.md` of a concept whose skill path is `rel`. */
+function stagedSet(stagingDir: string, id: string, rel: string): StagedFile[] {
+  const dir = join(stagingDir, id);
+  const file = (source: string, dest: string, sub: string | null): StagedFile => ({
+    rel: dest,
+    source,
+    content: readFileSync(source),
+    sub,
+  });
+  const skill = join(dir, "SKILL.md");
+  return [
+    ...(existsSync(skill) ? [file(skill, rel, null)] : []),
+    ...subFilesIn(dir).map((name) =>
+      file(join(dir, SUB_CONCEPTS_DIR, name), posix.join(posix.dirname(rel), SUB_CONCEPTS_DIR, name), name)
+    ),
+  ];
+}
+
+/** Whether a concept has anything staged. */
+const hasStaged = (stagingDir: string, id: string): boolean =>
+  existsSync(join(stagingDir, id, "SKILL.md")) || subFilesIn(join(stagingDir, id)).length > 0;
+
+/** The recorded hash of the file a staged one would replace; null when it did not exist. */
+const recordedHash = (baseline: Baseline, file: StagedFile): string | null =>
+  file.sub === null ? baseline.sha256 : (baseline.subs?.[file.sub] ?? null);
+
+/**
+ * Why a staged set may not replace the skill at `target`, or null: it would empty a sub-concept file, or it
+ * adds a link problem the skill did not have.
+ */
+function stagedSetProblem(target: string, files: StagedFile[]): { step: "revise" | "links"; why: string } | null {
+  const empty = files.find((f) => f.sub !== null && f.content.toString("utf-8").trim() === "");
+  if (empty) {
+    return {
+      step: "revise",
+      why: `the staged sub-concepts/${empty.sub} is empty (an update run never deletes a sub-concept file)`,
+    };
+  }
+  const skillDir = dirname(target);
+  const before = { skill: readIfPresent(target)?.toString("utf-8") ?? "", subs: readSubFiles(skillDir) };
+  const after = { skill: before.skill, subs: new Map(before.subs) };
+  for (const f of files) {
+    if (f.sub === null) after.skill = f.content.toString("utf-8");
+    else after.subs.set(f.sub, f.content.toString("utf-8"));
+  }
+  const problems = newLinkProblems(before, after, basename(skillDir));
+  return problems.length > 0 ? { step: "links", why: `the staged set was refused: ${problems.join("; ")}` } : null;
+}
+
+/** A file as it was before the run wrote it; null when it did not exist. */
+type Prior = { rel: string; bytes: Buffer | null };
+
+/** Puts one file back; one that already is as it was is not written. */
+function putBackFile(dest: string, bytes: Buffer | null): void {
+  const current = readIfPresent(dest);
+  if (bytes) {
+    if (!current?.equals(bytes)) writeFileSync(dest, bytes);
+    return;
+  }
+  rmSync(dest, { force: true });
+  const dir = dirname(dest);
+  // A sub-concepts directory the removed file was alone in goes too.
+  if (basename(dir) === SUB_CONCEPTS_DIR && existsSync(dir) && readdirSync(dir).length === 0) rmdirSync(dir);
 }
 
 /** `text` with each bare `code-graph <subcommand>` a child CLI printed replaced by the run's `command`. */
@@ -226,15 +327,17 @@ export type InstallResult = {
   configStuck?: boolean;
   /** The concepts the run finished (installed, or removed by the session), which are all it may commit. */
   finished?: string[];
+  /** The `sub-concepts/` files installed for finished concepts (absolute): the commit names them. */
+  extraFiles?: string[];
 };
 
 /**
  * What is left to do for a concept an incomplete run did not finish: `revise` (no revision to trust),
- * `install` (the staged revision still has to be put in place), `stamp` (the SKILL.md is in place: it could
+ * `links` (the staged set adds a broken sub-concept link), `install` (the staged revision still has to be put in place), `stamp` (the SKILL.md is in place: it could
  * not be put back), `reviewed` (its prose already holds or moved with the code: only the stamp is missing), `refresh` (it
  * is stamped: only extract and apply are missing).
  */
-export type UnfinishedStep = "revise" | "install" | "stamp" | "reviewed" | "refresh";
+export type UnfinishedStep = "revise" | "links" | "install" | "stamp" | "reviewed" | "refresh";
 export type UnfinishedConcept = { id: string; why: string; step: UnfinishedStep };
 
 /** The report line for a refused write. */
@@ -255,11 +358,13 @@ export function refusedWriteIn(text: string): RefusedWrite | null {
 
 /**
  * Installs what the session staged. `inScope` are the concepts the run was started for; each must be in
- * the manifest. A `revised`/`created` target that changed since `baselines` was taken is not overwritten:
- * the concept is left to finish (`install`); one without an entry is installed and noted as unchecked.
- * Installs `revised`/`created` files, stamps them (`--bump minor` / `--bump initial`) and
+ * the manifest. A `revised`/`created` concept's set is its staged SKILL.md and `sub-concepts/*.md`
+ * (a revision may be sub-concepts only). A set with a target that changed since `baselines` was taken is
+ * not installed: the concept is left to finish (`install`); one without an entry is installed and noted as
+ * unchecked. A set that adds a broken sub-concept link is refused too. No file is ever deleted.
+ * Installs `revised`/`created` sets, stamps them (`--bump minor` / `--bump initial`) and
  * the `stamp-only` ones (`--reviewed`), runs extract + apply on the installed ones when a store exists
- * (when either fails, each installed SKILL.md is restored as it was, stamp included), then advances the repo-level record (`skills stamp --bump minor`) only when nothing failed. The
+ * (when either fails, each installed file is restored as it was, stamp included), then advances the repo-level record (`skills stamp --bump minor`) only when nothing failed. The
  * staging directory is removed on success and kept otherwise. A concept left to finish keeps nothing in
  * the project: its SKILL.md, .ast.json and scribe.config.json entry are put back, its draft stays staged.
  */
@@ -309,11 +414,22 @@ export async function installStaged(o: {
   const revised: string[] = [];
   const created: string[] = [];
   const stampOnly: string[] = [];
-  // The bytes each installed SKILL.md had before the install (null: it did not exist), restored when the
-  // graph refresh fails, so no concept whose extract or apply failed keeps a fresh stamp.
-  const before = new Map<string, { rel: string; bytes: Buffer | null }>();
+  // The bytes each written file had before the install (null: it did not exist), the SKILL.md first, restored
+  // when the graph refresh fails, so no concept whose extract or apply failed keeps a fresh stamp.
+  const before = new Map<string, Prior[]>();
+  const obsolete: string[] = [];
   for (const e of entries) {
     const why = e.reason ? `: ${e.reason}` : "";
+    if (e.obsolete) {
+      const concept = o.config.concepts[e.id];
+      const rel = concept ? await resolveConceptSkillPath(root, e.id, concept.skill, o.config.skillsDir) : null;
+      const dir = posix.join(rel ? posix.dirname(rel) : e.id, SUB_CONCEPTS_DIR);
+      obsolete.push(...e.obsolete.map((name) => `- ${e.id}: \`${posix.join(dir, name)}\``));
+    }
+    if ((e.action === "stamp-only" || e.action === "untouched") && subFilesIn(join(o.stagingDir, e.id)).length > 0) {
+      failConcept(e.id, "revise", `${e.action} in the manifest, but it has staged sub-concepts files`);
+      continue;
+    }
     if (e.action === "failed") {
       failConcept(e.id, "revise", `the session could not revise it${why}`);
       continue;
@@ -327,9 +443,12 @@ export async function installStaged(o: {
       notes.push(`${e.id}: stamp-only${why}`);
       continue;
     }
-    const staged = join(o.stagingDir, e.id, "SKILL.md");
-    if (!existsSync(staged)) {
+    if (e.action === "created" && !existsSync(join(o.stagingDir, e.id, "SKILL.md"))) {
       failConcept(e.id, "revise", `${e.action} in the manifest but no staged ${e.id}/SKILL.md`);
+      continue;
+    }
+    if (!hasStaged(o.stagingDir, e.id)) {
+      failConcept(e.id, "revise", `${e.action} in the manifest but no staged ${e.id}/SKILL.md or sub-concepts file`);
       continue;
     }
     const concept = o.config.concepts[e.id];
@@ -342,34 +461,67 @@ export async function installStaged(o: {
       failConcept(e.id, "install", `no SKILL.md path (declare concepts.${e.id}.skill)`);
       continue;
     }
+    const written: Prior[] = [];
+    let writing = rel;
     try {
       const dest = join(root, rel);
+      const files = stagedSet(o.stagingDir, e.id, rel);
+      const refusal = stagedSetProblem(dest, files);
+      if (refusal) {
+        failConcept(e.id, refusal.step, refusal.why);
+        continue;
+      }
+      const skillStaged = files.some((f) => f.sub === null);
       const baseline = baselineFor(o.baselines, e.id, rel);
+      let edited: string[] = [];
       if (!baseline) {
         notes.push(
           `${e.id}: stale-draft check skipped: no record of ${rel} for ${e.id}; ` +
             `whether it changed during the run is unknown`
         );
-      } else if (wouldLoseChange(dest, readFileSync(staged), baseline)) {
+      } else {
+        edited = files
+          .filter((f) => wouldLoseChange(join(root, f.rel), f.content, recordedHash(baseline, f)))
+          .map((f) => f.rel);
+        // A revision of sub-concepts alone still stamps the SKILL.md, which would take along an edit of it.
+        const current = readIfPresent(dest);
+        if (!skillStaged && current && sha256(current) !== baseline.sha256) edited.unshift(rel);
+      }
+      if (edited.length > 0) {
+        const one = edited.length === 1;
         failConcept(
           e.id,
           "install",
-          `${rel} was edited during the run (it differs from the record taken for the draft): not overwritten; ` +
-            `compare it with the staged draft and carry over by hand what is still missing`
+          `${edited.join(", ")} ${one ? "was" : "were"} edited during the run (${one ? "it differs" : "they differ"} ` +
+            `from the record taken for the draft): not overwritten; compare ${one ? "it" : "them"} with the staged ` +
+            `draft and carry over by hand what is still missing`
         );
         continue;
       }
-      const prior = existsSync(dest) ? readFileSync(dest) : null;
-      mkdirSync(dirname(dest), { recursive: true });
-      copyFileSync(staged, dest);
-      before.set(e.id, { rel, bytes: prior });
+      const priors = files.map((f) => ({ rel: f.rel, bytes: readIfPresent(join(root, f.rel)) }));
+      // The SKILL.md leads even when it is not staged: the stamp writes it, so a restore must cover it.
+      if (!skillStaged) priors.unshift({ rel, bytes: readFileSync(dest) });
+      for (const f of files) {
+        writing = f.rel;
+        const to = join(root, f.rel);
+        mkdirSync(dirname(to), { recursive: true });
+        written.push(priors.find((p) => p.rel === f.rel) as Prior);
+        copyFileSync(f.source, to);
+      }
+      before.set(e.id, priors);
+      (e.action === "created" ? created : revised).push(e.id);
+      notes.push(`${e.id}: ${e.action}, installed ${files.map((f) => f.rel).join(", ")}`);
     } catch (err) {
-      if (isWriteBlocked(err)) refused.push({ code: err.code ?? "EPERM", path: join(root, rel) });
-      failConcept(e.id, "install", `could not write ${rel}: ${(err as Error).message}`);
-      continue;
+      if (isWriteBlocked(err)) refused.push({ code: err.code ?? "EPERM", path: join(root, writing) });
+      for (const p of written) {
+        try {
+          putBackFile(join(root, p.rel), p.bytes);
+        } catch (stuck) {
+          problems.push(`${e.id}: could not restore ${p.rel} (a write failed): ${(stuck as Error).message}`);
+        }
+      }
+      failConcept(e.id, "install", `could not write ${writing}: ${(err as Error).message}`);
     }
-    (e.action === "created" ? created : revised).push(e.id);
-    notes.push(`${e.id}: ${e.action}, installed ${rel}`);
   }
   // Concepts the runner stamps itself: remember each SKILL.md's bytes so a failed graph refresh puts it back.
   const selfIds: string[] = [];
@@ -382,7 +534,7 @@ export async function installStaged(o: {
     const rel = concept ? await resolveConceptSkillPath(root, id, concept.skill, o.config.skillsDir) : null;
     if (!rel) continue; // the stamp itself reports it
     try {
-      before.set(id, { rel, bytes: readFileSync(join(root, rel)) });
+      before.set(id, [{ rel, bytes: readFileSync(join(root, rel)) }]);
       stampOnlyIds.push(id);
     } catch {
       // unreadable: the stamp fails and reports it
@@ -396,7 +548,7 @@ export async function installStaged(o: {
       continue;
     }
     try {
-      before.set(s.id, { rel, bytes: readFileSync(join(root, rel)) });
+      before.set(s.id, [{ rel, bytes: readFileSync(join(root, rel)) }]);
     } catch (err) {
       failConcept(s.id, "reviewed", `could not read ${rel}: ${(err as Error).message}`);
       continue;
@@ -410,24 +562,28 @@ export async function installStaged(o: {
 
   const restored = new Set<string>();
   const restoreInstalled = (id: string, cause = "the graph refresh failed"): boolean => {
-    const prior = before.get(id);
-    if (!prior || restored.has(id)) return false;
+    const priors = before.get(id);
+    if (!priors || restored.has(id)) return false;
     restored.add(id);
-    const dest = join(root, prior.rel);
-    try {
-      if (prior.bytes) writeFileSync(dest, prior.bytes);
-      else rmSync(dest, { force: true });
-      notes.push(`${id}: ${prior.rel} restored, not stamped (${cause}; the revision is kept in staging)`);
-      return true;
-    } catch (err) {
-      if (isWriteBlocked(err)) refused.push({ code: err.code ?? "EPERM", path: dest });
-      problems.push(`${id}: could not restore ${prior.rel} (${cause}): ${(err as Error).message}`);
-      return false;
+    const back: string[] = [];
+    for (const prior of priors) {
+      const dest = join(root, prior.rel);
+      try {
+        putBackFile(dest, prior.bytes);
+        back.push(prior.rel);
+      } catch (err) {
+        if (isWriteBlocked(err)) refused.push({ code: err.code ?? "EPERM", path: dest });
+        problems.push(`${id}: could not restore ${prior.rel} (${cause}): ${(err as Error).message}`);
+      }
     }
+    if (back.length > 0) {
+      notes.push(`${id}: ${back.join(", ")} restored, not stamped (${cause}; the revision is kept in staging)`);
+    }
+    return back.length === priors.length;
   };
   /** Whether a SKILL.md differs from the bytes remembered before the run touched it. */
   const changedSinceInstall = (id: string) => {
-    const prior = before.get(id);
+    const prior = before.get(id)?.[0];
     if (!prior?.bytes) return false;
     try {
       return !readFileSync(join(root, prior.rel)).equals(prior.bytes);
@@ -438,6 +594,13 @@ export async function installStaged(o: {
   const step = async (label: string, args: string[]) => {
     const r = await o.cli(args);
     if (r.code === 0) {
+      // The session runs no apply, so what apply could not remap reaches the report from here.
+      if (args[0] === "apply") {
+        for (const line of `${r.stdout}\n${r.stderr}`.split("\n")) {
+          const note = /\bnote: .+$/.exec(line)?.[0];
+          if (note && !notes.includes(note)) notes.push(withCommand(note, o.command));
+        }
+      }
       for (const m of `${r.stdout}\n${r.stderr}`.matchAll(/not stamped: (.+?) \(linked worktree:/g)) {
         for (const name of (m[1] as string).split(", ")) leftToMain.add(name);
       }
@@ -589,6 +752,15 @@ export async function installStaged(o: {
     ...problems.map((p) => `- failed: ${p}`),
     ...refused.map((r) => `- refused: ${r.code} on ${r.path}`),
     ...(refused.length > 0 ? [`- ${SANDBOXED_RUNNER}`] : []),
+    ...(obsolete.length > 0
+      ? [
+          "",
+          "## Obsolete sub-concepts",
+          "",
+          "The session found these obsolete. A run deletes none: remove each, and its links, by hand if you agree.",
+          ...obsolete,
+        ]
+      : []),
     ...(stampedAlone.length > 0
       ? [
           "",
@@ -599,10 +771,12 @@ export async function installStaged(o: {
         ]
       : []),
   ];
+  const extraFiles = finished.flatMap((id) => (before.get(id) ?? []).slice(1).map((p) => join(root, p.rel)));
   return {
     complete,
     lines,
     concepts: [...revised, ...created, ...stampOnly, ...selfIds],
+    ...(extraFiles.length > 0 ? { extraFiles } : {}),
     ...(refused.length > 0 ? { refused } : {}),
     ...(complete ? { finished } : { unfinished: [...unfinished.values()], finished }),
     ...(configStuck ? { configStuck } : {}),
@@ -815,12 +989,12 @@ export type DraftInstall = {
 };
 
 /**
- * `refresh-skills --install-staged <id>`: writes the concept's staged draft to its SKILL.md and names the
- * stamp, extract and apply to run next. When the write is refused (EROFS, EPERM or EACCES: a sandboxed
- * session), or with `print`, nothing is written and the lines say to install the file with the Write tool.
- * Throws when the concept is not declared, has no staged draft or no SKILL.md path, the SKILL.md changed
- * since the draft was staged (also with `print`; the message ends with the same commands, to run after a
- * merge by hand), or the write fails another way. Without a usable record
+ * `refresh-skills --install-staged <id>`: writes the concept's staged set (SKILL.md, `sub-concepts/*.md`, or
+ * sub-concepts alone) to its skill and names the stamp, extract and apply to run next. All of it or none. When the write is refused (EROFS, EPERM or EACCES: a sandboxed
+ * session), or with `print`, nothing is written and the lines say to install each file with the Write tool.
+ * Throws when the concept is not declared, has no staged draft or no SKILL.md path, the set adds a broken
+ * sub-concept link, a target changed since the draft was staged (also with `print`; the message ends with
+ * the same commands, to run after a merge by hand), or the write fails another way. Without a usable record
  * for the concept nothing can be compared: the lines then say the check was skipped.
  */
 export async function installStagedDraft(o: {
@@ -836,12 +1010,18 @@ export async function installStagedDraft(o: {
   const root = o.config.configRoot;
   const concept = o.config.concepts[o.id];
   if (!concept) throw new Error(`${o.id} is not a concept in scribe.config.json: declare concepts.${o.id} first`);
-  const staged = join(o.stagingDir, o.id, "SKILL.md");
-  if (!existsSync(staged)) throw new Error(`no staged draft for ${o.id}: ${staged} does not exist`);
+  const stagedSkill = join(o.stagingDir, o.id, "SKILL.md");
+  if (!hasStaged(o.stagingDir, o.id)) throw new Error(`no staged draft for ${o.id}: ${stagedSkill} does not exist`);
   const rel = await resolveConceptSkillPath(root, o.id, concept.skill, o.config.skillsDir);
   if (!rel) throw new Error(`no SKILL.md path for ${o.id} (declare concepts.${o.id}.skill)`);
   const target = resolve(root, rel);
-  const content = readFileSync(staged);
+  const files = stagedSet(o.stagingDir, o.id, rel).map((f) => ({ ...f, dest: resolve(root, f.rel) }));
+  const skillStaged = files.some((f) => f.sub === null);
+  if (!skillStaged && !existsSync(target)) {
+    throw new Error(`no SKILL.md at ${target}: the staged sub-concepts files of ${o.id} have no skill to join`);
+  }
+  const refusal = stagedSetProblem(target, files);
+  if (refusal) throw new Error(`not installing the draft for ${o.id}: ${refusal.why}`);
   // A target that already holds the draft loses nothing; any other change since staging would be lost.
   const record = readStagedBaselines(o.stagingDir);
   const baseline = baselineFor(record.entries, o.id, rel);
@@ -855,44 +1035,92 @@ export async function installStagedDraft(o: {
   const bump = handBump(readStagingManifest(o.stagingDir), o.id, target);
   const commands = followUps(o.command, o.id, bump, o.graph).all;
   const next = [`then run, from ${root}, each alone:`, ...commands.map((c) => `  ${c}`), STAMP_BLOCKED];
-  if (baseline && wouldLoseChange(target, content, baseline)) {
+  const changed = baseline ? files.filter((f) => wouldLoseChange(f.dest, f.content, recordedHash(baseline, f))) : [];
+  // As in a run: a draft of sub-concepts alone joins the SKILL.md it was written against.
+  const skillChanged =
+    !skillStaged &&
+    !!baseline &&
+    sha256(readFileSync(target)) !== baseline.sha256 &&
+    files.some((f) => !readIfPresent(f.dest)?.equals(f.content));
+  if (changed.length > 0 || skillChanged) {
     throw new Error(
       [
-        `${target} changed since the draft for ${o.id} was staged: not installing ${staged} over it ` +
-          `(compare the two and carry over by hand what is still missing)`,
+        ...(skillChanged
+          ? [
+              `${target} changed since the draft for ${o.id} was staged: not installing its staged sub-concepts files ` +
+                `(compare the two and carry over by hand what is still missing)`,
+            ]
+          : []),
+        ...changed.map(
+          (f) =>
+            `${f.dest} changed since the draft for ${o.id} was staged: not installing ${f.source} over it ` +
+            `(compare the two and carry over by hand what is still missing)`
+        ),
         ...next,
       ].join("\n")
     );
   }
-  const byHand = (head: string, reason: string): string[] => [
-    `${head}: ${target}`,
-    `reason: ${reason}`,
-    `staged file: ${staged}`,
-    ...skipped,
-    `install it with the Write tool: write the whole content of the staged file, unchanged, to ${target}`,
-    ...next,
-  ];
+  const byHand = (head: string, reason: string): string[] => {
+    const steps = files.map((f) => [
+      `staged file: ${f.source}`,
+      `install it with the Write tool: write the whole content of the staged file, unchanged, to ${f.dest}`,
+    ]);
+    // One file keeps the note on a skipped check between its two lines.
+    const body = steps.length === 1 ? [steps[0][0], ...skipped, steps[0][1]] : [...skipped, ...steps.flat()];
+    return [`${head}: ${files.map((f) => f.dest).join(", ")}`, `reason: ${reason}`, ...body, ...next];
+  };
   if (o.print) return { status: "printed", lines: byHand("not installed", "--print: nothing is written") };
 
-  let madeDir: string | undefined;
+  const written: Prior[] = [];
+  const madeDirs: string[] = [];
   try {
-    madeDir = mkdirSync(dirname(target), { recursive: true });
-    // Not copyFileSync: it removes the destination when it fails after opening it.
-    writeFileSync(target, content);
+    for (const f of files) {
+      const made = mkdirSync(dirname(f.dest), { recursive: true });
+      if (made) madeDirs.push(made);
+      written.push({ rel: f.rel, bytes: readIfPresent(f.dest) });
+      // Not copyFileSync: it removes the destination when it fails after opening it.
+      writeFileSync(f.dest, f.content);
+    }
   } catch (err) {
-    if (madeDir) rmSync(madeDir, { recursive: true, force: true });
+    const stuck: string[] = [];
+    for (const p of written) {
+      try {
+        putBackFile(resolve(root, p.rel), p.bytes);
+      } catch {
+        stuck.push(p.rel);
+      }
+    }
+    for (const dir of madeDirs.reverse()) rmSync(dir, { recursive: true, force: true });
+    if (stuck.length > 0) {
+      throw new Error(`${(err as Error).message}; could not restore ${stuck.join(", ")}: check it by hand`);
+    }
     if (!isWriteBlocked(err)) throw err;
     return { status: "refused", lines: byHand("not installed", (err as Error).message) };
   }
   // From here the installed bytes are the baseline: once stamped or edited, a rerun is refused.
+  const skillBytes = files.find((f) => f.sub === null)?.content;
+  const subs = {
+    ...baseline?.subs,
+    ...Object.fromEntries(files.flatMap((f) => (f.sub === null ? [] : [[f.sub, sha256(f.content)]]))),
+  };
+  const current = readIfPresent(target);
   const unrecorded = writeStagedBaselines(o.stagingDir, {
     ...record.entries,
-    [o.id]: { path: rel, sha256: sha256(content) },
+    [o.id]: {
+      path: rel,
+      sha256: skillBytes ? sha256(skillBytes) : baseline ? baseline.sha256 : current ? sha256(current) : null,
+      ...(Object.keys(subs).length > 0 ? { subs } : {}),
+    },
   });
   const notRecorded = unrecorded ? [`a rerun cannot be checked: the record was not written (${unrecorded})`] : [];
   return {
     status: "installed",
-    lines: [`installed: ${target}`, `staged file: ${staged}`, ...skipped, ...notRecorded, ...next],
+    lines: [
+      ...files.flatMap((f) => [`installed: ${f.dest}`, `staged file: ${f.source}`]),
+      ...skipped,
+      ...notRecorded,
+      ...next,
+    ],
   };
 }
 
@@ -924,8 +1152,13 @@ export async function toFinishSection(o: {
   } else lines.push('No single concept is left to finish: fix what "Installed by the runner" names first.');
   const manifest = o.stagedByThisRun ? readStagingManifest(o.stagingDir) : null;
   for (const u of o.unfinished) {
-    const file = join(o.stagingDir, u.id, "SKILL.md");
-    const staged = o.stagedByThisRun && existsSync(file) ? relative(o.configRoot, file) : null;
+    const dir = join(o.stagingDir, u.id);
+    const found = [join(dir, "SKILL.md"), ...subFilesIn(dir).map((n) => join(dir, SUB_CONCEPTS_DIR, n))];
+    const files = o.stagedByThisRun ? found.filter((f) => existsSync(f)).map((f) => relative(o.configRoot, f)) : [];
+    const staged = files.length > 0;
+    const many = files.length > 1;
+    const what = many ? "the staged files" : "the staged file";
+    const writes = (to: string) => `it writes ${what} to ${to}${many ? " and its sub-concepts" : ""}`;
     const concept = o.config?.concepts[u.id];
     let dest: string | null = null;
     if (concept) {
@@ -947,7 +1180,7 @@ export async function toFinishSection(o: {
       // Not declared (never, or rolled back): nothing else works until scribe.config.json names it.
       finish = staged
         ? `declare \`concepts.${u.id}\` (globs, skill) in scribe.config.json, run ${install} ` +
-          `(it writes the staged file to the skill path; ${refusedNote}), then ${then("initial")}`
+          `(${writes("the skill path")}; ${refusedNote}), then ${then("initial")}`
         : `\`/code-graph:add-concept ${u.id}\``;
     } else if (u.step === "refresh") {
       finish = `it is already stamped (do not stamp it again): ${refresh.join(", then ")}`;
@@ -957,21 +1190,24 @@ export async function toFinishSection(o: {
       finish = then(bump);
     } else if (u.step === "install" && staged) {
       finish =
-        `fix the failure. If ${target} holds what it did before the run, or the staged file: run ${install} ` +
-        `(it writes the staged file to ${target}; ${refusedNote}), then ${then(bump)}. ` +
+        `fix the failure. If ${target} holds what it did before the run, or ${what}: run ${install} ` +
+        `(${writes(target)}; ${refusedNote}), then ${then(bump)}. ` +
         `Else (it changed, and ${install} refuses it): carry over by hand into ${target} what is still ` +
-        `missing from the staged file, then ${then(bump)}; ${STAMP_BLOCKED}`;
+        `missing from ${what}, then ${then(bump)}; ${STAMP_BLOCKED}`;
     } else {
       finish =
         `\`/code-graph:update-single-concept-skill ${u.id}\`` +
-        `${staged ? " (give it the staged file as its draft)" : ""}; it stamps` +
-        `${o.graph ? ", extracts and applies" : ""} itself` +
-        (staged
-          ? `. Only if the staged file is complete as it is: run ${install} (it writes it to ${target}; ` +
-            `${refusedNote}), then ${then(bump)}`
+        `${staged ? ` (give it ${what} as its draft${u.step === "links" ? ", and have it fix the links" : ""})` : ""}` +
+        `; it stamps${o.graph ? ", extracts and applies" : ""} itself` +
+        // A set refused for its links is refused by hand too, so the command is not offered for it.
+        (staged && u.step !== "links"
+          ? `. Only if ${what} ${many ? "are complete as they are" : "is complete as it is"}: run ${install} ` +
+            `(it writes ${many ? "them" : "it"} to ${target}${many ? " and its sub-concepts" : ""}; ${refusedNote}), ` +
+            `then ${then(bump)}`
           : "");
     }
-    lines.push(`- ${u.id}: ${u.why}`, `  - staged file: ${staged ? `\`${staged}\`` : "none"}`, `  - finish: ${finish}`);
+    const listed = staged ? files.map((f) => `\`${f}\``).join(", ") : "none";
+    lines.push(`- ${u.id}: ${u.why}`, `  - staged ${many ? "files" : "file"}: ${listed}`, `  - finish: ${finish}`);
   }
   lines.push("", `Once nothing is left, advance the repo-level record: ${cmd("skills stamp --bump minor")}`);
   return lines;

@@ -198,6 +198,7 @@ write to stdout, which would crash a host process) and `extract.ts` / `catalog.t
   Staleness: a changed vertex is fresh only if `hash_seen === contentHash`; entries with no
   `hash_seen` (pre-0.3.6) keep the `sig_seen === signature` rule (`enrichmentIsCurrent`). `gaps`
   counts a vertex as enriched only with a non-stale purpose.
+- Enrichment runs on demand only (a person asks, or an `enrich only:` gap); no update run enriches.
 - **Orphaned enriched entries** (key not in ast.json; `orphanKeys`/`planOrphans`/`planOrphansInStore`/
   `applyRemap`/`orphanSummary`/`enrichPrune` in `scribe/enrich.ts`): `apply` identifies an orphan from its
   store record (live or archived, by `_key`) and remaps it onto the one unclaimed vertex of the same type
@@ -257,8 +258,13 @@ write to stdout, which would crash a host process) and `extract.ts` / `catalog.t
   session's extract does not touch the checkout's file.
 - **The hook's `.ast.json` commit** (`commitRefresh`, `scribe/update-commit.ts`) runs inside `refresh-skills --hook`, under
   the refresh lock and before the update trigger; a change to its ordering or lock must keep that.
-- **An incomplete run commits by name only**: `commitRun` gets `finished` and passes no directories, so `sub-concepts/` is never
-  committed; `scribe.config.json` goes in only when `declarationOwnership` (`update-staging.ts`) says every difference is a finished concept's.
+- **An update run commits by name only**: `commitRun` (complete or incomplete) takes the finished concepts' files plus the `sub-concepts/`
+  files the runner installed for them (`extraFiles`); any other `sub-concepts/` file stays out and is named in the report. `scribe.config.json`
+  goes in only when `declarationOwnership` (`update-staging.ts`) says every difference is a finished concept's.
+- **Session output and intervals**: `scribe/claude-output.ts` parses `claude -p --output-format json` (no imports) for the report's text and usage
+  line (tokens, cost, models; a missing figure is "unavailable", never a failure). `scribe/staged-skill.ts` reads a staged set (`readSubFiles`).
+  Minimum interval: 240 min for a hook-started run (`DEFAULT_UPDATE_INTERVAL_MINUTES`), 60 for `--claim-update` (`DEFAULT_CLAIM_INTERVAL_MINUTES`).
+- **Stamp lookup by directory**: `skills stamp` / `skills cleaned` find an existing stamp by id, directory name or SKILL.md path (`findMarkedSkill`, `skills/commands.ts`).
 - **Unattended skill cleanup** (`scribe/update-cleanup.ts`; limits and size rules in `skills/skill-size.ts`): one skill per run, on
   a copy in `scribe-output/cleanup-staging/`, own commit (`CLEANUP_SUBJECT`, which `conceptsBehindHead` ignores). `cleanupStep`
   (`update-run.ts`) serves both callers: `runUpdate` after its own commit, and `runCleanupOnly` (`cleanup-run.ts`) when nothing is
