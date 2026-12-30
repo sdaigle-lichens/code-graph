@@ -5,18 +5,19 @@ metadata:
   type: concept-skill
   version: "1.37"
   last-update: 5ccc6782cc736498f869d4e1cfb07763a47abbc4
-  cleaned-size: 12020
-  cleaned-sub-size: 14447
+  cleaned-size: 12834
+  cleaned-sub-size: 18507
 ---
 
 # Scribe pipeline
 
 The write path: `extract <concept>` → `scribe-output/<concept>.ast.json` → (enrich → `.enriched.json`) → `apply <concept>` → rows in `scribe-output/graph.db`. The read path (`src/query/`) belongs to `code-graph-search`.
 
-Two parts have their own file; read it before touching their code:
+Three parts have their own file; read it before touching their code:
 
-- [sub-concepts/refresh-hook.md](sub-concepts/refresh-hook.md): `refresh-skills`, the Stop hook, its lock, memo, pause, notices, `.ast.json` commit and state ignore lines (`skill-refresh.ts`, `refresh-memo.ts`, `worktree-pause.ts`, `hook-notice.ts`, `state-ignore.ts`). What the hook prints is under "The hook's message" below.
+- [sub-concepts/refresh-hook.md](sub-concepts/refresh-hook.md): `refresh-skills`, the Stop hook, what it prints, its lock, memo, pause, notices, `.ast.json` commit and git ignore lines (`skill-refresh.ts`, `refresh-memo.ts`, `worktree-pause.ts`, `hook-message.ts`, `hook-notice.ts`, `state-ignore.ts`).
 - [sub-concepts/unattended-update.md](sub-concepts/unattended-update.md): the hook-started `claude -p` update run, from claim through staged install, report and commit (`update-run.ts`, `update-staging.ts`, `update-commit.ts`, `pending-renames.ts`, `read-only-git.ts`, `unattended-guard.ts`).
+- [sub-concepts/skill-cleanup.md](sub-concepts/skill-cleanup.md): the background run that shortens one oversized concept skill (`update-cleanup.ts`, `cleanup-run.ts`).
 
 ## File map
 
@@ -29,7 +30,6 @@ Two parts have their own file; read it before touching their code:
 | `scribe/apply.ts` | upserts vertices and edges, drift detection, archives vanished vertices, rebuilds FTS. Modes: interactive rename (`y`/`n`/skip-all), `--approve-drift`, `--dry-run` (`--json`), `--defer-renames`, `--approve-unambiguous-renames` |
 | `scribe/atomic-write.ts` | `writeFileAtomic` for `.ast.json` and `.enriched.json`; `removeTempFilesOf` |
 | `scribe/exit-codes.ts` | `EXIT_RENAMES_DEFERRED` (10), `EXIT_UPDATE_NOT_CLAIMED` (14), `EXIT_AST_WRITTEN_BY_NEWER` (15); no imports |
-| `scribe/hook-message.ts` | `HookItem` and `renderHookMessage`, the one layout of the hook's message; no imports |
 | `scribe/bootstrap.ts` | `SCHEMA_VERSION`, the `search_fts` table, `rebuildSearchIndex`, `ensureSearchIndexFormat`; `assertStoreNotNewer` / `NewerStoreError`; `openStoreOrExit` (exit 3) |
 | `scribe/db.ts` | `resolveDbPath` and cached store handles. `getStore` sets `PRAGMA busy_timeout` before `PRAGMA journal_mode = WAL`; keep that order |
 | `scribe/enrich.ts` | `enrich targets` (`--all`, `--core` no-op, `--vertex`, `--summary [--json]`; with no concept, the roll-up `enrichTargetsRollup`), `enrich merge`, `enrich prune`; `enrichmentIsCurrent`; `isConceptApplied` |
@@ -38,29 +38,10 @@ Two parts have their own file; read it before touching their code:
 | `scribe/unextracted.ts` | `unextractedChanges`: rescans the globs, sha256s the code files, diffs against `meta.files` |
 | `scribe/delete-concept.ts` | archives a concept and reports dangling cross-concept refs. `--yes` deletes its `.ast.json` and `.enriched.json`; `--keep-enriched` moves the enriched file to `scribe-output/deleted/` |
 | `scribe/rows.ts` | row shaping, `nameIndexText`, `toMatchExpr` (quotes and ORs `queryTokens`; stopwords stripped in JS) |
-| `scribe/update-cleanup.ts`, `scribe/cleanup-run.ts` | the unattended skill cleanup, see below |
 | `src/remove-tree.ts` | `removeTree(dir)`: recursive removal that reports the refused entry's own errno |
 | `src/fixture-snapshot.ts` | test-only `fromSnapshot(key, dest, build)`; the key must name everything `build` depends on |
 
-**The hook path must not load the store:** the files of both sub-concepts and of the cleanup, except `skill-refresh.ts` and `refresh-memo.ts`, import no store module, ts-morph or typescript. Hook code takes the store path from `dbPathFor(cfg)` (`config.ts`), never `resolveDbPath`, which imports `node:sqlite`. They reach `skills/report.ts` only through a dynamic `import()` and a type-only import.
-
-## The hook's message
-
-- Each source returns `HookItem[]` (`section`, `text`, optional `command`, `notes`, `report`) and formats nothing itself: `refreshItems` (`skill-refresh.ts`), `refreshCommitItems` (`update-commit.ts`), `updateItems` (`update-run.ts`), `pausedItems` (`worktree-pause.ts`, one item per unmerged worktree). `cli.ts` collects them and calls `renderHookMessage` once. Never add a `code-graph: ...` line of your own.
-- Sections, in print order: `needs-you`, `running`, `not-finished` (tried again without the person), `done`. Empty ones are left out; no items means a silent stop. One plain sentence per item; anything the person must run goes in `command`, exactly as typed (paths through `shellWord`).
-- Only one `Details:` line is printed, from the first item that has a `report`.
-- An incomplete update run is `needs-you`; a failed cleanup is `not-finished` (`cleanupFailed` in the run state).
-- The model and off switches of background runs show only with the first run started in a project (`takeSettingsNotice`, record `.update-skills.settings`: once per project, not per HEAD). Every report header repeats them.
-
-## Unattended skill cleanup
-
-Shortens at most one concept skill per run, the one furthest over its limit (size rule: `concept-skills-layer`). `cleanupStep` (`update-run.ts`) serves both callers: `runUpdate`, after its own commit, when `claude` exited 0 and leaving out unfinished concepts; `runCleanupOnly` (`--run-update <token> --cleanup-only`), when `maybeStartUpdate` finds nothing behind HEAD. Same lock, interval, state file and report.
-
-- `dueCleanups` keeps only skills that can be committed now (`commitBlocker`: auto-commit on, not a local install, no git operation, a branch, no uncommitted file of the concept; SKILL.md tracked).
-- The session edits a copy in `cleanup-staging/` and gets no code-graph command. `draftProblem` refuses a draft that changed the name or metadata, lost the description, kept under 30% of the size or broke a `sub-concepts/` link. A draft that is not smaller is dropped and only the size is recorded.
-- Then install, `extract` + `apply`, and its own commit (`CLEANUP_SUBJECT`, ignored by `conceptsBehindHead`); `extraFiles` lets it commit `sub-concepts/`, which an update run never does.
-- Any failure after the install puts every file back. A failed skill waits 24 h (`.update-skills.cleanup.json`), else a refused draft would be paid for at every interval; a skill edited during the session is not recorded and stays due.
-- The hook also names each concept skill missing from `scribe.config.json`, once per path, not per HEAD (`takeUndeclaredNotice`, `.update-skills.undeclared`).
+**The hook path must not load the store:** the files of the three sub-concepts, except `skill-refresh.ts` and `refresh-memo.ts`, import no store module, ts-morph or typescript. Hook code takes the store path from `dbPathFor(cfg)` (`config.ts`), never `resolveDbPath`, which imports `node:sqlite`. They reach `skills/report.ts` only through a dynamic `import()` and a type-only import.
 
 ## Invariants
 
@@ -96,8 +77,7 @@ Shortens at most one concept skill per run, the one furthest over its limit (siz
 
 **Cache (`.ast.json` is local)**
 
-- `ensureAstIgnore` (`state-ignore.ts`) writes `/*.ast.json` into `<configRoot>/scribe-output/.gitignore` under its own header, also with a custom `dbPath` and also where `.ast.json` files are tracked. It is not a state file: the state-file matcher does not read a leading wildcard, and the runner's commit step leaves out state files only.
-- Tracked `.ast.json` files are never untracked automatically. `untrackTrackedCommand` names them with the state files in the once-per-HEAD notice (and the run's report); only the user runs `git rm --cached`. Until then they are refreshed and committed as before. An ignored `.ast.json` is never added, committed or reported as uncommitted.
+- `extract` adds the `.ast.json` ignore line (`ensureAstIgnore`). Files already tracked stay tracked and committed until the user runs `git rm --cached`; details in [refresh-hook.md](sub-concepts/refresh-hook.md), "State files in git".
 - No `.ast.json`: `buildSteps` (`ast-path.ts`) gives `code-graph extract <c>, then code-graph apply <c>`. `skills status` says `notBuilt`, `enrich targets --summary` (no concept) prints `graph not built:`, and query commands say `not built` only when the store holds no vertex and no doc row (`noteNotBuilt`, `query/preflight.ts`). Never stale.
 
 **Store**
@@ -111,7 +91,7 @@ Shortens at most one concept skill per run, the one furthest over its limit (siz
 - `extract.ts` caches one ts-morph `Project` per tsconfig for the life of the process. A long-lived caller must call `clearProjectCache()` before re-extracting edited sources.
 - Use `removeTree`, not `rmSync(dir, { recursive: true })`, wherever cleanup classifies the errno: on macOS a refused child shows as ENOTEMPTY on the parent.
 - `bootstrapStore` reads `PRAGMA user_version` before `applySchema` writes it and throws `NewerStoreError` for a newer store. A version check placed after bootstrap never fires. The store commands open through `openStoreOrExit` (store unchanged); `skills status` and `refresh-skills` call `assertStoreNotNewer` directly. Guarded by `scribe/schema-version.test.ts`.
-- `pnpm format` rewrites bodies, changing `contentHash` and marking enrichment stale: re-graph afterwards.
+- `just format` rewrites bodies, changing `contentHash` and marking enrichment stale: run `just regraph` afterwards.
 - Which store and `.ast.json` a write touches follows the project root (`--root`, then `$CLAUDE_PROJECT_DIR`, then cwd; see `concept-skills-layer`). From a session whose cwd is another checkout, pass `--root <dir>`; do not change directory.
 - An update or cleanup run's commit and the hook's `.ast.json` commit move HEAD. A test or caller comparing `last-update` with HEAD must read HEAD before the run.
 
