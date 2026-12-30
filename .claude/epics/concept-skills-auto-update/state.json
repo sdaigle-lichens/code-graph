@@ -227,12 +227,12 @@
     {
       "name": "concept-skills-auto-update-114",
       "task": "114-check-the-update-run-against-real-claude-output-and-close-the-test-gaps-left-by-task-113.md",
-      "pane": "w3:p6",
       "added_at": "2026-12-30T22:20:04.417Z",
       "runtime": "host",
       "manager_approval": false,
       "approvals_in_manager": true,
-      "code_mode": false
+      "code_mode": false,
+      "finished_at": "2026-12-30T23:44:43.783Z"
     }
   ],
   "log": [
@@ -1285,6 +1285,21 @@
       "id": "r040",
       "file": "inbox/r040-114-check-the-update-run-against-real-claude-output-and-close-the-test-gaps-left-by-task-113.md",
       "at": "2026-12-30T23:00:44.775Z",
+      "by": "maestro-mgr-7ac6f0e6"
+    },
+    {
+      "kind": "report",
+      "id": "r041",
+      "task": "114-check-the-update-run-against-real-claude-output-and-close-the-test-gaps-left-by-task-113.md",
+      "file": "inbox/r041-114-check-the-update-run-against-real-claude-output-and-close-the-test-gaps-left-by-task-113.md",
+      "at": "2026-12-30T23:14:27.795Z",
+      "from": "concept-skills-auto-update-114"
+    },
+    {
+      "kind": "ack",
+      "id": "r041",
+      "file": "inbox/r041-114-check-the-update-run-against-real-claude-output-and-close-the-test-gaps-left-by-task-113.md",
+      "at": "2026-12-30T23:14:32.953Z",
       "by": "maestro-mgr-7ac6f0e6"
     }
   ],
