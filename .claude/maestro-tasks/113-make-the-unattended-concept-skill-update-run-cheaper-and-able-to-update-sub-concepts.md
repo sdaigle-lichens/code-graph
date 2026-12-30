@@ -17,6 +17,8 @@ The Stop hook's unattended update run should cost less and keep whole concept sk
 
 (5) Each run's report states, for each headless session it started (the update and the skill cleanup), the input, output and cache tokens, the cost and the model, taken from the claude CLI's own structured output; when they are missing the report says so and the run is not failed. Both sessions' own reports still show readable text, never raw JSON. Detection of a logged-out claude keeps working with that output format. The exact field names and the logged-out output are assumed, unverified: check them against the real CLI.
 
+(6) Added by the user on 2026-12-30, found during 112: `skills stamp` given a skill's directory name, when its frontmatter `name` differs, treats a stamped skill as unstamped and resets its version to 1.0 on the main checkout. Confirmed in the code: `planSkillStamp` (packages/code-graph/src/skills/commands.ts) looks the skill up by the given name only, while `alreadyStamped` in the same file also resolves the path. The existing stamp must be found whichever way the skill is named (id, directory or SKILL.md path).
+
 Not in scope: choosing a cheaper default model (CODE_GRAPH_UPDATE_MODEL exists; decide from the recorded usage), skipping reviews by a line count or name check, and the pause while another worktree has an unmerged branch (user decision 2026-12-30: keep it; limit it to 24 hours later if it proves a problem).
 
 ## Acceptance criteria
@@ -30,12 +32,14 @@ Not in scope: choosing a cheaper default model (CODE_GRAPH_UPDATE_MODEL exists; 
 - [ ] An obsolete sub-concept named by the session is listed in the run's report and not deleted
 - [ ] refresh-skills --install-staged installs a whole staged set, and a sub-concepts-only set, and refuses it when any target changed since it was staged; tests cover each
 - [ ] update-concept-skills/SKILL.md stays under its size limit; docs/usage.md, the scribe and update skill flows and the affected concept skills describe the new behaviour
+- [ ] Stamping a stamped skill by its directory name, when the frontmatter name differs, bumps the existing version as stamping by its id does, and never resets it to 1.0 without `--bump initial`; an unstamped skill still gets its initial stamp; tests cover one skill and several in one call
 - [ ] Version bumped in the three version files together, bundle regenerated; just verify is green at the landing and just eval stays 8/8
 
 ## Touched surfaces
 
 - packages/code-graph/src/scribe/update-run.ts, update-staging.ts, update-commit.ts, update-cleanup.ts (link checks reused) and tests
 - packages/code-graph/src/cli.ts
+- packages/code-graph/src/skills/commands.ts (stamp lookup) and tests
 - plugin/skills/update-concept-skills/ (SKILL.md, references/unattended.md, references/finish-incomplete-run.md), plugin/skills/update-single-concept-skill/, plugin/skills/scribe/
 - docs/usage.md
 - .claude/skills/scribe-pipeline/, .claude/skills/plugin-skills/

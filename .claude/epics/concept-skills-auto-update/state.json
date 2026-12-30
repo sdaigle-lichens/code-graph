@@ -213,6 +213,16 @@
       "approvals_in_manager": true,
       "code_mode": false,
       "finished_at": "2026-12-30T20:19:50.380Z"
+    },
+    {
+      "name": "concept-skills-auto-update-113",
+      "task": "113-make-the-unattended-concept-skill-update-run-cheaper-and-able-to-update-sub-concepts.md",
+      "pane": "w3:p5",
+      "added_at": "2026-12-30T20:20:10.898Z",
+      "runtime": "host",
+      "manager_approval": false,
+      "approvals_in_manager": true,
+      "code_mode": false
     }
   ],
   "log": [
@@ -1123,6 +1133,40 @@
       "id": "r033",
       "file": "inbox/r033-112-stop-task-branches-from-conflicting-on-skill-stamps-and-generated-graph-files.md",
       "at": "2026-12-30T17:08:20.258Z",
+      "by": "maestro-mgr-7ac6f0e6"
+    },
+    {
+      "kind": "review",
+      "id": "m023",
+      "task": "113-make-the-unattended-concept-skill-update-run-cheaper-and-able-to-update-sub-concepts.md",
+      "round": 1,
+      "file": ".claude/maestro-tasks/113-make-the-unattended-concept-skill-update-run-cheaper-and-able-to-update-sub-concepts.review.md",
+      "at": "2026-12-30T20:39:50.891Z",
+      "from": "concept-skills-auto-update-113"
+    },
+    {
+      "kind": "verdict",
+      "id": "m023",
+      "task": "113-make-the-unattended-concept-skill-update-run-cheaper-and-able-to-update-sub-concepts.md",
+      "verdict": "on-track",
+      "effective": "on-track",
+      "at": "2026-12-30T20:40:04.339Z",
+      "by": "maestro-mgr-7ac6f0e6",
+      "note": "Direction matches the ticket. The real claude output captures are still open: once the --capture script is ready, give the user the exact ! line in your session, before your commit request, so the test objects can be replaced with real ones. If the user declines, list it as a host check in the done report, as the ticket allows."
+    },
+    {
+      "kind": "report",
+      "id": "r034",
+      "task": "113-make-the-unattended-concept-skill-update-run-cheaper-and-able-to-update-sub-concepts.md",
+      "file": "inbox/r034-113-make-the-unattended-concept-skill-update-run-cheaper-and-able-to-update-sub-concepts.md",
+      "at": "2026-12-30T20:53:27.835Z",
+      "from": "concept-skills-auto-update-113"
+    },
+    {
+      "kind": "ack",
+      "id": "r034",
+      "file": "inbox/r034-113-make-the-unattended-concept-skill-update-run-cheaper-and-able-to-update-sub-concepts.md",
+      "at": "2026-12-30T20:58:39.660Z",
       "by": "maestro-mgr-7ac6f0e6"
     }
   ],

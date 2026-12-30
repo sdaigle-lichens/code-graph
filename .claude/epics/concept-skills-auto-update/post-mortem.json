@@ -96,6 +96,21 @@
       "evidence": "maestro:scribe reply, doubt 1",
       "topic": "package CLAUDE.md missed by task surfaces",
       "priority": "low",
+      "status": "fix",
+      "decided_at": "2026-12-30T17:22:17.234Z",
+      "decision_note": "7742c13: packages/code-graph/CLAUDE.md now says sub-concept edits count for the behind count and the blind-stamp warning"
+    },
+    {
+      "id": "p008",
+      "source": {
+        "kind": "manager",
+        "session": "maestro-mgr-7ac6f0e6"
+      },
+      "at": "2026-12-30T20:23:10.339Z",
+      "description": "The user had to remove host worker 112's worktree and branch with a ! line: the sandbox-exempt finish-worker refuses host workers, although the exclusion is installed.",
+      "evidence": "maestro-epic.cjs exemptFinish (330) refuses a host worker; the finish-worker case passes the exempt command to removeTaskCheckout only when runtime is docker; cleanup.md step 2 says a host worktree is never removed from the manager session. settings.local.json has the finish-worker exclusion for 0.16.186.",
+      "topic": "host-worktree-cleanup",
+      "priority": "normal",
       "status": "unreviewed"
     }
   ]
