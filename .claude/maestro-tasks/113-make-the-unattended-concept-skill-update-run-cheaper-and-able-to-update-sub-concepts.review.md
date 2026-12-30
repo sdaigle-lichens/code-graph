@@ -1,24 +1,16 @@
-## Commit for task 113 (branch task-113, on ed656d4)
+## Merge task 113 into main
 
-Proposed message:
+Branch `task-113`, commit f6f4f87 (0.3.81), on main 7df7aa4. Merges cleanly, one `--no-ff` merge; the worktree and branch are removed. The sandbox blocks the merge, so you run this line in the worker session:
 
-    feat(scribe): make the unattended update run cheaper and update sub-concepts (0.3.81)
+    ! node /Users/samuel-d/.claude/plugins/cache/maestro/maestro/0.16.186/scripts/maestro-task-status.cjs --project /Users/samuel-d/Documents/gits/code-graph merge 113-make-the-unattended-concept-skill-update-run-cheaper-and-able-to-update-sub-concepts.md
 
-    - enrichment runs on demand only; the headless session writes skill text only
-    - a run can revise and add sub-concepts, installed and committed like SKILL.md
-    - hook-started runs default to every 240 minutes (session claims stay at 60)
-    - the report shows tokens, cost and model for both claude sessions
-    - skills stamp by directory name keeps the existing version
-    Task: 113
-
-Files: 34 (scribe and skills source and tests, plugin skills, two concept skills, docs/usage.md, package CLAUDE.md, three version files, bundle).
+## Conflict
+`.claude/skills/scribe-pipeline/SKILL.md`: kept main's layout (three sub-concept files) and its stamps, added this task's two new modules to the file list and map, moved the one edited cleanup sentence into `sub-concepts/skill-cleanup.md`. The second rebase had no conflict.
 
 ## Verified
-Uncommitted tree: build, typecheck, `just check` pass; 359 affected tests pass; review passed after one fix round. Full verification and `just eval` left to the landing.
+Full verification green on f6f4f87; `just eval` 8/8.
 
 ## Open
-- No real `claude` output was captured, so the usage field names and logged-out text are assumed. To replace the made-up test data before committing, run in the worker session:
-  `! node /Users/samuel-d/Documents/gits/code-graph-task-113/packages/code-graph/scripts/e2e-update-run.mjs --capture /tmp/claude-501/task-113-capture`
-  Approving the commit without it means it stays a host check for you.
-- No direct test for the instruction texts (enrich on demand; no extract/apply) or that the store holds installed sub-concept text.
-- `main` has 4 newer commits (concept skill updates); I rebase after the commit, so conflicts are possible.
+- No real `claude` output was captured: the usage field names and logged-out text are assumed. Check later with `node packages/code-graph/scripts/e2e-update-run.mjs --capture <dir>`.
+- No direct test for the new instruction texts or that the store holds installed sub-concept text.
+- I removed the one ignored file that blocked the merge: the results file my own `just eval` wrote.
