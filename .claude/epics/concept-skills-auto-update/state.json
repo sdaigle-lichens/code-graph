@@ -217,12 +217,12 @@
     {
       "name": "concept-skills-auto-update-113",
       "task": "113-make-the-unattended-concept-skill-update-run-cheaper-and-able-to-update-sub-concepts.md",
-      "pane": "w3:p5",
       "added_at": "2026-12-30T20:20:10.898Z",
       "runtime": "host",
       "manager_approval": false,
       "approvals_in_manager": true,
-      "code_mode": false
+      "code_mode": false,
+      "finished_at": "2026-12-30T21:43:05.059Z"
     }
   ],
   "log": [
@@ -1197,6 +1197,21 @@
       "id": "r036",
       "file": "inbox/r036-113-make-the-unattended-concept-skill-update-run-cheaper-and-able-to-update-sub-concepts.md",
       "at": "2026-12-30T21:35:28.935Z",
+      "by": "maestro-mgr-7ac6f0e6"
+    },
+    {
+      "kind": "report",
+      "id": "r037",
+      "task": "113-make-the-unattended-concept-skill-update-run-cheaper-and-able-to-update-sub-concepts.md",
+      "file": "inbox/r037-113-make-the-unattended-concept-skill-update-run-cheaper-and-able-to-update-sub-concepts.md",
+      "at": "2026-12-30T21:40:49.564Z",
+      "from": "concept-skills-auto-update-113"
+    },
+    {
+      "kind": "ack",
+      "id": "r037",
+      "file": "inbox/r037-113-make-the-unattended-concept-skill-update-run-cheaper-and-able-to-update-sub-concepts.md",
+      "at": "2026-12-30T21:41:29.748Z",
       "by": "maestro-mgr-7ac6f0e6"
     }
   ],
