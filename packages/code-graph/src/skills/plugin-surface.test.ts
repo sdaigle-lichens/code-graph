@@ -268,6 +268,59 @@ describe("files a skill Reads (Claude Code expands nothing in them)", () => {
   });
 });
 
+// The update rules of task 113, pinned by the few phrases that carry each one, in the section that holds it.
+describe("the update rules of the unattended run and of update-concept-skills", () => {
+  const SKILL = "skills/update-concept-skills/SKILL.md";
+  const UNATTENDED_RULES = "skills/update-concept-skills/references/unattended.md";
+
+  it("a pass enriches nothing unprompted: update-concept-skills says so in its enrichment section", () => {
+    const text = read(SKILL);
+    const at = text.indexOf("**Enrichment is on demand only.**");
+    assert.ok(at >= 0, "the enrichment section is present");
+    const section = text.slice(at, text.indexOf("\n\n", at));
+    assert.match(section, /enriches nothing by itself/);
+    assert.match(section, /Enrich only when a person asked for it/);
+    assert.match(section, /`enrich only:`/);
+  });
+
+  it("a pass enriches nothing unprompted: update-single-concept-skill says so in its step 8 enrichment section", () => {
+    const text = read("skills/update-single-concept-skill/SKILL.md");
+    const at = text.indexOf("**Enrichment is on demand only**,");
+    assert.ok(at >= 0, "the enrichment section is present");
+    const next = text.indexOf("\n## ", at);
+    const section = text.slice(at, next === -1 ? undefined : next);
+    assert.match(section, /enriches nothing by itself/);
+    assert.match(section, /- \*\*A person asked for it\*\*/);
+    assert.match(section, /- \*\*A reported gap that starts with `enrich only:`\*\*/);
+  });
+
+  it("a pass enriches nothing unprompted: the unattended rules say so in their No enrichment section", () => {
+    const text = read(UNATTENDED_RULES);
+    const at = text.indexOf("- **No enrichment.**");
+    assert.ok(at >= 0, "the No enrichment bullet is present");
+    const bullet = text.slice(at, text.indexOf("\n- **", at + 1));
+    assert.match(bullet, /this run enriches nothing by itself/);
+    assert.match(bullet, /Only a reported `enrich only:` gap is enriched/);
+  });
+
+  it("the hook's session runs no extract, apply or drift: the unattended rules' Skill text only bullet forbids them", () => {
+    const text = read(UNATTENDED_RULES);
+    const at = text.indexOf("- **Skill text only (the hook's run).**");
+    assert.ok(at >= 0, "the Skill text only bullet is present");
+    const bullet = text.slice(at, text.indexOf("\n- **", at + 1));
+    assert.match(bullet, /Run no `cg extract`, `cg apply` or `cg drift`/);
+    assert.match(bullet, /The one exception is a concept you add, when\s+writing its SKILL\.md needs the graph/);
+  });
+
+  it("the Add bullet no longer asks the hook's session for a first-time graph build", () => {
+    const text = read(UNATTENDED_RULES);
+    const at = text.indexOf("- **Add** a concept");
+    assert.ok(at >= 0, "the Add bullet is present");
+    const bullet = text.slice(at, text.indexOf("\n  - **Remove**", at));
+    assert.doesNotMatch(bullet, /graph build|\bextract\b|\bapply\b/);
+  });
+});
+
 describe("the skill flows' linked-worktree rules", () => {
   const FLOWS = [
     "skills/scribe/SKILL.md",

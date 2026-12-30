@@ -1,52 +1,90 @@
-// What the runner reads from `claude -p --output-format json`. The objects below are NOT captured from a
-// real claude: their field names are those of the Agent SDK's result message, unverified. Replace them
-// with the output of `scripts/e2e-update-run.mjs --capture <dir>`.
+// What the runner reads from `claude -p --output-format json`. The two fixtures beside this file are real
+// captures (`scripts/e2e-update-run.mjs --capture`, task 113): success.json is a session that exited 0,
+// logged-out.json one run with no login (exit 1, the text 'Not logged in · Please run /login', empty stderr).
+// The samples written in this file by hand are labelled as such: they cover what no capture can give.
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { parseClaudeOutput, usageLine } from "./claude-output.js";
 import { claudeNotLoggedIn } from "./update-run.js";
 
-const SUCCESS = JSON.stringify({
-  type: "result",
-  subtype: "success",
-  is_error: false,
-  result: "Revised alpha.",
-  total_cost_usd: 0.0123,
-  usage: { input_tokens: 1, output_tokens: 2 },
-  modelUsage: {
-    "model-a": { inputTokens: 10, outputTokens: 20, cacheReadInputTokens: 30, cacheCreationInputTokens: 40 },
-  },
-});
-const LOGGED_OUT = JSON.stringify({
-  type: "result",
-  subtype: "success",
-  is_error: true,
-  result: "Not logged in · Please run /login",
-});
+interface Capture {
+  exit: number;
+  stdout: unknown;
+  stderr: string;
+}
 
-describe("parseClaudeOutput", () => {
-  it("gives the session's text and its tokens, cost and model", () => {
-    const out = parseClaudeOutput(SUCCESS);
-    assert.equal(out.text, "Revised alpha.");
+const capture = (name: string): Capture =>
+  JSON.parse(fs.readFileSync(new URL(`./claude-output.${name}.json`, import.meta.url), "utf8")) as Capture;
+const stdoutText = (c: Capture): string => JSON.stringify(c.stdout);
+
+const SUCCESS = capture("success");
+const LOGGED_OUT = capture("logged-out");
+
+describe("parseClaudeOutput on the real success capture", () => {
+  it("gives the session's text", () => {
+    assert.equal(parseClaudeOutput(stdoutText(SUCCESS)).text, "OK");
+  });
+
+  it("gives the model, the four token counts and the cost, none unavailable", () => {
+    const out = parseClaudeOutput(stdoutText(SUCCESS));
+    assert.deepEqual(out.usage?.models, ["claude-haiku-5-5"]);
+    assert.equal(out.usage?.input, 2);
+    assert.equal(out.usage?.output, 4);
+    assert.equal(out.usage?.cacheRead, 12514);
+    assert.equal(out.usage?.cacheWrite, 20622);
+    assert.equal(out.usage?.costUsd, 0.00425174);
     assert.equal(
       usageLine("update session usage", out.usage),
-      "- update session usage: model model-a; tokens: input 10, output 20, cache read 30, cache write 40; cost $0.0123"
+      "- update session usage: model claude-haiku-5-5; tokens: input 2, output 4, cache read 12514, " +
+        "cache write 20622; cost $0.0043"
+    );
+  });
+});
+
+describe("parseClaudeOutput on the real logged-out capture", () => {
+  it("gives claude's own text, not the JSON", () => {
+    assert.equal(parseClaudeOutput(stdoutText(LOGGED_OUT)).text, "Not logged in · Please run /login");
+  });
+});
+
+describe("a logged-out claude", () => {
+  it("is recognised from the real capture's exit code, stdout and stderr", () => {
+    assert.equal(
+      claudeNotLoggedIn({ code: LOGGED_OUT.exit, stdout: stdoutText(LOGGED_OUT), stderr: LOGGED_OUT.stderr }),
+      true
     );
   });
 
-  it("says when the figures are missing, and keeps plain text", () => {
+  it("is not recognised in the real success capture", () => {
+    assert.equal(claudeNotLoggedIn({ code: SUCCESS.exit, stdout: stdoutText(SUCCESS), stderr: SUCCESS.stderr }), false);
+  });
+});
+
+describe("hand-written samples (not captures): what the captures cannot give", () => {
+  it("plain text is kept as it is, with no figures", () => {
     const out = parseClaudeOutput("done\n");
     assert.equal(out.text, "done");
+    assert.equal(out.usage, null);
+    assert.equal(
+      usageLine("update session usage", out.usage),
+      "- update session usage: unavailable (claude gave no token, cost or model figures)"
+    );
+  });
+
+  it("a result object with no figures says so, never fails", () => {
+    const out = parseClaudeOutput(JSON.stringify({ type: "result", subtype: "success", result: "Revised alpha." }));
+    assert.equal(out.text, "Revised alpha.");
     assert.match(usageLine("update session usage", out.usage), /: unavailable /);
   });
 
-  it("never passes raw JSON on as the session's text", () => {
+  it("JSON that is no result is never passed on as the session's text", () => {
     assert.doesNotMatch(parseClaudeOutput('{"something": 1}').text, /something/);
   });
 
-  it("a logged-out claude is still detected in the JSON output", () => {
-    assert.equal(claudeNotLoggedIn({ code: 1, stdout: LOGGED_OUT, stderr: "" }), true);
-    assert.equal(claudeNotLoggedIn({ code: 1, stdout: SUCCESS, stderr: "" }), false);
+  it("a result line after a warning line is still read", () => {
+    const out = parseClaudeOutput(`warning: slow\n${JSON.stringify({ type: "result", result: "ok" })}`);
+    assert.equal(out.text, "ok");
   });
 });

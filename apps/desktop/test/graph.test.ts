@@ -22,6 +22,15 @@ const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../.
 const srcDb = path.join(repo, "scribe-output/graph.db");
 const tmpRoots: string[] = [];
 
+// scribe-output/ is gitignored, so a fresh git worktree has no graph.db on the first `pnpm test`, and turbo runs
+// this suite in parallel with `just eval` (which builds the store via ensure-store). ensure-store has no
+// cross-process lock, so building here could race it and corrupt the store; skip instead. Tests that copy the
+// store are skipped without it; the rest run. Build the store with `just store-fresh` (or `just regraph`) and rerun.
+const hasStore = fs.existsSync(srcDb);
+if (!hasStore) {
+  console.warn(`SKIPPED store-dependent graph tests: ${srcDb} is missing; run \`just store-fresh\` to build it.`);
+}
+
 function tmp(): string {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), "cg-desktop-"));
   tmpRoots.push(d);
@@ -54,7 +63,7 @@ function heldOpen(file: string): boolean {
 }
 
 /** Ground truth read straight from the source store, so the tests track this repo's graph as it is regraphed. */
-const truth = (() => {
+const readTruth = () => {
   const db = new DatabaseSync(srcDb, { readOnly: true });
   const one = (sql: string, ...a: string[]) => (db.prepare(sql).get(...a) as { c: number }).c;
   const t = {
@@ -76,7 +85,20 @@ const truth = (() => {
   }
   db.close();
   return t;
-})();
+};
+
+// Read only when the store exists; without it every test that reads `truth` is skipped, so the zeros are never read.
+const truth = hasStore
+  ? readTruth()
+  : {
+      vertices: 0,
+      edges: 0,
+      docs: 0,
+      liveBy: {} as Record<string, number>,
+      archivedBy: {} as Record<string, number>,
+      docBy: {} as Record<string, boolean>,
+      live: (_concept: string) => 0,
+    };
 
 const listing = (d: string) => fs.readdirSync(d).sort();
 
@@ -85,7 +107,7 @@ afterAll(() => {
   for (const d of tmpRoots) fs.rmSync(d, { recursive: true, force: true });
 });
 
-describe("status against a copy of this repo's own graph", () => {
+describe.skipIf(!hasStore)("status against a copy of this repo's own graph", () => {
   it("reports config, store, matching schema and the source store's counts (incl. every skill doc)", () => {
     const d = projectCopy();
     const s = graphStatus(d);
@@ -207,7 +229,7 @@ describe("never creating a store", () => {
 });
 
 describe("add concept", () => {
-  it("round-trips into the config file and lists as never extracted with a command", () => {
+  it.skipIf(!hasStore)("round-trips into the config file and lists as never extracted with a command", () => {
     const d = projectCopy();
     const before = JSON.parse(fs.readFileSync(path.join(d, "scribe.config.json"), "utf8"));
     const res = addConceptToProject(d, {
@@ -227,7 +249,7 @@ describe("add concept", () => {
     expect(res.concepts.find((x) => x.name === "scribe-pipeline")!.liveVertices).toBe(truth.live("scribe-pipeline"));
   });
 
-  it("rejects duplicates and bad input without touching the file", () => {
+  it.skipIf(!hasStore)("rejects duplicates and bad input without touching the file", () => {
     const d = projectCopy();
     const file = path.join(d, "scribe.config.json");
     const orig = fs.readFileSync(file, "utf8");
@@ -246,7 +268,7 @@ describe("add concept", () => {
 });
 
 describe("delete concept", () => {
-  it("preview changes nothing", () => {
+  it.skipIf(!hasStore)("preview changes nothing", () => {
     const d = projectCopy();
     const file = path.join(d, "scribe.config.json");
     const orig = fs.readFileSync(file, "utf8");
@@ -261,7 +283,7 @@ describe("delete concept", () => {
     expect(graphStatus(d).store.counts?.vertices).toBe(truth.vertices);
   });
 
-  it("confirm archives rows, drops config entry, keeps the FTS index consistent", async () => {
+  it.skipIf(!hasStore)("confirm archives rows, drops config entry, keeps the FTS index consistent", async () => {
     const d = projectCopy();
     const r = deleteConceptFromProject(d, { name: "scribe-pipeline", confirm: true });
     expect(r.stage).toBe("deleted");
@@ -288,7 +310,7 @@ describe("delete concept", () => {
     db.close();
   });
 
-  it("unknown concept throws; a config-only concept deletes without a store", () => {
+  it.skipIf(!hasStore)("unknown concept throws; a config-only concept deletes without a store", () => {
     const d = projectCopy();
     expect(() => deleteConceptFromProject(d, { name: "nope", confirm: false })).toThrow(/not found/);
     const e = tmp();
@@ -303,7 +325,7 @@ describe("delete concept", () => {
   });
 });
 
-describe("store handle lifecycle", () => {
+describe.skipIf(!hasStore)("store handle lifecycle", () => {
   it.skipIf(!HAS_PROC_FD)("holds the db while reading and releases it on closeAllStores", () => {
     const d = projectCopy();
     const db = path.join(d, "scribe-output/graph.db");
@@ -333,7 +355,7 @@ describe("store handle lifecycle", () => {
   });
 });
 
-describe("schema mismatch", () => {
+describe.skipIf(!hasStore)("schema mismatch", () => {
   it("is reported without counts", async () => {
     const d = projectCopy();
     const { DatabaseSync } = await import("node:sqlite");
@@ -351,14 +373,14 @@ describe("schema mismatch", () => {
 });
 
 describe("concept graph", () => {
-  it("returns live vertices, edges and skill doc for the search concept", async () => {
+  it.skipIf(!hasStore)("returns live vertices, edges and skill doc for the search concept", async () => {
     const g = await conceptGraph(projectCopy(), { concept: "code-graph-search" });
     expect(g.vertices.length).toBe(truth.live("code-graph-search"));
     expect(g.edges.length).toBeGreaterThan(0);
     expect(g.doc).not.toBeNull();
   });
 
-  it("resolves every edge endpoint to a bare key, keeping _from/_to", async () => {
+  it.skipIf(!hasStore)("resolves every edge endpoint to a bare key, keeping _from/_to", async () => {
     const g = await conceptGraph(projectCopy(), { concept: "code-graph-search" });
     const keys = new Set(g.vertices.map((v) => v._key));
     for (const e of g.edges) {

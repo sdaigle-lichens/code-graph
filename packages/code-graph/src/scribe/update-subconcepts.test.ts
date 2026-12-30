@@ -6,6 +6,7 @@ import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { newLinkProblems } from "./staged-skill.js";
 import { type ClaudeRun, claimUpdateRun, runUpdate, UPDATE_REPORT_FILE } from "./update-run.js";
 import { type CliRun, nodeCli, stagingDirFor } from "./update-staging.js";
@@ -74,6 +75,18 @@ async function runOnce(write: (staging: string) => void, cli?: CliRun) {
 
 const committed = () => git(root, "log", "-1", "--name-only", "--format=%s");
 
+/** The body_md of the concept's skill document in the project's graph store, read through its own handle. */
+function storedSkillDoc(project: string, concept: string): string | undefined {
+  const db = new DatabaseSync(path.join(project, "scribe-output", "graph.db"), { readOnly: true });
+  try {
+    const row = db.prepare("SELECT doc FROM docs WHERE key = ?").get(`${concept}::skill`) as
+      { doc: string } | undefined;
+    return row ? (JSON.parse(row.doc) as { body_md?: string }).body_md : undefined;
+  } finally {
+    db.close();
+  }
+}
+
 describe("an update run with sub-concept files", () => {
   it("installs, stamps and commits a revised and a new one, and lists an obsolete one without deleting it", async () => {
     const report = await runOnce((s) => {
@@ -90,6 +103,20 @@ describe("an update run with sub-concept files", () => {
     assert.match(committed(), /sub-concepts\/new\.md/);
     assert.match(report, /## Obsolete sub-concepts/);
     assert.equal(readRel(root, OLD), "# old\n");
+  });
+
+  it("the graph store then holds the installed, stamped SKILL.md text of the concept's skill document", async () => {
+    const report = await runOnce((s) => {
+      stageSkill(s, "alpha", revisedSkill(" See [new](sub-concepts/new.md)."));
+      stageSub(s, "new.md", "# new\n");
+      writeManifest(s, [{ id: "alpha", action: "revised" }]);
+    });
+    assert.match(report, /^- result: complete$/m, report);
+    const installed = readRel(root, `${DIR}/SKILL.md`);
+    assert.match(installed, /version: "?1\.1/);
+    assert.match(installed, /Revised\./);
+    // The store keeps the concept's SKILL.md only (its body_md is the whole file); sub-concepts are not indexed.
+    assert.equal(storedSkillDoc(root, "alpha"), installed);
   });
 
   it("revises a concept through its sub-concepts alone", async () => {
