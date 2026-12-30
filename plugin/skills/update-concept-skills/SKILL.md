@@ -238,7 +238,8 @@ over a failure"), and leave that concept's `extract` and `apply` until the stamp
 Never call a bare `skills stamp` without `--bump`: at repo level it refuses (exit 1) over an
 existing version; `--bump initial` would reset it to 1.0. Pass `--sha <session-start-commit>` if the session committed since it started.
 
-**Then the graph** (skip entirely with no tsconfig / no `concepts`). First note which concepts have
+**Then the graph** (skip entirely with no tsconfig / no `concepts`, and with `staging:`, where the runner
+extracts and applies; this covers step 3's `extract` + `drift` too). First note which concepts have
 never been applied — `apply` would flip them to applied, so read this **before** any `apply`:
 
 ```bash
@@ -248,8 +249,7 @@ cg enrich targets --summary --json
 With no concept it rolls every concept up in one call: `{ total, neverApplied[], notExtracted[],
 concepts[{ concept, extracted, applied, total, counts, core }] }`. Keep `neverApplied`. A
 never-applied concept is a **first-time build**, not an incremental update: give it
-`create-concept-skills`' graph build (its step 8: `extract` + `apply`, **no enrichment**) and leave its
-enrichment to a later `scribe` pass after `update-single-concept-skill` deepens its skill. Do not run
+`create-concept-skills`' graph build (its step 8: `extract` + `apply`, **no enrichment**). Do not run
 `create-concept-skills` itself: it stops when a list exists.
 
 Then run `extract` + `apply` for every concept whose skill you revised, every concept with a non-zero
@@ -262,57 +262,29 @@ cg apply <concept>...   # unattended: add --approve-unambiguous-renames, to ever
 
 All named in one call each (`--all` when every concept needs it).
 
-**Size the enrichment before any fan-out.** Re-run `cg enrich targets --summary --json` (after the
-applies, so the counts are current) and report: the total, each concept's `total`, and the
-never-applied concepts from the first call, called first-time builds. Print each first-time build with
-its `core.leftOut` beside it (from that concept's `concepts[]` entry in the re-run), e.g.
-`first-time build: <concept> — total T, core.leftOut L`. A first-time build's `total` is its core only,
-and a total of 0 can still hide its real size: a never-applied concept whose SKILL.md names no vertices
-shows total 0 while `core.leftOut` holds what a full first pass would add. Never read a 0 total as
-nothing to do. Then ask whether to go ahead (unattended: do not ask, take the subagent path) —
-**with `AskUserQuestion`**: enrich the incremental concepts only, leaving first-time builds for later
-(recommended); include the first-time builds too; or stop after the graph refresh. Nothing is
-enriched before the answer. **Without it** (subagent): enrich only the incremental concepts, within
-the 20-target cap below, and list the first-time builds and the total in the report.
+**Enrichment is on demand only.** This flow enriches nothing by itself, whatever it revised: not
+incrementally, not a whole concept, not for an ordinary skill gap. Existing `.enriched.json` entries stay,
+and `apply` re-keys them when code moves. Enrich only when a person asked for it (in `$ARGUMENTS` or the
+conversation), or for a reported gap that starts with `enrich only:` (the `scribe` skill hands it to
+`update-single-concept-skill`). Never offer it as a step of this run.
 
-Then enrich each concept going ahead, **incrementally by default**
-(the procedure lives in the `scribe` skill, "Incremental path"):
-
-1. Decide with `cg enrich targets <concept> --summary --json`: it lists what needs enriching,
-   lazily by default: changed and stale vertices, plus never-enriched ones that are core or that
-   this run's `extract` → `apply` saw as new, changed or renamed. Never-enriched, untouched,
-   non-core vertices are not listed; `core.leftOut` counts them. Nothing listed: stop for this
-   concept. `core.size`, `core.leftOut`, `core.thin` and `core.message` say how much was left out
-   and whether the core is thin. A thin core goes to `update-single-concept-skill` to deepen the
-   skill (run it from the main session; from a subagent, report it with `core.message`, do not run
-   it). Each batch reads full details (signature, edges without a reason) for its own targets only:
-   `cg enrich targets <concept> --json --vertex <key>...`.
-2. **Main session (Agent tool):** fan the targets out in small batches to **Haiku** subagents,
-   launched by you. Each returns a partial enrichment file.
-   **Subagent (no Agent tool):** enrich **up to 20** targets yourself (purpose, tags, edge reason,
-   same partial format), in this order: changed and stale, then vertices the SKILL.md names, then
-   hubs, then the rest. List the remainder under "left to enrich" in the final report (names,
-   filepaths, reasons) for a main session to fan out; they keep `agent.touched_at`, so they stay
-   targets on the next run. Never skip the inline part because the list is long.
-3. `cg enrich merge <concept> <partial>` for each, spot-check a few descriptions against the code
-   (re-ask or drop bad ones), then `cg apply <concept>` to ingest.
-
-A concept whose SKILL.md you **revised** is the exception: its tags and invariants feed every
-description, so re-enrich the **whole concept** (the scribe skill's "Whole-concept path"): the
-vertices already enriched plus the core, not every vertex; never-enriched non-core vertices stay
-lazy. Then merge and apply the same way. `--all` is only for a full pass the user explicitly asks
-for. Concepts with only code drift and no skill revision never need that.
-With no tsconfig this whole step is skipped.
+**When a person asked** (skip with no tsconfig): after the applies, size it with
+`cg enrich targets --summary --json` and report the total, each concept's `total`, and each never-applied
+concept from the first call as `first-time build: <concept> — total T, core.leftOut L` (its `total` is its
+core only, and a 0 total can still hide a large `core.leftOut`). With `AskUserQuestion`, ask before any
+fan-out: the incremental concepts only (recommended), the first-time builds too, or stop. Then follow the
+`scribe` skill's "Incremental path" for what they asked (its "Whole-concept path" for a whole concept;
+`--all` only when they ask for a full pass). A thin core (`core.thin`) goes to
+`update-single-concept-skill`; from a subagent report `core.message` instead.
 
 ## Report
 
 Four counts — added, deleted, revised, untouched — and the concept ids behind each; which concepts
-were re-extracted and re-enriched (or that the graph step was skipped for lack of a tsconfig); the
-enrichment total sized before the fan-out and the user's answer; the first-time builds (never-applied
-concepts given the graph build, enrichment left for later); any
-skill that needs a deep pass (including any thin core); the "left to enrich" list when a subagent
-had more than 20 targets; "core grew from N to M with this run's skill edit" when a SKILL.md revised
-in this run grew a concept's core (`core.size` before and after the edit); and what the repo-level
-version moved to.
+were re-extracted (or that the graph step was skipped for lack of a tsconfig); the first-time builds
+(never-applied concepts given the graph build); any skill that needs a deep pass; and what the
+repo-level version moved to. When a person asked for enrichment, also: the concepts enriched, the total
+sized before the fan-out and their answer, any thin core, the "left to enrich" list when a subagent had
+more than 20 targets, and "core grew from N to M with this run's skill edit" when a SKILL.md revised in
+this run grew a concept's core (`core.size` before and after the edit).
 
 Unattended, add what the "Report" section of `references/unattended.md` lists.

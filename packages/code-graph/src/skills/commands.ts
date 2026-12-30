@@ -109,15 +109,24 @@ interface StampOpts extends RootOpts {
 
 const MAIN_STAMPS = "linked worktree: the main checkout stamps after the merge; --in-worktree stamps here";
 
+/**
+ * The marked skill `target` names by id, directory or SKILL.md path; null when none. A directory name need
+ * not be the skill's frontmatter `name`, so a name that matches no marked skill is resolved to its SKILL.md first.
+ */
+async function findMarkedSkill(projectRoot: string, target: string): ReturnType<typeof findConceptSkill> {
+  const direct = await findConceptSkill(projectRoot, target);
+  if (direct) return direct;
+  const path = await resolveSkillPath(projectRoot, target);
+  return path ? findConceptSkill(projectRoot, path) : null;
+}
+
 /** The targets that already carry a stamp. One that cannot be resolved is left to the planner's own error. */
 async function alreadyStamped(projectRoot: string, targets: string[]): Promise<Set<string>> {
   const found = new Set<string>();
   for (const target of targets) {
     try {
-      // Resolved as the planner resolves it: a directory name need not be the skill's frontmatter `name`.
-      const skill =
-        (await findConceptSkill(projectRoot, target)) ??
-        (await findConceptSkill(projectRoot, (await resolveSkillPath(projectRoot, target)) ?? target));
+      // Resolved as the planner resolves it.
+      const skill = await findMarkedSkill(projectRoot, target);
       if (skill?.lastUpdate) found.add(target);
     } catch {
       // ambiguous or unreadable: the planner reports it
@@ -151,7 +160,7 @@ async function planSkillStamp(
   target: string,
   opts: { bump?: string; lastUpdate: string; reviewed?: boolean }
 ): Promise<PlannedStamp> {
-  const skill = await findConceptSkill(projectRoot, target);
+  const skill = await findMarkedSkill(projectRoot, target);
   // An unmarked skill has no version to bump — marking it IS the initial stamp.
   const version = nextVersion(skill?.version, opts.bump ?? (skill ? null : "initial"));
   if (!version) throw new Error("stamp needs --bump minor|major|initial");
@@ -445,7 +454,7 @@ export function registerSkillsCommands(program: Command): void {
     .option(rootOption, rootHelp)
     .action(async (target: string, opts: RootOpts) => {
       const projectRoot = resolveProjectRoot(opts.root);
-      const skill = await findConceptSkill(projectRoot, target);
+      const skill = await findMarkedSkill(projectRoot, target);
       if (!skill) die(`no concept skill "${target}" found under ${projectRoot}`);
       let plan: MetadataPlan;
       try {

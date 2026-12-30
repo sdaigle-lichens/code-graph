@@ -57,7 +57,7 @@ export async function runCleanupOnly(
     });
     const body =
       result.status === "not-logged-in"
-        ? [`- skipped: claude is not logged in; log in, or set ${AUTO_UPDATE_ENV}=0`]
+        ? [`- skipped: claude is not logged in; log in, or set ${AUTO_UPDATE_ENV}=0`, ...result.lines]
         : result.lines.length > 0
           ? result.lines
           : ["- nothing was due any more"];

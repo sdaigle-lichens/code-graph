@@ -19,7 +19,8 @@ concept list (`create-concept-skills`) always ask the user; this mode never crea
   differs from `command:`: retype it, and if it is still denied report the exact line under
   `incomplete:`. That goes for step 1's `cg skills list` too: a denied call is NO LIST only after the retype.
 - **Claim the run first** so a session and the hook never do the same work twice. They share the
-  refresh-skills lock and a minimum interval between runs (60 minutes by default):
+  refresh-skills lock and a minimum interval between runs (by default 60 minutes for a session's claim,
+  240 for the hook's own run):
 
   ```bash
   cg refresh-skills --claim-update --concepts <concept>,<concept>
@@ -60,44 +61,48 @@ concept list (`create-concept-skills`) always ask the user; this mode never crea
   write under the project's `.claude/` (the sandbox and Claude Code's own protection refuse it, whatever
   the permission mode). So never Edit or Write a concept's SKILL.md there and never run `skills stamp`
   (per skill or repo-level). Write each revised or created SKILL.md **in full** to
-  `<dir>/<concept>/SKILL.md`. Then, as the last step before the report, write `<dir>/manifest.json`:
+  `<dir>/<concept>/SKILL.md`, and each revised or new sub-concept **in full** to
+  `<dir>/<concept>/sub-concepts/<name>.md` (only the files you change; a revision may be sub-concepts
+  alone). Link every new one from the SKILL.md or another sub-concept and add no link to a missing file,
+  or the whole set of that concept is refused. Never delete, move or empty a sub-concept: name an obsolete
+  one in its manifest entry, `"obsolete":["<name>.md"]`, for a person to remove. Then, as the last step
+  before the report, write `<dir>/manifest.json`:
   `{"concepts":[{"id":"<concept>","action":"revised|created|stamp-only|untouched|failed","reason":"..."}]}`,
   one entry per concept in scope and per concept added (`stamp-only` = reviewed, prose still holds;
-  `failed` = you could not produce it). The runner stamps each `stamp-only` concept too, then re-extracts
-  and applies every concept it stamped before it commits, so its `.ast.json` matches the stamped SKILL.md.
-  Your `extract` and `apply` write and read `<dir>/.ast/<concept>.ast.json` (the checkout's file stays as
-  committed; the runner extracts the concepts it installs). A concept you removed from `scribe.config.json`
-  (with `delete-concept`) gets an `untouched` entry with the reason `removed`: in an incomplete run, without
-  it the removal stays uncommitted.
-  Everything else runs as usual: `scribe.config.json`, extract, apply, enrichment. Enrichment partials go to `<dir>/partials/<concept>.partial.<n>.json` instead of
-  `$TMPDIR` (give that path as `outPath` to any enrichment subagent too): the session cannot read its
-  environment, and a path outside the project would need a permission prompt. Use only the tools and
+  `failed` = you could not produce it). The runner installs the staged files, stamps each `revised`,
+  `created` and `stamp-only` concept, then extracts and applies every concept it stamped before it commits.
+  A concept you removed from `scribe.config.json` (with `delete-concept`) gets an `untouched` entry with
+  the reason `removed`: in an incomplete run, without it the removal stays uncommitted.
+- **Skill text only (the hook's run).** Run no `cg extract`, `cg apply` or `cg drift`, in steps 3 and 6
+  alike: read what moved as step 3.3 does, and give a concept with `unextracted` files or one never applied
+  `stamp-only` (when its text holds) so the runner builds it. The one exception is a concept you add, when
+  writing its SKILL.md needs the graph; that writes `<dir>/.ast/<concept>.ast.json`, never the checkout's
+  file. Use only the tools and
   commands this skill names (`cg …`, read-only `git status|rev-parse|rev-list|ls-files`, Read, Glob,
   Grep); anything else is denied. Read history with `cg git diff|log|show <args>`: the plain
   forms are denied directly (their `--output` writes a file, which `cg git` refuses). Edit and Write work only under `<dir>/` and on
   `scribe.config.json`: an edit to any other file is denied, so never retry one; write it to staging or
-  report it. After the session the runner installs the files, stamps them, re-applies their
-  docs, and advances the repo-level record only when every entry succeeded. A missing manifest makes
+  report it. The runner advances the repo-level record only when every entry succeeded. A missing manifest makes
   the run incomplete, and its report ends with a "To finish" section for each concept left undone. The
   runner already stamped, without you, any concept whose SKILL.md moved with its code (every commit since its
   last update that touched its files also made a real update of its SKILL.md); those are left out of your
   concept scope. Its check covers the concepts you were given, or those behind HEAD when none were given. The runner never installs a draft over a
-  SKILL.md edited while you ran: that concept is left to finish (the draft is kept). One it holds no record
+  SKILL.md or sub-concept edited while you ran: that concept is left to finish (the draft is kept). One it holds no record
   for is installed, and the report says its stale-draft check was skipped.
   If `claude` is not logged in the runner ends the run as a skip (report `result: SKIPPED`), never an
   incomplete run: nothing is installed, stamped or committed, and the hook says so once per HEAD. You will
   never see this case yourself (no session did any work); a skipped run needs no "To finish".
 - **Never advance the record over a failure**: the section of that name in `SKILL.md` applies in full.
 - **Never orphan an enrichment entry.** `apply` prints a `note:` line for entries it could not remap:
-  copy it into the report. Never run `enrich prune`, and never delete a `scribe-output/*.enriched.json`.
+  copy it into the report (in the hook's run the runner adds its own). Never run `enrich prune`, and never delete a `scribe-output/*.enriched.json`.
 - **Never commit.** No `git add`, no `git commit`. In the hook's run (`claimed: by the runner`) the
   runner commits, after you end, the files of the concepts it finished, also when the run is incomplete,
   and nothing of a concept it did not finish; it commits nothing when a file of a finished concept (a
   `.ast.json` aside) was uncommitted before the run, and leaves `scribe.config.json` uncommitted when a
   change in it belongs to no finished concept. Otherwise, and in a session's own run, the user reviews the
   working-tree diff. A command in a report that untracks state files is the user's: never run it.
-- Enrichment sizing (step 6) does not ask: incremental concepts only, within the 20-target cap; list
-  first-time builds and the rest under "left to enrich".
+- **No enrichment.** Step 6's on-demand rule holds: this run enriches nothing by itself, not even for a
+  revised concept or an ordinary skill gap. Only a reported `enrich only:` gap is enriched.
 - **Known limit**: the quality of a concept-list reconcile run by Haiku (the scribe subagent's model) is
   unmeasured. Scoping each run to the touched concepts keeps it small, and the Stop hook's run catches
   what a scoped run left behind; review the run's commit or the working-tree diff.
@@ -108,7 +113,7 @@ Add to the report of `SKILL.md`: the concepts in scope and whether the run was c
 added and removed with the reason for each (and where `--keep-enriched` moved the enrichment); "ambiguous
 renames left for a person" (each `ambiguous:` line, with `enrich prune <concept>` or a re-enrich to
 settle it; `--finish-update` prints every unsettled one, from this run or an earlier one); every `note:`
-line about enrichment entries `apply` could not remap; the files the inline large-diff read left
-unread; the proposed `agents` list changes; and one closing line. In the hook's run:
+line about enrichment entries `apply` could not remap; the obsolete sub-concepts (never deleted by a
+run); the files the inline large-diff read left unread; the proposed `agents` list changes; and one closing line. In the hook's run:
 "the runner commits the files of the concepts it finished; its report names the commit or why not". In a session's
 own run: "changes left uncommitted; review the working-tree diff".

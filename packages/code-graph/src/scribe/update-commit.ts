@@ -451,7 +451,7 @@ export async function commitRun(o: {
    * scribe.config.json only when `config` says every change in it is theirs.
    */
   finished?: { ids: string[]; config: boolean };
-  /** More files the caller wrote itself, absolute (a cleanup's `sub-concepts/` files): committed by name too. */
+  /** More files the caller wrote itself, absolute (a run's installed `sub-concepts/` files): committed by name too. */
   extraFiles?: string[];
   /** The commit's subject, instead of the update run's. */
   subject?: string;
@@ -484,8 +484,8 @@ export async function commitRun(o: {
     const matcher = (id: string, p: ConceptPaths) => {
       for (const f of p.generated) generated.add(repoPath(top, f));
       const files = new Set([...p.files, ...p.generated].map((f) => repoPath(top, f)));
-      // The runner installs SKILL.md only, so whatever else is under a directory is someone else's: an
-      // incomplete run owns files by name.
+      // An incomplete run owns files by name: the sub-concepts files the runner installed are named in
+      // `extraFiles`, and whatever else is under a directory is someone else's.
       const dirs = o.finished ? [] : p.dirs.map((d) => `${repoPath(top, d)}/`);
       owners.push({ id, owns: (path) => files.has(path) || dirs.some((d) => path.startsWith(d)) });
     };

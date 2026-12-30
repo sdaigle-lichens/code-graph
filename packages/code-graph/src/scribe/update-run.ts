@@ -81,6 +81,7 @@ import {
   releaseLock,
   takeLock,
 } from "./skill-refresh.js";
+import { parseClaudeOutput, usageLine } from "./claude-output.js";
 
 /** Run state next to graph.db: the last claimed run (start, who, concepts, finish). */
 export const UPDATE_STATE_FILE = ".update-skills.json";
@@ -89,8 +90,10 @@ export const UPDATE_HEAD_FILE = ".update-skills.head";
 /** The hook-started run's report (`claude -p` output), next to graph.db (gitignored scribe-output/). */
 export const UPDATE_REPORT_FILE = "update-skills-report.md";
 
-/** Minimum minutes between two update runs (token cost cap); `--update-interval` or the env var override it. */
-export const DEFAULT_UPDATE_INTERVAL_MINUTES = 60;
+/** Minimum minutes before a hook-started run (token cost cap); `--update-interval` or the env var override it. */
+export const DEFAULT_UPDATE_INTERVAL_MINUTES = 240;
+/** The same for a session's own claim (`--claim-update`): a person asked for that run. */
+export const DEFAULT_CLAIM_INTERVAL_MINUTES = 60;
 /** An unfinished run older than this is treated as dead (killed, crashed, or a session that never finished). */
 export const MAX_UPDATE_RUN_MINUTES = 120;
 /** How often the detached runner refreshes the lock's mtime (well under HOOK_TIMEOUT_SECONDS). */
@@ -309,13 +312,13 @@ export const NOT_LOGGED_IN_LINE =
   `Log in, run claude setup-token for a container, or set ${AUTO_UPDATE_ENV}=0.`;
 
 /**
- * Whether a finished `claude -p` is the not-logged-in refusal: a failed exit whose short output says so.
- * The output is only matched, never stored or printed, so a token can not leak through this check. A
- * long output is a session that did work, not the refusal.
+ * Whether a finished `claude -p` is the not-logged-in refusal: a failed exit whose short answer (the text of
+ * its result object, or plain output) says so. The output is only matched, never stored or printed, so a
+ * token can not leak through this check. A long answer is a session that did work, not the refusal.
  */
 export function claudeNotLoggedIn(r: { code: number | null; stdout: string; stderr: string }): boolean {
   if (r.code === null || r.code === 0) return false;
-  const text = `${r.stdout}\n${r.stderr}`;
+  const text = `${parseClaudeOutput(r.stdout).text}\n${r.stderr}`;
   return text.length <= 500 && /not logged in/i.test(text);
 }
 
@@ -361,7 +364,7 @@ export type UpdateTrigger = {
 export type TriggerDeps = {
   env?: NodeJS.ProcessEnv;
   now?: () => number;
-  /** Minutes; else INTERVAL_ENV, else DEFAULT_UPDATE_INTERVAL_MINUTES. */
+  /** Minutes; else INTERVAL_ENV, else DEFAULT_UPDATE_INTERVAL_MINUTES (the hook's default). */
   intervalMinutes?: number;
   cliScript?: string;
   /** Concepts whose skill is behind HEAD (defaults to `conceptsBehindHead`). */
@@ -399,10 +402,18 @@ function writeUpdateState(stateDir: string, state: UpdateState): void {
   writeFileSync(join(stateDir, UPDATE_STATE_FILE), JSON.stringify(state, null, 2) + "\n");
 }
 
-/** Interval in ms: explicit minutes, else the env var, else the default. A bad value falls back to the default. */
-export function intervalMs(minutes: number | undefined, env: NodeJS.ProcessEnv = process.env): number {
+/**
+ * Interval in ms: explicit minutes, else the env var, else the default of whoever claims (`by`). A bad value
+ * falls back to that default.
+ */
+export function intervalMs(
+  minutes: number | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+  by: UpdateState["by"] = "hook"
+): number {
   const raw = minutes ?? (env[INTERVAL_ENV] !== undefined ? Number(env[INTERVAL_ENV]) : undefined);
-  const m = raw !== undefined && Number.isFinite(raw) && raw >= 0 ? raw : DEFAULT_UPDATE_INTERVAL_MINUTES;
+  const fallback = by === "hook" ? DEFAULT_UPDATE_INTERVAL_MINUTES : DEFAULT_CLAIM_INTERVAL_MINUTES;
+  const m = raw !== undefined && Number.isFinite(raw) && raw >= 0 ? raw : fallback;
   return m * 60_000;
 }
 
@@ -900,6 +911,8 @@ export type ClaudeRun = (
   code: number | null;
   stdout: string;
   stderr: string;
+  /** No process was started (the spawn failed), as opposed to one that ended without an exit code. */
+  notStarted?: boolean;
 }>;
 
 /** Runs `claude` with `args`, collecting its output; a missing CLI resolves with code null and the error. */
@@ -913,7 +926,7 @@ const runClaude: ClaudeRun = (args, o) =>
     child.stderr.on("data", (d) => (stderr += d));
     child.on("error", (err) => {
       clearTimeout(timer);
-      resolveRun({ code: null, stdout, stderr: stderr + String(err.message) });
+      resolveRun({ code: null, stdout, stderr: stderr + String(err.message), notStarted: child.pid === undefined });
     });
     child.on("close", (code) => {
       clearTimeout(timer);
@@ -953,6 +966,9 @@ function sessionFlags(env: NodeJS.ProcessEnv, allowedTools: string[]): string[] 
   return [
     "--permission-mode",
     UNATTENDED_PERMISSION_MODE,
+    // One result object with the session's text, tokens, cost and model (`claude-output.ts`).
+    "--output-format",
+    "json",
     ...(env[MODEL_ENV] ? ["--model", env[MODEL_ENV] as string] : []),
     ...(env[PLUGIN_DIR_ENV] ? ["--plugin-dir", env[PLUGIN_DIR_ENV] as string] : []),
     "--allowedTools",
@@ -1112,7 +1128,7 @@ export async function runUpdate(
   let unrecorded: string | null = null;
   /** The record as the runner holds it: written from here, never rebuilt from the file the run left. */
   let baselines: StagedBaselines = {};
-  let result: { code: number | null; stdout: string; stderr: string } = { code: null, stdout: "", stderr: "" };
+  let result: Awaited<ReturnType<ClaudeRun>> = { code: null, stdout: "", stderr: "" };
   let install: InstallResult = { complete: false, lines: [] };
   let runFailure: string | null = null;
   /** Set when `claude -p` reported it is not logged in: the run is a skip, neither complete nor incomplete. */
@@ -1122,6 +1138,8 @@ export async function runUpdate(
   /** Every concept the run was for or wrote to: their files are the ones it may commit. */
   const runConcepts = new Set<string>(concepts);
   let committed: CommitOutcome = { reason: "the run failed" };
+  /** The `sub-concepts/` files the install wrote for finished concepts: committed by name. */
+  let subFiles: string[] = [];
   /** The run's result, decided here only: the report, the state file and any later step ask this. */
   const isComplete = (): boolean => install.complete && !runFailure;
   /** Every concept of the run, left to finish: for the ends where the install never ran. */
@@ -1218,7 +1236,12 @@ export async function runUpdate(
       }
       env = { ...env, [UNATTENDED_ENV]: "1", [UNATTENDED_ROOT_ENV]: configRoot };
       if (refusedStaging) {
-        result = { code: null, stdout: "", stderr: `${refusedStaging.code}: could not reset ${refusedStaging.path}` };
+        result = {
+          code: null,
+          stdout: "",
+          stderr: `${refusedStaging.code}: could not reset ${refusedStaging.path}`,
+          notStarted: true,
+        };
       } else if (noSession) {
         result = { code: 0, stdout: "", stderr: "" };
       } else {
@@ -1235,7 +1258,7 @@ export async function runUpdate(
             timeoutMs: MAX_UPDATE_RUN_MINUTES * 60_000,
           });
         } catch (err) {
-          result = { code: null, stdout: "", stderr: (err as Error).message };
+          result = { code: null, stdout: "", stderr: (err as Error).message, notStarted: true };
         }
       }
       // claude is not logged in: a skip. Nothing is installed, stamped or committed, and the state ends clean.
@@ -1311,6 +1334,7 @@ export async function runUpdate(
           ...(noSession ? { noSession } : {}),
         });
         for (const id of install.concepts ?? []) runConcepts.add(id);
+        subFiles = install.extraFiles ?? [];
       }
     } catch (err) {
       // Anything the runner or the install raised: the run still ends INCOMPLETE, with a report.
@@ -1352,6 +1376,7 @@ export async function runUpdate(
             config: after,
             concepts: [...runConcepts],
             finished,
+            extraFiles: subFiles,
             ignoreFiles: [stateDir, output].map((dir) => join(dir, STATE_IGNORE_FILE)),
             dbName: after ? basename(dbPathFor(after)) : "graph.db",
             summary: install.lines,
@@ -1367,6 +1392,9 @@ export async function runUpdate(
         cleanup = await cleanupStep({ root, stateDir, env, cliScript, claude: o.claude, cli: o.cli, exclude: failed });
       }
     }
+    const session = parseClaudeOutput(result.stdout);
+    /** Whether a `claude` session was started: a refused staging directory and an all-self-stamped run start none. */
+    const startedSession = !noSession && !result.notStarted;
     const lines = [
       `# update-concept-skills (unattended)`,
       ``,
@@ -1383,8 +1411,9 @@ export async function runUpdate(
           ]
         : []),
       `- trigger: ${AUTO_UPDATE_OFF_HINT}; until then, a stop with a concept behind HEAD may start a token-spending run (at most one per interval)`,
-      `- claude exit: ${noSession ? "not started (every concept was stamped without a session)" : (result.code ?? "did not start")}`,
+      `- claude exit: ${noSession ? "not started (every concept was stamped without a session)" : (result.code ?? (startedSession ? "none (stopped before it ended)" : "did not start"))}`,
       `- result: ${skipped ? "SKIPPED (claude is not logged in; nothing was changed)" : isComplete() ? "complete" : 'INCOMPLETE (see "Installed by the runner" and "To finish")'}`,
+      ...(startedSession ? [usageLine("update session usage", session.usage)] : []),
       ...(install.refused && install.refused.length > 0
         ? [
             `- sandboxed: the hook runner was sandboxed; writes refused: ${install.refused
@@ -1407,7 +1436,7 @@ export async function runUpdate(
       ``,
       ...install.lines,
       ``,
-      ...(noSession || skipped ? [] : [`## Session report`, ``, result.stdout.trim() || "(no output)"]),
+      ...(noSession || skipped ? [] : [`## Session report`, ``, session.text || "(no output)"]),
     ];
     if (!skipped && result.code !== 0 && result.stderr.trim()) {
       lines.push("", "## stderr (last lines)", "", ...result.stderr.trim().split("\n").slice(-20));

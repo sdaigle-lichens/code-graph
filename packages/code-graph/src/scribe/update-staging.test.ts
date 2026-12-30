@@ -228,7 +228,10 @@ describe("fail-safes: nothing installed, record not advanced, reported INCOMPLET
         writeManifest(s, [{ id: "alpha", action: "revised" }]); // no alpha/SKILL.md staged
       })
     );
-    assert.match(r.report, /^- failed: alpha: revised in the manifest but no staged alpha\/SKILL\.md$/m);
+    assert.match(
+      r.report,
+      /^- failed: alpha: revised in the manifest but no staged alpha\/SKILL\.md or sub-concepts file$/m
+    );
     assert.equal(readRel(root, ".claude/skills/alpha/SKILL.md"), before);
     assert.equal(r.state?.complete, false);
   });

@@ -16,7 +16,7 @@ The write path: `extract <concept>` → `scribe-output/<concept>.ast.json` → (
 Three parts have their own file; read it before touching their code:
 
 - [sub-concepts/refresh-hook.md](sub-concepts/refresh-hook.md): `refresh-skills`, the Stop hook, what it prints, its lock, memo, pause, notices, `.ast.json` commit and git ignore lines (`skill-refresh.ts`, `refresh-memo.ts`, `worktree-pause.ts`, `hook-message.ts`, `hook-notice.ts`, `state-ignore.ts`).
-- [sub-concepts/unattended-update.md](sub-concepts/unattended-update.md): the hook-started `claude -p` update run, from claim through staged install, report and commit (`update-run.ts`, `update-staging.ts`, `update-commit.ts`, `pending-renames.ts`, `read-only-git.ts`, `unattended-guard.ts`).
+- [sub-concepts/unattended-update.md](sub-concepts/unattended-update.md): the hook-started `claude -p` update run, from claim through staged install, report and commit (`update-run.ts`, `update-staging.ts`, `staged-skill.ts`, `claude-output.ts`, `update-commit.ts`, `pending-renames.ts`, `read-only-git.ts`, `unattended-guard.ts`).
 - [sub-concepts/skill-cleanup.md](sub-concepts/skill-cleanup.md): the background run that shortens one oversized concept skill (`update-cleanup.ts`, `cleanup-run.ts`).
 
 ## File map
@@ -38,6 +38,8 @@ Three parts have their own file; read it before touching their code:
 | `scribe/unextracted.ts` | `unextractedChanges`: rescans the globs, sha256s the code files, diffs against `meta.files` |
 | `scribe/delete-concept.ts` | archives a concept and reports dangling cross-concept refs. `--yes` deletes its `.ast.json` and `.enriched.json`; `--keep-enriched` moves the enriched file to `scribe-output/deleted/` |
 | `scribe/rows.ts` | row shaping, `nameIndexText`, `toMatchExpr` (quotes and ORs `queryTokens`; stopwords stripped in JS) |
+| `scribe/staged-skill.ts` | a skill's staged SKILL.md and `sub-concepts/*.md` set, and its new-link problems (the update run's install) |
+| `scribe/claude-output.ts` | parses `claude -p --output-format json`: the session's text and the usage line (tokens, cost, models) |
 | `src/remove-tree.ts` | `removeTree(dir)`: recursive removal that reports the refused entry's own errno |
 | `src/fixture-snapshot.ts` | test-only `fromSnapshot(key, dest, build)`; the key must name everything `build` depends on |
 
@@ -51,7 +53,7 @@ Three parts have their own file; read it before touching their code:
 - Agent fields come only from enrichment and survive re-extracts. A body change sets `agent.stale` on every changed vertex, never-enriched ones included.
 - `apply` reads `.enriched.json` as the whole truth. Never overwrite it with a partial; use `enrich merge`. A changed vertex is fresh only when `hash_seen` equals its new `contentHash`; entries without `hash_seen` fall back to `sig_seen === signature`. `gaps` counts only non-stale purposes.
 - `enrich targets` is lazy. A never-enriched vertex is `new` only when core, touched since the previous apply, or `--vertex`-named; the rest count in `core.leftOut`. Touched means: not in the store yet, body differs, or `agent.touched_at` / `agent.stale` set. `apply` stamps `agent.touched_at` on a purpose-less new or body-changed vertex, but never on a concept's first apply.
-- Enrichment is invoked by the update flows and the retrieval skill's "yes, build it" path only.
+- Enrichment runs on demand only: when a person asks, or an `enrich only:` gap is handed to `update-single-concept-skill`. No update run (headless session or runner) enriches; the retrieval skill's "yes, build it" path is the other entry.
 
 **Applied, rename and drift**
 
