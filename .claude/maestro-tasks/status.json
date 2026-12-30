@@ -800,9 +800,10 @@
     }
   },
   "112-stop-task-branches-from-conflicting-on-skill-stamps-and-generated-graph-files.md": {
-    "status": "ready",
+    "status": "done",
     "blockedBy": [],
-    "epic": "concept-skills-auto-update"
+    "epic": "concept-skills-auto-update",
+    "unmerged": true
   },
   "113-make-the-unattended-concept-skill-update-run-cheaper-and-able-to-update-sub-concepts.md": {
     "status": "blocked",

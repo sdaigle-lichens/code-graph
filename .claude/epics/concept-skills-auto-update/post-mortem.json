@@ -55,6 +55,48 @@
       "topic": "finished test agents re-report",
       "priority": "low",
       "status": "unreviewed"
+    },
+    {
+      "id": "p005",
+      "source": {
+        "kind": "worker",
+        "task": "112-stop-task-branches-from-conflicting-on-skill-stamps-and-generated-graph-files.md",
+        "session": "concept-skills-auto-update-112"
+      },
+      "at": "2026-12-30T17:07:11.894Z",
+      "description": "Backend settled two ticket part 1 points against the ticket text (runner stamped in a worktree, cleanup-only runs skipped self-stamp); cost one manager redirect and a second review round.",
+      "evidence": "review-request m021 redirect, m022 on-track",
+      "topic": "builder overrides ticket wording",
+      "priority": "normal",
+      "status": "unreviewed"
+    },
+    {
+      "id": "p006",
+      "source": {
+        "kind": "worker",
+        "task": "112-stop-task-branches-from-conflicting-on-skill-stamps-and-generated-graph-files.md",
+        "session": "concept-skills-auto-update-112"
+      },
+      "at": "2026-12-30T17:07:11.931Z",
+      "description": "Reviewer returned SUCCESS with an acceptance-criterion 1 bug listed only as a doubt, and a wrong premise on the worktree hook (decision 088); cost a manager question, one more backend and reviewer round.",
+      "evidence": "maestro:reviewer first reply; fix: dir-name stamp with frontmatter name differing",
+      "topic": "reviewer passes known defect as doubt",
+      "priority": "normal",
+      "status": "unreviewed"
+    },
+    {
+      "id": "p007",
+      "source": {
+        "kind": "worker",
+        "task": "112-stop-task-branches-from-conflicting-on-skill-stamps-and-generated-graph-files.md",
+        "session": "concept-skills-auto-update-112"
+      },
+      "at": "2026-12-30T17:07:11.968Z",
+      "description": "packages/code-graph/CLAUDE.md is stale after the task (behind count and selfStampable still say SKILL.md only): not in the ticket's touched surfaces, so no step updated it.",
+      "evidence": "maestro:scribe reply, doubt 1",
+      "topic": "package CLAUDE.md missed by task surfaces",
+      "priority": "low",
+      "status": "unreviewed"
     }
   ]
 }

@@ -203,6 +203,16 @@
       "approvals_in_manager": true,
       "code_mode": false,
       "finished_at": "2026-12-13T00:44:56.216Z"
+    },
+    {
+      "name": "concept-skills-auto-update-112",
+      "task": "112-stop-task-branches-from-conflicting-on-skill-stamps-and-generated-graph-files.md",
+      "pane": "w3:p4",
+      "added_at": "2026-12-30T16:08:30.254Z",
+      "runtime": "host",
+      "manager_approval": false,
+      "approvals_in_manager": true,
+      "code_mode": false
     }
   ],
   "log": [
@@ -1047,6 +1057,73 @@
       "file": "inbox/r031-099-stop-the-stop-hook-from-redoing-a-refresh-that-waits-on-a-rename-decision-and-keep-it-inside-its-time-budget.md",
       "at": "2026-12-13T00:42:56.371Z",
       "by": "maestro-mgr-4d0ac28e"
+    },
+    {
+      "kind": "review",
+      "id": "m021",
+      "task": "112-stop-task-branches-from-conflicting-on-skill-stamps-and-generated-graph-files.md",
+      "round": 1,
+      "file": ".claude/maestro-tasks/112-stop-task-branches-from-conflicting-on-skill-stamps-and-generated-graph-files.review.md",
+      "at": "2026-12-30T16:46:04.473Z",
+      "from": "concept-skills-auto-update-112"
+    },
+    {
+      "kind": "verdict",
+      "id": "m021",
+      "task": "112-stop-task-branches-from-conflicting-on-skill-stamps-and-generated-graph-files.md",
+      "verdict": "redirect",
+      "effective": "redirect",
+      "at": "2026-12-30T16:46:28.262Z",
+      "by": "maestro-mgr-7ac6f0e6",
+      "note": "Q1 accepted. Two points contradict the ticket (part 1). (a) The runner must not pass --in-worktree by itself: only a person's explicit flag stamps in a linked worktree; a hand-run --finish-update there leaves stamped skills and the repo record to main and says so (unstamped skills still get their initial stamp). (b) Every update run that starts self-stamps covered concepts, cleanup-only runs included; covered alone still start none. See \"Direction\" in the main checkout ticket."
+    },
+    {
+      "kind": "review",
+      "id": "m022",
+      "task": "112-stop-task-branches-from-conflicting-on-skill-stamps-and-generated-graph-files.md",
+      "round": 2,
+      "file": ".claude/maestro-tasks/112-stop-task-branches-from-conflicting-on-skill-stamps-and-generated-graph-files.review-2.md",
+      "at": "2026-12-30T16:54:45.043Z",
+      "from": "concept-skills-auto-update-112"
+    },
+    {
+      "kind": "verdict",
+      "id": "m022",
+      "task": "112-stop-task-branches-from-conflicting-on-skill-stamps-and-generated-graph-files.md",
+      "verdict": "on-track",
+      "effective": "on-track",
+      "at": "2026-12-30T16:54:51.615Z",
+      "by": "maestro-mgr-7ac6f0e6"
+    },
+    {
+      "kind": "report",
+      "id": "r032",
+      "task": "112-stop-task-branches-from-conflicting-on-skill-stamps-and-generated-graph-files.md",
+      "file": "inbox/r032-112-stop-task-branches-from-conflicting-on-skill-stamps-and-generated-graph-files.md",
+      "at": "2026-12-30T17:07:28.139Z",
+      "from": "concept-skills-auto-update-112"
+    },
+    {
+      "kind": "ack",
+      "id": "r032",
+      "file": "inbox/r032-112-stop-task-branches-from-conflicting-on-skill-stamps-and-generated-graph-files.md",
+      "at": "2026-12-30T17:07:54.173Z",
+      "by": "maestro-mgr-7ac6f0e6"
+    },
+    {
+      "kind": "report",
+      "id": "r033",
+      "task": "112-stop-task-branches-from-conflicting-on-skill-stamps-and-generated-graph-files.md",
+      "file": "inbox/r033-112-stop-task-branches-from-conflicting-on-skill-stamps-and-generated-graph-files.md",
+      "at": "2026-12-30T17:08:12.117Z",
+      "from": "concept-skills-auto-update-112"
+    },
+    {
+      "kind": "ack",
+      "id": "r033",
+      "file": "inbox/r033-112-stop-task-branches-from-conflicting-on-skill-stamps-and-generated-graph-files.md",
+      "at": "2026-12-30T17:08:20.258Z",
+      "by": "maestro-mgr-7ac6f0e6"
     }
   ],
   "boundaries": {
