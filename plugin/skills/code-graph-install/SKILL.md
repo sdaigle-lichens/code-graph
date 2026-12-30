@@ -96,7 +96,10 @@ $ARGUMENTS
    `create-concept-skills` (stamping a concept skill refreshes it too). Never edit a tracked
    `.gitignore` in a local install. Shared install: the graph store is `scribe-output/graph.db` (plus `-shm`/`-wal`),
    or the `dbPath` in `scribe.config.json` when set. Ignore the database files only, never the whole
-   `scribe-output/` directory: the `.ast.json` / `.enriched.json` beside it are how a graph is shared.
+   `scribe-output/` directory: the `.enriched.json` beside it cannot be regenerated and stays tracked. The
+   `.ast.json` files are a local cache, like the database: `extract` writes their ignore line in
+   `scribe-output/.gitignore` itself. Where git already tracks them nothing is untracked: the hook names the
+   `git rm --cached` command once per HEAD, which only the user runs.
    Read `${CLAUDE_PROJECT_DIR:-.}/.gitignore` (missing is empty) and, per pattern not already covered
    by an existing line, append it: `scribe-output/graph.db*` (or `<dbPath>*` relative to the config's
    directory). Skip the step when a line already ignores it; a re-run must add nothing.

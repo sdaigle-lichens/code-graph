@@ -26,6 +26,8 @@ describe("a hook-started run in a local install", () => {
   it("commits nothing, leaves .gitignore alone and says it is a local install", async () => {
     writeInstallMode(root, "local");
     const gitignoreBefore = fs.existsSync(path.join(root, ".gitignore")) ? readRel(root, ".gitignore") : null;
+    // The fixture was built as a shared install, whose extract left the ignore file.
+    fs.rmSync(path.join(root, "scribe-output/.gitignore"), { force: true });
     const before = head();
     const r = await runOnce(session(stageRevisedAlpha));
     assert.equal(r.state.complete, true, r.report);

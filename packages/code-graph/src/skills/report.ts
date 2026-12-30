@@ -10,9 +10,9 @@
 // `ts-morph`.
 
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { basename, relative, resolve } from "node:path";
+import { basename, dirname, relative, resolve } from "node:path";
 import { gitRead } from "../git-run.js";
-import { discoverConceptSkills, type ConceptSkill } from "./concept-skills.js";
+import { discoverConceptSkills, SUB_CONCEPTS_DIR, type ConceptSkill } from "./concept-skills.js";
 import { frontmatterDescription } from "./frontmatter.js";
 import { measureSkill, overBy, oversizedParts, readCleanupLimits, type OversizedPart } from "./skill-size.js";
 import { readConcepts, readConceptSkillsState, type SkillsConcept } from "./state.js";
@@ -239,6 +239,8 @@ export interface ConceptStatus extends GitWindow {
    * count means: run `extract` then `apply`.
    */
   unextracted?: UnextractedChanges;
+  /** The concept has no `.ast.json` (a local cache): the graph is not built here. Never set with `graph`. */
+  notBuilt?: true;
 }
 
 export interface StatusReport {
@@ -263,6 +265,7 @@ export interface StatusSummary {
     graph?: { vertices: number; enriched: number; changed: number; stale: number };
     /** Source files edited / added / removed since the last extract (counts only); absent until the .ast.json records them. */
     unextracted?: { changed: number; new: number; removed: number };
+    notBuilt?: true;
   }[];
 }
 
@@ -289,6 +292,7 @@ export function summarizeStatus(report: StatusReport): StatusSummary {
             },
           }
         : {}),
+      ...(c.notBuilt && { notBuilt: c.notBuilt }),
       ...(c.unextracted
         ? { unextracted: { changed: c.unextracted.changed, new: c.unextracted.new, removed: c.unextracted.removed } }
         : {}),
@@ -398,8 +402,8 @@ function conceptWindow(
         if (c.files.length === 0) continue; // brings in only what its parents hold
         (mergeUpdatedSkill(projectRoot, c, skillRel) ? covered : counted).push(c);
       } else {
-        const change = changes.get(c.full);
-        (change && isRealUpdate(projectRoot, c, change, skillRel) ? covered : counted).push(c);
+        const real = changes.get(c.full)?.some((change) => isRealUpdate(projectRoot, c, change));
+        (real ? covered : counted).push(c);
       }
     }
   }
@@ -450,8 +454,18 @@ function windowCommits(projectRoot: string, sha: string, pathspecs: string[]): W
     });
 }
 
-/** How one commit changed a file: git's blob ids before and after, and the status letter. */
+/** The pathspec of a concept skill's `sub-concepts/*.md`: an edit there updates the skill like one to SKILL.md. */
+function subConceptSpec(skillRel: string): string {
+  const dir = dirname(skillRel).replace(/[*?[\]\\]/g, "\\$&");
+  return `:(glob)${dir === "." ? "" : `${dir}/`}${SUB_CONCEPTS_DIR}/*.md`;
+}
+
+/** The pathspecs of the files that make up a concept skill's text. */
+const skillSpecs = (skillRel: string): string[] => [`:(literal)${skillRel}`, subConceptSpec(skillRel)];
+
+/** How one commit changed a file: its path, git's blob ids before and after, and the status letter. */
 interface BlobChange {
+  path: string;
   before: string;
   after: string;
   status: string;
@@ -459,9 +473,11 @@ interface BlobChange {
 
 const RAW_LINE = /^:\d+ \d+ ([0-9a-f]+) ([0-9a-f]+) ([A-Z])\d*\t(.*)$/;
 
-/** The non-merge commits of `<sha>..HEAD` that changed the SKILL.md, on every side of every merge. */
-function skillChanges(projectRoot: string, sha: string, skillRel: string): Map<string, BlobChange> {
+/** The non-merge commits of `<sha>..HEAD` that changed the skill's text, on every side of every merge. */
+function skillChanges(projectRoot: string, sha: string, skillRel: string): Map<string, BlobChange[]> {
   const log = git(projectRoot, [
+    "-c",
+    "core.quotePath=false",
     "log",
     "--no-show-signature",
     "--full-history",
@@ -470,33 +486,47 @@ function skillChanges(projectRoot: string, sha: string, skillRel: string): Map<s
     "--raw",
     "--no-abbrev",
     "--no-renames",
+    "--relative",
     `${sha}..HEAD`,
     "--",
-    `:(literal)${skillRel}`,
+    ...skillSpecs(skillRel),
   ]);
-  const out = new Map<string, BlobChange>();
+  const out = new Map<string, BlobChange[]>();
   for (const block of (log ?? "").split("\x01").slice(1)) {
     const [full = "", ...lines] = block.split("\n");
-    const m = lines.map((l) => RAW_LINE.exec(l)).find(Boolean);
-    if (m) out.set(full, { before: m[1] as string, after: m[2] as string, status: m[3] as string });
+    const changes = lines.flatMap((l) => {
+      const m = RAW_LINE.exec(l);
+      return m ? [{ before: m[1] as string, after: m[2] as string, status: m[3] as string, path: m[4] as string }] : [];
+    });
+    if (changes.length > 0) out.set(full, changes);
   }
   return out;
 }
 
-/** Whether a SKILL.md change is more than the stamp lines. A removal never is; a pure move is not either. */
-function isRealUpdate(projectRoot: string, commit: WindowCommit, change: BlobChange, skillRel: string): boolean {
+/** Whether a skill file's change is more than the stamp lines. A removal never is; a pure move is not either. */
+function isRealUpdate(projectRoot: string, commit: WindowCommit, change: BlobChange): boolean {
   if (change.status === "D") return false;
   let before = change.before;
   if (change.status === "A") {
     // Added at this path: it may only have moved here.
     const parent = commit.parents[0];
     const diff = parent
-      ? git(projectRoot, ["diff", "--raw", "--no-abbrev", "--find-renames", "--relative", parent, commit.full])
+      ? git(projectRoot, [
+          "-c",
+          "core.quotePath=false",
+          "diff",
+          "--raw",
+          "--no-abbrev",
+          "--find-renames",
+          "--relative",
+          parent,
+          commit.full,
+        ])
       : null;
     const moved = (diff ?? "")
       .split("\n")
       .map((l) => RAW_LINE.exec(l))
-      .find((m) => m?.[3] === "R" && m[4]?.split("\t")[1] === skillRel);
+      .find((m) => m?.[3] === "R" && m[4]?.split("\t")[1] === change.path);
     if (!moved) return true;
     before = moved[1] as string;
   }
@@ -524,14 +554,26 @@ function mergeOwnFiles(projectRoot: string, merge: string, pathspecs: string[]):
     .filter(Boolean);
 }
 
-/** Whether a merge's SKILL.md differs, beyond the stamp lines, from that of every parent. */
+/** The sub-concept files that differ between two revisions. */
+function changedSubConcepts(projectRoot: string, from: string, to: string, skillRel: string): string[] {
+  const args = ["diff", "--name-only", "-z", "--no-renames", "--relative", from, to, "--", subConceptSpec(skillRel)];
+  return (git(projectRoot, args) ?? "").split("\0").filter(Boolean);
+}
+
+/** Whether a merge's SKILL.md or one of its sub-concepts differs, beyond the stamp lines, from every parent's. */
 function mergeUpdatedSkill(projectRoot: string, merge: WindowCommit, skillRel: string): boolean {
-  const at = (rev: string) => git(projectRoot, ["show", `${rev}:./${skillRel}`]);
-  const result = at(merge.full);
-  if (result === null) return false;
-  return merge.parents.every((p) => {
-    const old = at(p);
-    return old === null || stripMarkerLines(old) !== stripMarkerLines(result);
+  const at = (rev: string, path: string) => git(projectRoot, ["show", `${rev}:./${path}`]);
+  const files = new Set([
+    skillRel,
+    ...merge.parents.flatMap((p) => changedSubConcepts(projectRoot, p, merge.full, skillRel)),
+  ]);
+  return [...files].some((path) => {
+    const result = at(merge.full, path);
+    if (result === null) return false;
+    return merge.parents.every((p) => {
+      const old = at(p, path);
+      return old === null || stripMarkerLines(old) !== stripMarkerLines(result);
+    });
   });
 }
 
@@ -565,7 +607,7 @@ export interface BlindStampWarning {
 
 /**
  * The check behind `skills stamp <skill>`: mapped files changed since the previous stamp while the
- * SKILL.md did not (not committed in the window, nothing staged or unstaged). Null means no warning,
+ * skill's text (SKILL.md and sub-concepts) did not (not committed in the window, nothing staged or unstaged). Null means no warning,
  * including every case where the check cannot apply (unstamped, no globs, unusable sha, no git).
  */
 export function blindStampWarning(projectRoot: string, skill: ConceptSkill): BlindStampWarning | null {
@@ -577,13 +619,20 @@ export function blindStampWarning(projectRoot: string, skill: ConceptSkill): Bli
   const skillRel = rel(projectRoot, skill.skillPath);
   // The commit that carried the previous stamp rewrote the metadata marker lines; that alone is not
   // an edit. Only those lines, inside the frontmatter, are ignored: a body `version:` is prose.
-  const pending = git(projectRoot, ["status", "--porcelain", "--", skillRel]);
+  const pending = git(projectRoot, ["status", "--porcelain", "--", ...skillSpecs(skillRel)]);
   if (pending === null || pending.trim()) return null;
   const before = git(projectRoot, ["show", `${skill.lastUpdate}:${skillRel}`]);
   const after = git(projectRoot, ["show", `HEAD:${skillRel}`]);
   // Absent at either end (added or removed in the window) is an edit.
   if (before === null || after === null) return null;
   if (stripMarkerLines(before) !== stripMarkerLines(after)) return null;
+  const subConceptEdited = changedSubConcepts(projectRoot, skill.lastUpdate, "HEAD", skillRel).some((path) => {
+    const now = git(projectRoot, ["show", `HEAD:./${path}`]);
+    if (now === null) return false; // removed: not an update
+    const old = git(projectRoot, ["show", `${skill.lastUpdate}:./${path}`]);
+    return old === null || stripMarkerLines(old) !== stripMarkerLines(now);
+  });
+  if (subConceptEdited) return null;
   return { reason: "mapped-files-changed-skill-unchanged", files: window.filesChanged };
 }
 
@@ -594,8 +643,8 @@ export interface JustifyingCommit {
 }
 
 /**
- * The concepts (among `concepts`) whose SKILL.md already moved with the code: commits touched the mapped files
- * since `last-update`, every one of them made a real update of the SKILL.md (so the count is zero, see
+ * The concepts (among `concepts`) whose skill text already moved with the code: commits touched the mapped files
+ * since `last-update`, every one of them made a real update of SKILL.md or a sub-concept (so the count is zero, see
  * `conceptWindow`), and the mapped files have no uncommitted change. Keyed by concept, valued with those
  * commits. Anything that cannot be decided (unstamped, no globs, unusable sha, no git, untracked) is left out.
  */

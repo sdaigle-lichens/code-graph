@@ -13,6 +13,7 @@ import type { Edge, Vertex } from "../schema.js";
 import { scanConceptFiles, type FileHashes } from "./unextracted.js";
 import { astReadPath, astWritePath } from "./ast-path.js";
 import { writeFileAtomic } from "./atomic-write.js";
+import { ensureAstIgnore } from "./state-ignore.js";
 
 export type SkillField = { path: string; body: string; contentHash: string };
 
@@ -124,6 +125,8 @@ export function writeAstOutput(
     };
   }
   writeFileAtomic(path, JSON.stringify(output, null, 2));
+  // Not for an unattended session's staged copy: its install extracts again on the real path.
+  if (path === join(config.configRoot, "scribe-output", `${conceptName}.ast.json`)) ensureAstIgnore(config.configRoot);
 }
 
 /**

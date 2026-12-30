@@ -24,7 +24,15 @@ import type { ScribeConfig } from "../config.js";
 import { findConceptSkill, resolveConceptSkillPath, SUB_CONCEPTS_DIR } from "../skills/concept-skills.js";
 import { LOCAL_NO_COMMIT_REASON, readInstallMode } from "../install-mode.js";
 import type { HookItem } from "./hook-message.js";
-import { isStateFile, keepAsideCopy, patternsFor, realish, STATE_IGNORE_HEADER } from "./state-ignore.js";
+import {
+  AST_IGNORE_HEADER,
+  AST_IGNORE_PATTERN,
+  isStateFile,
+  keepAsideCopy,
+  patternsFor,
+  realish,
+  STATE_IGNORE_HEADER,
+} from "./state-ignore.js";
 
 /** `0`, `false`, `off` or `no` leave a run's files uncommitted. */
 export const AUTO_COMMIT_ENV = "CODE_GRAPH_AUTO_COMMIT";
@@ -265,7 +273,13 @@ async function onlyStateLinesAdded(
   // What code-graph appends depends on the directory. A session claim does not know `dbPath` and writes
   // the default name, so both names are ours.
   const dir = dirname(join(top, path));
-  const ours = new Set([STATE_IGNORE_HEADER, ...patternsFor(dir), ...patternsFor(dir, dbName)]);
+  const ours = new Set([
+    STATE_IGNORE_HEADER,
+    ...patternsFor(dir),
+    ...patternsFor(dir, dbName),
+    AST_IGNORE_HEADER,
+    AST_IGNORE_PATTERN,
+  ]);
   return before.every((l, i) => after[i] === l) && after.slice(before.length).every((l) => ours.has(l));
 }
 
@@ -617,17 +631,15 @@ export type RefreshCommit = {
 
 /**
  * The concepts whose `.ast.json` the refresh left different from HEAD: re-extracted by it (`refreshed`, or its
- * bytes changed). In a local install git never sees the file, so changed bytes alone decide.
+ * bytes changed). An ignored file (the usual case: a local cache) has no status, so it is never named.
  */
 async function leftDifferent(before: RefreshSnapshot, refreshed: string[], env: NodeJS.ProcessEnv): Promise<string[]> {
   const root = before.config.configRoot;
-  const local = readInstallMode(root) === "local";
   const out: string[] = [];
   for (const [id, was] of before.concepts) {
     const changed = readOrNull(was.file) !== was.bytes;
     if (!changed && !refreshed.includes(id)) continue;
-    const differs = local ? changed : (await statusOf(root, literal([relative(root, was.file)]), env)).length > 0;
-    if (differs) out.push(id);
+    if ((await statusOf(root, literal([relative(root, was.file)]), env)).length > 0) out.push(id);
   }
   return out;
 }

@@ -38,6 +38,7 @@ beforeEach(() => {
   mustCg(root, ["extract", "alpha", "beta"]);
   mustCg(root, ["apply", "alpha", "beta"]);
   git(root, "add", "-A");
+  git(root, "add", "-f", "scribe-output/alpha.ast.json", "scribe-output/beta.ast.json");
   git(root, "commit", "-q", "-m", "stamp concept skills 1.0 and graph");
 });
 afterEach(() => fs.rmSync(base, { recursive: true, force: true }));

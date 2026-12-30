@@ -260,7 +260,7 @@ export async function planScout(scopePath: string): Promise<ScoutPlan> {
 
   const tsconfig = declaredTsconfig(config);
   if (!storeExists(config)) throw noPrimer("no index");
-  const { db } = await preflight();
+  const { db } = await preflight({ quietWhenEmpty: true });
   if (!hasLiveVertices(db)) throw noPrimer("no index");
   const subdir = relative(repoRoot, root);
   const prefix = subdir ? `${subdir}/` : "";

@@ -54,6 +54,8 @@ Change the wording of any of these rules in all the flows that state it together
   step 6), `update-single-concept-skill` (step 3) and `cleanup-skill` (concept skills only).
   `cg skills check` reports offenders as `longDescriptions`, a declared SKILL.md with no marker
   included, without failing `ok`.
+- **Linked git worktree**: no `skills stamp`, `extract` or `apply` there, and no status-driven review; fix only text the task made wrong or a reported gap names. Exceptions: a skill created on the branch gets its initial stamp; an `enrich only:` gap extracts and applies only where `.enriched.json` is not git-ignored. Stated in the "In a linked git worktree" sections of `scribe`, `update-concept-skills` and `update-single-concept-skill`.
+- **`.ast.json` is a local cache**: never shared through git; `extract` writes its ignore line, and a fresh clone or worktree runs `extract` then `apply` before the graph answers. Stated in `code-graph-install` (ignore lines), `scribe/refresh-hook.md` ("State files in git") and `update-concept-skills` (`notBuilt`).
 - **When a skill is due for a cleanup** (20 KB, 25% growth from 10 KB up, `sub-concepts/` 60 KB): the
   numbers are stated in `scribe/refresh-hook.md` and `docs/usage.md`, and defined in
   `skills/skill-size.ts`.

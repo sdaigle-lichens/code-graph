@@ -10,7 +10,7 @@ import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { runCleanupOnly } from "./cleanup-run.js";
 import { CLEANUP_FAILURES_FILE } from "./state-ignore.js";
 import { commitHelpers, stageRevisedAlpha, stagingFromSession } from "./update-commit-fixture.js";
-import { assertDist, buildBehindProject, cleanEnv, DIST, git, readRel, writeRel } from "./update-fixture.js";
+import { assertDist, buildBehindProject, cleanEnv, DIST, git, mustCg, readRel, writeRel } from "./update-fixture.js";
 import {
   claimUpdateRun,
   type ClaudeRun,
@@ -89,6 +89,35 @@ async function trigger(deps: TriggerDeps = {}) {
   });
   return { t, launches };
 }
+
+describe("unattended skill cleanup: covered concepts", () => {
+  it("a cleanup-only run stamps them and commits that by itself", async () => {
+    const alpha = ".claude/skills/alpha/SKILL.md";
+    mustCg(root, ["skills", "stamp", "alpha", "--bump", "minor", "--reviewed"]);
+    git(root, "commit", "-q", "-m", "alpha: reviewed", alpha);
+    writeRel(root, alpha, readRel(root, alpha) + "\nUpdated with the code.\n");
+    writeRel(root, "src/alpha/more.ts", "export const more = 1;\n");
+    git(root, "add", alpha, "src/alpha/more.ts");
+    git(root, "commit", "-q", "-m", "alpha: code and skill");
+    growBeta();
+    const before = readRel(root, alpha);
+    const start = head();
+    let sessions = 0;
+
+    const r = await cleanup(async (args, o) => {
+      sessions++;
+      return cleaning(trim)(args, o);
+    });
+
+    assert.equal(sessions, 1, "the cleanup session only");
+    assert.notEqual(readRel(root, alpha), before, r.report);
+    assert.match(r.report, /## Stamped without a session[\s\S]*- alpha: /);
+    assert.equal(git(root, "log", "--format=%H", `${start}..HEAD`).trim().split("\n").length, 2, r.report);
+    assert.equal(r.state.complete, true, r.report);
+    assert.deepEqual(status(), []);
+    assert.deepEqual(await conceptsBehindHead(root), []);
+  });
+});
 
 describe("unattended skill cleanup: the trigger", () => {
   it("starts a cleanup-only run for a committed oversized skill when no concept is behind", async () => {

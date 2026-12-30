@@ -118,6 +118,10 @@ program
     }
     ok(`scribe.config.json found (project: ${config.project})`);
 
+    const { astReadPath, buildSteps } = await import("./scribe/ast-path.js");
+    const notBuilt = Object.keys(config.concepts).filter((c) => !existsSync(astReadPath(config.configRoot, c)));
+    if (notBuilt.length > 0) fail(`graph not built for ${notBuilt.join(", ")} \u2014 run ${buildSteps("<concept>")}`);
+
     const { resolveDbPath } = await lazy.db();
     const { openStoreOrExit } = await lazy.bootstrap();
     const dbPath = resolveDbPath(config);
@@ -454,9 +458,11 @@ program
         }
         if (opts.finishUpdate) {
           const done = finishSessionRun(process.cwd());
-          if (opts.json) console.log(JSON.stringify({ finished: done.finished, pendingRenames: done.pending }));
+          if (opts.json)
+            console.log(JSON.stringify({ finished: done.finished, pendingRenames: done.pending, note: done.note }));
           else {
             console.log(done.finished ? "update run finished" : "no unfinished session run");
+            if (done.note) console.log(done.note);
             if (done.pending.length > 0) console.log(["", ...done.pending].join("\n"));
           }
           return;

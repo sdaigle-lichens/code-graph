@@ -80,7 +80,8 @@ Enrichment can build up a few vertices at a time. Run `extract <concept>` first 
 - `code-graph enrich targets --summary [--json] [--all]` with **no concept** sizes every configured
   concept in one call: `{ total, neverApplied[], notExtracted[], concepts[] }`, each concept with
   `extracted`, `applied`, `total`, `counts` and `core { size, leftOut, thin }` (same selection rules,
-  no target lines). A concept with no `.ast.json` is `extracted: false` and counts 0. Without
+  no target lines). A concept with no `.ast.json` is `extracted: false` and counts 0; the text view adds one line,
+  `graph not built: <concepts> — run: code-graph extract <concept>, then code-graph apply <concept>`, for them. Without
   `--summary`, or with `--vertex`, a concept is required (exit 1).
 - **Thin core.** A concept with 50+ live vertices but fewer than 5 core vertices is `thin`: the
   SKILL.md names too little to enrich from. `enrich targets` reports it (`core.thin`,
@@ -366,7 +367,8 @@ update's own commit, or in a run of its own when no concept is behind HEAD (same
 - or it is at least 25% bigger than after its last cleanup, and at least 10 KB;
 - or its `sub-concepts/` files together pass 60 KB (once cleaned: 25% growth, from 30 KB up).
 
-The check compares file sizes, so growth from any commit counts. The size after a cleanup is kept in the
+A run that self-stamps covered concepts makes its own commit for those stamps before the cleanup, and advances the
+repo-level record when it does. The check compares file sizes, so growth from any commit counts. The size after a cleanup is kept in the
 skill's `metadata:` (`cleaned-size`, `cleaned-sub-size`). Change the limits in `scribe.config.json`, or set
 `"cleanup": false` to turn cleanups off:
 
@@ -388,11 +390,13 @@ commit (`CODE_GRAPH_AUTO_COMMIT=0`, a local install, a detached HEAD, a rebase o
 
 Before it starts `claude`, the runner checks each concept in its scope with plain git (no model): the concepts
 it was given, or those behind HEAD when it was given none. When every commit since its `last-update` that
-touched the concept's mapped files made a real update of its SKILL.md (beyond the stamp lines), and the mapped
-files have no uncommitted change, the runner stamps that concept itself (`skills stamp --bump minor --reviewed`,
-then `extract` + `apply` when a store exists) and leaves it out of the session.
+touched the concept's mapped files made a real update of its skill (its SKILL.md beyond the stamp lines, or a
+`sub-concepts/*.md` file), and the mapped files have no uncommitted change, the runner stamps that concept itself
+(`skills stamp --bump minor --reviewed`, then `extract` + `apply` when a store exists) and leaves it out of the session.
 When every behind concept qualifies, no `claude -p` session starts. A concept with a commit that changed
-its files but not its SKILL.md still goes to the session. The report's section "Stamped without a
+its files but neither its SKILL.md nor a `sub-concepts/*.md` file still goes to the session.
+Every update run that starts also self-stamps the covered concepts of its scope whose recorded commit is older than
+their latest covered commit, including a cleanup-only run (see "Cleanup of a skill that grew too long" below). Covered concepts alone start no run. The report's section "Stamped without a
 session" lists each such concept with the commits that justified it; a failure there leaves the
 repo-level record unadvanced, like a failed install.
 
@@ -453,7 +457,7 @@ and the next stop's message say why, when:
 
 - one of the files of a finished concept, other than a `<concept>.ast.json`, had an uncommitted change before the run
   (all of the run's results stay uncommitted). A dirty `.ast.json` is generated output that the run re-extracts
-  (`refresh-skills` leaves it modified after a merge), so it does not block and goes into the commit;
+  (`refresh-skills` leaves it modified after a merge), so it does not block and goes into the commit when git tracks it (an ignored one never does);
 - a rebase, merge, cherry-pick or revert is in progress, a `git merge --squash` waits to be committed
   (`.git/SQUASH_MSG` exists, and any commit would delete it), HEAD is detached, or the checked-out branch
   changed during the run;
@@ -485,7 +489,9 @@ nothing else. These leave tracked files modified in the checkout:
 (next to `graph.db`) listing `.update-skills.head`, `.update-skills.json`, `.update-skills.baseline.json`, `.refresh-skills.lock*`,
 `.update-skills.tracked`, `.refresh-skills.renames`, `.refresh-skills.deferred.json`, `update-staging/`, `update-skills-report.md`, `ambiguous-renames.json`,
 `deleted/` and `graph.db*`. It is created when missing and only appended to; your own lines are kept. The
-folder itself stays tracked, so `.ast.json` and `.enriched.json` can be committed. The new `.gitignore` goes
+folder itself stays tracked, so `.enriched.json` can be committed. The `.ast.json` cache has its own header and
+line (`/*.ast.json`) in the same file, written even where `.ast.json` files are tracked (see "Sharing a graph").
+It is not a state file: a tracked `.ast.json` is still committed by the hook and the runner, and an ignored one never. The new `.gitignore` goes
 into the next run's commit when code-graph's lines for that directory are its only change and you have
 nothing staged for it (a staged change or removal is left as you staged it). If `dbPath` puts `graph.db` in the
 project root, the state files live there and the lines are appended to the project's own root `.gitignore`.
@@ -498,8 +504,8 @@ yourself.
 In a local install (`skills install-mode` prints `local`) the same lines go to `.git/info/exclude`, anchored to the
 repository top, and no `.gitignore` is written. A local install commits nothing.
 
-An ignore line does nothing for a state file git already tracks. Each run's report then names the one command
-that untracks them, and so does the hook's message, once per HEAD:
+An ignore line does nothing for a file git already tracks. Each run's report then names the one command
+that untracks the state files and the tracked `.ast.json` files, and so does the hook's message, once per HEAD:
 `git rm --cached <those files> && git commit -m 'stop tracking code-graph state files'` (run in the project
 root; the files stay on disk, and the commit also takes whatever else you have staged). code-graph never runs
 it: untracking is your decision. The hook shows it under the rule in **Notices for a person**, and not while
@@ -636,22 +642,32 @@ answer used as an "enrich only" gap (see the `scribe` skill row below). The `~N 
 figure in the totals line is the size of the printed output, after `--max-tokens` trimming. The thin-result enrichment warning is appended after that figure, so
 it is not counted in it (~14 tokens).
 
-### Sharing a graph (committing `.ast.json`)
+### Sharing a graph (`.ast.json` is a local cache)
 
-`<concept>.ast.json` is safe to commit: re-running `extract` on an unchanged concept rewrites it
-byte-for-byte identical. Vertices and edges carry no per-run timestamps (`apply` stamps the store
-with its own time), both lists are sorted by `_key`, and the whole `meta` block
-(`extractor_version` + `extracted_at`) is kept as-is when vertices, edges and skill are unchanged.
-A code-graph upgrade alone therefore leaves the file untouched. Editing one file touches only that
-file's vertices and edges plus `meta`. `skills status` reports `meta.extracted_at` as the time of
-the last real change.
+`<concept>.ast.json` is a local cache, like `graph.db`. It is not shared through git: code-graph writes
+`/*.ast.json` into `<configRoot>/scribe-output/.gitignore` (under its own header, separate from the state-file
+lines), also when `dbPath` puts the store elsewhere, so a new concept's graph stays out of git. Only
+`scribe-output/<concept>.enriched.json` is committed, because it cannot be regenerated.
+
+- A fresh clone or worktree has no `.ast.json`: run `extract` then `apply` for each concept. Until then
+  `apply`, `enrich`, `drift`, `skills status` and the query commands say the graph is not built and name
+  `extract` then `apply`; `status` reports `graph: not built` (JSON `notBuilt: true`), never stale. The query
+  commands say `the graph is not built (the store is empty)` only when the store holds no vertex and no doc row.
+- A project that already tracks `.ast.json` files keeps them until someone untracks them. Nothing is
+  untracked automatically: the hook's notice (once per HEAD) names the tracked files with
+  `git rm --cached <files> && git commit -m 'stop tracking code-graph state files'`, which only you run.
+  Until then they are refreshed and committed as before. After you untrack them they stay out of git.
+- A new concept's `.ast.json` is ignored even in such a project, so it never goes into a commit.
+
+Re-running `extract` on an unchanged concept rewrites its `.ast.json` byte-for-byte identical. Vertices and
+edges carry no per-run timestamps (`apply` stamps the store with its own time), both lists are sorted by
+`_key`, and the whole `meta` block (`extractor_version` + `extracted_at`) is kept as-is when vertices, edges and
+skill are unchanged. Editing one file touches only that file's vertices and edges plus `meta`. `skills status`
+reports `meta.extracted_at` as the time of the last real change.
 
 `meta.extractor_version` means "the version that last changed this file's content". The file carries
 no per-vertex `extractor_version`; `apply` stamps the store's per-vertex `ast.extractor_version` from
 `meta`. Older files that still carry per-vertex values keep applying (the per-vertex value wins).
-The first `extract` after 0.3.5 rewrites each committed `.ast.json` once (dropping the per-vertex
-values); commit that rewrite. The first `extract` after 0.3.27 rewrites each `.ast.json` once more
-(cross-concept edges, below); commit that too.
 
 In a local install nothing here is committed, so `.ast.json` and `.enriched.json` are not shared through git; see
 `docs/installation.md`, "Local install".
@@ -763,7 +779,7 @@ the `skills` block of `scribe.config.json`. They work in any repo — no store, 
 | ------------------------------------------ | --------------------------------------------------------------------------- |
 | `code-graph skills list [--json]`          | Every concept skill under every nested `.claude/skills`                     |
 | `code-graph skills state`                  | Repo-level list record (`{"present": false}` when none yet)                 |
-| `code-graph skills stamp [skill...] [--bump minor\|major\|initial] [--sha <sha>] [--reviewed] [--print] [--json]` | Stamp skill markers (several share `--bump`/`--sha`); with no skill, the repo-level `skills` block. Warns on a blind stamp (see below); exits 16 when no commit resolves (see exit codes) |
+| `code-graph skills stamp [skill...] [--bump minor\|major\|initial] [--sha <sha>] [--reviewed] [--print] [--in-worktree] [--json]` | Stamp skill markers (several share `--bump`/`--sha`); with no skill, the repo-level `skills` block. In a linked worktree an existing stamp is left for the main checkout (see "Linked worktree" below). Warns on a blind stamp (see below); exits 16 when no commit resolves (see exit codes) |
 | `code-graph skills check [--json] [--strict]` | Concepts missing a SKILL.md, path mismatches, unmarked and docs-only skills, `badStamps` (a `last-update` that is empty or names no commit; `ok` false, `--strict` exits 1), `longDescriptions` (see "Description length" below; a warning only) and `oversized` (skills due for a cleanup, see "Cleanup of a skill that grew too long" above; a warning only) |
 | `code-graph skills cleaned <skill>` | Record the skill's current size as its size after a cleanup, in its `metadata:`; version and last-update stay. `cleanup-skill` runs it. Exits 9 and prints the lines when the file cannot be written |
 | `code-graph skills status [skill] [--json\|--summary]` | Per-concept version, last-update and commits since, over its globs, leaving out the commits that updated the concept's own SKILL.md (see "The count" below); with a skill, that concept only, naming each changed file with its commit count and the files only such commits touched (`covered`) |
@@ -778,6 +794,16 @@ deep pass bumps the major. **A repo-level `skills stamp` without `--bump` refuse
 written) when a version already exists** in `scribe.config.json` or the legacy `.claude/concept-skills.json`;
 with none it stamps 1.0. Pass `--bump minor|major` explicitly, or `--bump initial` to reset to 1.0 on purpose.
 
+**Linked worktree.** In a linked git worktree (see the `--root` exception above), `skills stamp` on a skill that already
+has a stamp, and the repo-level `skills stamp`, write nothing, exit 0 and print one line:
+`not stamped: <skills> (linked worktree: the main checkout stamps after the merge; --in-worktree stamps here)`
+(`--json` gives `{ written: false, skipped, reason }`). A skill with no stamp yet (created on the branch) still gets its
+initial stamp. `--in-worktree` stamps anyway, for a person who works only in worktrees; the update runner never passes
+it. `skills stamp --print` on a stamped skill there prints `not stamped`. Stamping by directory name works as before.
+A run's report and `--finish-update` (stdout, `--json` `note`) list what is left to the main checkout under
+`linked worktree: not stamped, left for the main checkout to stamp after the merge`.
+The main checkout behaves as before.
+
 **Description length.** A concept skill's frontmatter `description` is loaded into every agent's skill
 listing, so it is as short as possible while it keeps one sentence on what the concept covers and its
 "Use when..." trigger words, and never over 300 characters. `skills check` lists each concept skill over 300
@@ -789,10 +815,10 @@ concept key. It never makes `ok` false, so `--strict` still passes. The create, 
 descriptions within the limit and move dropped detail into the body.
 
 **The count (0.3.63).** A commit counts toward a concept's `commits` and `files` when it touched the concept's
-globs and did **not** make a real update of that concept's own SKILL.md. A real update is a change to the SKILL.md
-of that commit beyond its `metadata.version` and `metadata.last-update` lines; a commit that changes only those
-stamp lines still counts. Each concept checks its own SKILL.md: a commit that updates skill A and changes code
-of concept B still counts for B. A merge commit counts only for a change of its own under the globs (a conflict
+globs and did **not** make a real update of that concept's own skill. A real update is a change to the SKILL.md
+of that commit beyond its `metadata.version` and `metadata.last-update` lines, or a change to one of its
+`sub-concepts/*.md` files; a commit that changes only the stamp lines still counts. Each concept checks its own
+skill: a commit that updates skill A and changes code of concept B still counts for B. A merge commit counts only for a change of its own under the globs (a conflict
 resolution); what it brings in is counted on the commits that made it. The same count drives the hook's update
 trigger and the runner's list of concepts behind HEAD, so a concept whose commits all updated its skill starts no
 run. A local install keeps the old count (its SKILL.md is untracked, so its history cannot be read), and says so
@@ -810,8 +836,8 @@ single-skill form, `filesUnchanged`. The full text view lists the first 10 chang
 then `+N more`. `--summary` stays counts-only.
 
 **Blind-stamp warning.** `skills stamp <skill>` compares the previous `last-update`..HEAD: when files in the
-concept's globs changed and the SKILL.md neither changed in that window nor has an uncommitted change (staged
-or unstaged), it prints a warning naming the files on stderr, still writes and exits 0; the JSON result gains
+concept's globs changed and the skill (its SKILL.md or a `sub-concepts/*.md` file) neither changed in that window
+nor has an uncommitted change (staged or unstaged), it prints a warning naming the files on stderr, still writes and exits 0; the JSON result gains
 `warning: { reason: "mapped-files-changed-skill-unchanged", files[] }`. Changed `version:` and `last-update:` marker
 lines do not count as a SKILL.md edit, so a bare re-stamp cannot clear the warning. `--reviewed` silences it, and is for
 after you read the SKILL.md against those files. No check for an unstamped skill, a docs-only skill (no

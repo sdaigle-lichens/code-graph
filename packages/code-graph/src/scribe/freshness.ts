@@ -40,7 +40,7 @@ function readJson(path: string): Record<string, any> | null {
 
 /**
  * Freshness for each named concept, or null when the project has no store (or it cannot be read).
- * A concept with no live vertices (docs-only) is omitted, so it keeps its git-diff window.
+ * A concept with no live vertices (docs-only) or no `.ast.json` is omitted, so it keeps its git-diff window.
  */
 export function graphFreshness(projectRoot: string, concepts: string[]): Record<string, GraphFreshness> | null {
   const config = tryLoadConfig(projectRoot);
@@ -64,7 +64,10 @@ export function graphFreshness(projectRoot: string, concepts: string[]): Record<
       );
       if (live.length === 0) continue;
       const dir = join(config.configRoot, "scribe-output");
-      const ast = readJson(astReadPath(config.configRoot, concept));
+      const astPath = astReadPath(config.configRoot, concept);
+      // No `.ast.json`: not built, which `skills status` says itself; counts from the store would read as stale.
+      if (!existsSync(astPath)) continue;
+      const ast = readJson(astPath);
       const stored = new Map(live.map((v) => [v._key, v.contentHash]));
       const changed = Array.isArray(ast?.vertices)
         ? (ast.vertices as Vertex[]).filter((v) => stored.has(v._key) && stored.get(v._key) !== v.contentHash).length

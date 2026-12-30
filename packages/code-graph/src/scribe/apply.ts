@@ -28,7 +28,7 @@ import {
   type EnrichedVertex,
   type EnrichedEdge,
 } from "../schema.js";
-import { astReadPath } from "./ast-path.js";
+import { astReadPath, buildSteps } from "./ast-path.js";
 
 const AST_EDGE_TYPES = ["calls", "reads", "writes", "mounts", "uses-hook", "has-type"] as const;
 
@@ -239,7 +239,7 @@ export async function apply(
   // Load ast.json (required)
   const astPath = astReadPath(configRoot, concept);
   if (!existsSync(astPath)) {
-    fail(`error: ${astPath} not found — run: code-graph extract ${concept}`);
+    fail(`error: graph of ${concept} is not built: ${astPath} not found — run: ${buildSteps(concept)}`);
   }
 
   let astDoc: AstDoc;

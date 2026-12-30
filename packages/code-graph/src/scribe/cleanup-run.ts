@@ -1,6 +1,6 @@
 // The detached runner for a stop where no concept is behind HEAD but a concept skill is due for a cleanup
-// (`refresh-skills --run-update <token> --cleanup-only`): the update run's cleanup step on its own, under the
-// same lock, state file, interval and report.
+// (`refresh-skills --run-update <token> --cleanup-only`): the update run's self-stamp of covered concepts and
+// its cleanup step, without its session, under the same lock, state file, interval and report.
 //
 // No store, ts-morph or typescript here, as in update-run.ts.
 
@@ -18,6 +18,7 @@ import {
   cleanupStep,
   finishUpdateRun,
   refusedText,
+  selfStampStep,
   startHeartbeat,
   undeclaredReportLines,
   UPDATE_REPORT_FILE,
@@ -37,17 +38,22 @@ export async function runCleanupOnly(
   const env = o.env ?? process.env;
   let result: CleanupResult = { status: "none", summary: "", lines: [], exitCode: null };
   let failure: string | undefined;
+  let stamped: Awaited<ReturnType<typeof selfStampStep>> = null;
   adoptLock(lockPath, lockToken);
   const stopHeartbeat = startHeartbeat(lockPath, lockToken);
   try {
     ensureStateIgnore(stateDir, config ? basename(dbPathFor(config)) : undefined);
+    const cliScript = o.cliScript ?? process.argv[1] ?? "";
+    // Before the cleanup, so it sees the stamped SKILL.md and the stamps are a commit of their own.
+    stamped = await selfStampStep({ root, env, cliScript, cli: o.cli });
     result = await cleanupStep({
       root,
       stateDir,
       env,
-      cliScript: o.cliScript ?? process.argv[1] ?? "",
+      cliScript,
       claude: o.claude,
       cli: o.cli,
+      exclude: stamped?.unfinished ?? [],
     });
     const body =
       result.status === "not-logged-in"
@@ -64,6 +70,7 @@ export async function runCleanupOnly(
       `- turn off: ${CLEANUP_OFF_HINT}; ${AUTO_UPDATE_OFF_HINT}`,
       ...(await undeclaredReportLines(root)),
       ``,
+      ...(stamped ? [...stamped.lines, ``] : []),
       ...body,
     ];
     writeFileSync(join(stateDir, UPDATE_REPORT_FILE), lines.join("\n") + "\n");
@@ -77,9 +84,9 @@ export async function runCleanupOnly(
         stateDir,
         result.exitCode,
         Date.now(),
-        skipped ? undefined : result.status !== "failed" && !failure,
+        skipped ? undefined : result.status !== "failed" && !failure && stamped?.complete !== false,
         failure,
-        result.commit,
+        result.commit ?? stamped?.commit,
         skipped,
         result
       );

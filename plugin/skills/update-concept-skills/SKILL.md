@@ -50,6 +50,20 @@ written (a blocked edit, a stamp exit 9 you could not apply, a failed command), 
 concept, skip the repo-level `cg skills stamp --bump minor`, and start the report with
 `incomplete:` naming each one and why. The concept stays visibly behind, and the next run retries it.
 
+## In a linked git worktree
+
+When `git rev-parse --git-dir` and `--git-common-dir` differ, the main checkout stamps after the merge.
+This overrides the steps below:
+
+- Fix only skill and sub-concept text that the task made wrong or that a reported gap names; no review
+  driven by the behind-HEAD status (`commits`, `unextracted`), the main checkout would repeat it.
+- Skip `cg skills stamp`, `extract`, `apply` (and `drift`). `stamp` writes nothing over an existing stamp
+  here; `--in-worktree` stamps anyway, only when the user says they work only in worktrees.
+- Exception: a skill created on this branch gets its initial stamp (`--bump initial`).
+- Exception: an `enrich only:` gap runs `extract` and `apply`, because it needs a graph, only when
+  `git check-ignore -q scribe-output/<concept>.enriched.json` exits 1 (not ignored). Where ignored, enrich
+  nothing and report the gap as not done, to be enriched on the main checkout.
+
 ## Workflow
 
 Create a task per step with `TaskCreate`, wired with `TaskUpdate addBlockedBy`.
@@ -90,6 +104,8 @@ vertices; absent until the concept's `.ast.json` records `meta.files`, i.e. afte
 `extract` + `apply` in step 3 and step 6 even when its vertex-level `graph.changed` reads 0.
 
 `--summary` carries it as `unextracted: { changed, new, removed }` (counts only, no `files[]`).
+`notBuilt: true` (no `graph` block) means the concept has no `.ast.json` here (a fresh clone or worktree):
+its graph is not built, not stale; `extract` then `apply` builds it.
 
 This works with **no tsconfig and no graph**: `status` is a git-diff window over the globs (the
 whole repo when a concept declares none), and is the whole staleness signal in such a repo.

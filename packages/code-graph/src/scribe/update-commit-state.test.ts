@@ -37,7 +37,9 @@ const { runOnce, head, committedFiles, stagedChanges, status, trackScribeOutput 
 
 describe("state files git already tracks", () => {
   const TRACKED = ["scribe-output/.update-skills.head", `scribe-output/${UPDATE_REPORT_FILE}`];
-  const COMMAND = `git rm --cached ${TRACKED.join(" ")} && git commit -m 'stop tracking code-graph state files'`;
+  // The fixture tracks its .ast.json files: the same notice names them.
+  const AST = ["scribe-output/alpha.ast.json", "scribe-output/beta.ast.json"];
+  const COMMAND = `git rm --cached ${[...TRACKED, ...AST].join(" ")} && git commit -m 'stop tracking code-graph state files'`;
 
   beforeEach(() => {
     for (const f of TRACKED) writeRel(root, f, "old\n");
@@ -224,7 +226,12 @@ describe("state in the project root (dbPath)", () => {
     const message =
       updateHookMessage(await maybeStartUpdate(root, { env: cleanEnv(), claudeAvailable: () => false })) ?? "";
 
-    assert.ok(message.includes(`run in ${root}:\n    → git rm --cached .update-skills.head && git commit`), message);
+    assert.ok(
+      message.includes(
+        `run in ${root}:\n    → git rm --cached .update-skills.head scribe-output/alpha.ast.json scribe-output/beta.ast.json`
+      ),
+      message
+    );
     for (const f of users) assert.ok(!message.includes(f), f);
     const ignore = lines(readRel(root, ".gitignore"));
     assert.ok(ignore.includes("/.update-skills.tracked"), ignore.join(" "));
