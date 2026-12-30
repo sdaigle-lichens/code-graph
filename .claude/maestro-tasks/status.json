@@ -803,10 +803,14 @@
     "status": "done",
     "blockedBy": [],
     "epic": "concept-skills-auto-update",
-    "unmerged": true
+    "landing": {
+      "result": "merged",
+      "sha": "6541c436b317f25fab5201512ecea4ced92d503b",
+      "at": "2026-12-30T17:13:49.879Z"
+    }
   },
   "113-make-the-unattended-concept-skill-update-run-cheaper-and-able-to-update-sub-concepts.md": {
-    "status": "blocked",
+    "status": "ready",
     "blockedBy": [
       "112-stop-task-branches-from-conflicting-on-skill-stamps-and-generated-graph-files.md"
     ],
