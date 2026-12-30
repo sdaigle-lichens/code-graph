@@ -382,7 +382,7 @@ function collectReportContext(cfg, projectDir, agentType, roleOf) {
   const afterFit = [];
   const updateSessionState = (p, fn) => writeSession(p, fn(readSession(p)));
 
-  // `074`: this session works in a git worktree (another live session held a claim). Said first and
+  // `074`, `426`: this session works in a git worktree (every run has its own). Said first and
   // on resumed runs too — a subagent that edits the main checkout instead would defeat the worktree.
   const sessionState = sess ? readJson(sess.state) : null;
   const wt = sessionState && sessionState.worktree;
@@ -395,6 +395,8 @@ function collectReportContext(cfg, projectDir, agentType, roleOf) {
     typeof roleResolver === "function" && typeof roleRoots === "function"
       ? roleResolver(roleRoots(projectDir, wt))
       : (name) => bareAgentName(name);
+  // `426`: only an agent that runs the skill-stamping tool (the scribe) is told how to aim it.
+  const stamps = roleOf(agentType) === "scribe";
   if (wt && typeof wt.path === "string" && wt.path && startedInside(projectDir, wt.path)) {
     // `294`: a session STARTED in its worktree (a host worker): its shell and project folder are the
     // worktree, so what the note below says about both would be wrong.
@@ -405,7 +407,9 @@ function collectReportContext(cfg, projectDir, agentType, roleOf) {
         `- Your shell starts there: work and run commands only in it. Never \`cd\` to the main checkout (${mainRoot}) or edit files there outside its shared \`.claude/\` folders.\n` +
         `- The task queue (${mainRoot}/.claude/maestro-tasks/) and this task's channels (${mainRoot}/.claude/channels/${scope}/) stay in the main checkout: use those absolute paths. Write the channel file your routes name with the Write tool, never mkdir.\n` +
         `- If a write under ${mainRoot}/.claude/channels/${scope}/ is denied, do not retry or ask the user: include the full payload (the JSON block) in your final message, before your HANDOFF: line. The orchestrator writes the channel file for you from it.\n` +
-        `- The skill-stamping tool (\`skills extract\`, \`apply\`, \`refresh-skills\`) already acts on this worktree: pass no \`--root\`.\n` +
+        (stamps
+          ? `- The skill-stamping tool (\`skills extract\`, \`apply\`, \`refresh-skills\`) already acts on this worktree: pass no \`--root\`.\n`
+          : "") +
         `- Do not merge, push, or remove the worktree or branch; the user does that.`,
       "required"
     );
@@ -414,12 +418,13 @@ function collectReportContext(cfg, projectDir, agentType, roleOf) {
     worktreeRef = { main_root: mainRoot };
     add(
       "worktree-note",
-      `Git worktree: this task runs in its own git worktree, ${wt.path} (branch ${wt.branch || "unknown"}), because another Maestro session is working in the main checkout.\n` +
-        `- Your shell does NOT start in the worktree but in the main checkout (${mainRoot}). Never \`cd\`; aim every command at the worktree: \`pnpm --dir ${wt.path} <cmd>\`, \`git -C ${wt.path} <cmd>\`, absolute paths under it. Never edit ${mainRoot} outside \`.claude/\`.\n` +
-        `- The task queue (${mainRoot}/.claude/maestro-tasks/) and this task's channels (${mainRoot}/.claude/channels/${scope}/) stay in the main checkout: use those absolute paths. Write the channel file your routes name with the Write tool, never mkdir.\n` +
-        `- If a write under ${mainRoot}/.claude/channels/${scope}/ is denied, do not retry or ask the user: include the full payload (the JSON block) in your final message, before your HANDOFF: line. The orchestrator writes the channel file for you from it.\n` +
-        `- Pass \`--root ${wt.path}\` to every skill-stamping command (\`skills extract\`, \`apply\`, \`refresh-skills\`); without it they edit the main checkout.\n` +
-        `- Do not merge, push, or remove the worktree or branch; the user does that.`,
+      `Git worktree: work only in ${wt.path} (branch ${wt.branch || "unknown"}).\n` +
+        `- Your shell starts in the main checkout (${mainRoot}): aim every command at the worktree (\`git -C\`, \`pnpm --dir\`, absolute paths). Never edit the main checkout outside \`.claude/\`.\n` +
+        `- Your channel folder is ${mainRoot}/.claude/channels/${scope}/ (Write tool). If a write there is denied, put the full payload in your final message, before your HANDOFF: line.\n` +
+        (stamps
+          ? `- Pass \`--root ${wt.path}\` to the skill-stamping commands (\`skills extract\`, \`apply\`, \`refresh-skills\`).\n`
+          : "") +
+        `- Do not merge, push, or remove the worktree or branch.`,
       "required"
     );
   }

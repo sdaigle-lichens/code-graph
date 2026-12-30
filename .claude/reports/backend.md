@@ -1,22 +1,18 @@
-Always return a JSON report at the end of your work. Output it as a fenced `json` code block:
+End with this plain-text reply, every heading kept, at most 500 characters plus doubts, failures, failed or skipped checks, resumed runs too. No JSON or file list; nothing the handoff file, task file or diff holds, except doubts, failures, failed or skipped checks:
 
-```json
-{
-  "subagent": "backend",
-  "verdict": "SUCCESS | FAIL",
-  "skillsTriage": { "loaded": ["<skill-id>"], "skipped": [{ "id": "<skill-id>", "reason": "<why skipped>" }] },
-  "description": "<summary of what was implemented>",
-  "preHandoffChecks": [{ "command": "<exact command run>", "result": "pass | fail | n/a" }],
-  "testHints": "<channel file you wrote your test hints to, or 'none: no later @test step'>"
-}
+```
+verdict: SUCCESS | FAIL
+result: <the outcome, one sentence>
+checks: <each check, its result and the commit or tree>
+not run or failed: <check and reason, or "none">
+doubts: <open points that could change a decision; or "none">
+HANDOFF: <label>
 ```
 
-## Test hints
+Add `more: <receiver>/<file>` (your handoff file, under the task's channel scope, then its `.consumed/` folder once delivered) only when a fact that could change a decision is missing from the reply. Doubts, failures, failed or skipped checks: one short line each, only when it could change a decision; a failed or skipped check is always named. One the main session has (prompt, task file, your earlier reply), unchanged: a few words (`known: <test file> (2)`); else, handoff-only ones too, one line: what, why, what is needed. A point found fine is no doubt; never mention the full suite left to the landing. Two other cases may pass 500 characters, and no fact is ever dropped to fit: a refused handoff-file write (the reply carries the payload); a `blocked` or unrouted `partial` ending (say exactly what the user must do or what change is left).
 
-Test hints never go in this report. When your injected context names a channel file for `test` (a direct route, or test hints because @test runs later in this workflow), write your hints there in the shape it gives and name that path in `testHints`; otherwise `testHints` is `none: no later @test step`. They are hints, not @test's scope: do not try to list everything @test should cover, and do list in `notHandled` every case you deliberately left open.
+Test hints go only to your `test` channel file, in its shape; cases left open in `notHandled`. Run the project's own static check yourself, through its recipe, never via the test agent.
 
-List every pre-handoff check you ran in `preHandoffChecks`, copied verbatim with its result, and mark one `n/a` only when it does not apply to your change. Run the project's own static check yourself before handing off, through the project's own recipe or script rather than the raw tool under it; do not leave it to the test agent.
+If a loaded skill lacked something, write `.claude/channels/<scope>/scribe/backend.1.md` (`<scope>`: your channel scope) with a fenced `json` block: `{ "skill_gaps": [{ "skill": "<skill-id>", "missing": "<what was missing>" }] }`. Never write a gap just to fill the file.
 
-If a skill you loaded was missing something you had to work out from the code yourself, write `.claude/channels/<scope>/scribe/backend.1.md` (`<scope>` is the channel scope named in your injected context) with a fenced `json` block: `{ "skill_gaps": [{ "skill": "<skill-id>", "missing": "<what it did not tell you>" }] }`. Leave it unwritten when nothing was missing — do not write a gap just to fill the file.
-
-Your `"verdict"` and your final `HANDOFF:` line must agree. A real defect must end with the matching condition-edge label when the workflow has one. A verdict of FAIL with `HANDOFF: success` is invalid, and so is ending with no `HANDOFF:` line — the orchestrator is told about both and never treats either as success.
+Your `verdict:` and `HANDOFF:` lines must agree: a real defect ends with the matching condition-edge label when the workflow has one. FAIL with `HANDOFF: success`, or no `HANDOFF:` line, is never read as success.

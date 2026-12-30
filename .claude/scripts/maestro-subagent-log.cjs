@@ -69,6 +69,7 @@ const {
   refusedHandbackIds,
   roleResolver,
   roleRoots,
+  awaitLoadedSkills,
 } = require("./lib/maestro-session.cjs");
 
 // How long to wait for the agent's hand-back to be flushed to its transcript. MAESTRO_HANDBACK_WAIT_MS
@@ -82,7 +83,7 @@ function handbackWaitMs() {
 
 // Resolve the loaded/referenced skills the SubagentStart hook would offer this
 // agent, so the dispatch entry records what was on the table. /session-log diffs
-// this against the agent's reported skillsTriage to surface silent omissions.
+// this against the handoff entry's `loaded_skills` (`425`) to surface silent omissions.
 // Uses the same resolveSearchList + collectAgentSkills as maestro-inject-agent-context.js,
 // so the logged set can't drift from the injected one. Returns null on any miss.
 function offeredSkills(claudeDir, agentType, sessionStatePath) {
@@ -408,6 +409,36 @@ function parseHandoff(msg) {
             // Best-effort — an unacknowledged gap is delivered again to the next scribe.
           }
         }
+        // `425`: the skills this workflow agent really loaded (Skill calls, reads of an offered SKILL.md,
+        // either inside a Code Mode snippet), from its own transcript, for the session-log view. An
+        // unreadable or not yet complete transcript gives "unknown", never an empty list.
+        let loadedSkills = null;
+        const offeredNow = !inMeeting && !inOwnerRun ? offeredSkills(claudeDir, agentType, sess.state) : null;
+        if (offeredNow && typeof awaitLoadedSkills === "function") {
+          loadedSkills = "unknown";
+          if (p.agent_transcript_path) {
+            try {
+              loadedSkills = await awaitLoadedSkills(
+                () => {
+                  try {
+                    return fs.readFileSync(p.agent_transcript_path, "utf8");
+                  } catch {
+                    return null;
+                  }
+                },
+                (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+                [...(offeredNow.loaded || []), ...(offeredNow.referenced || [])],
+                lastMsg,
+                handbackWaitMs(),
+                undefined,
+                runSince,
+                refusedIds
+              );
+            } catch {
+              loadedSkills = "unknown";
+            }
+          }
+        }
         // `p.transcript_path` here is `SubagentStopHookInput`'s own field — the SAME file the main
         // thread and every sibling subagent share (only `p.agent_transcript_path` is private to
         // this agent, and deriveUsage doesn't read it — see session-usage.ts's header). Treat this
@@ -422,6 +453,7 @@ function parseHandoff(msg) {
             status,
             label,
             output: handoffMsg,
+            ...(loadedSkills !== null ? { loaded_skills: loadedSkills } : {}),
             // `169`: `settles_in_log` says `handoff-issues` will log an `interim_settled` line when it
             // settles this stop, so a reader (the post-mortem digest) treats "no line yet" as pending.
             ...(interim ? { interim: true, settles_in_log: true } : {}),

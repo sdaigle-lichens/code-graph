@@ -76,6 +76,7 @@ const LINES = {
     NAMES(list) +
     ". Use the Skill tool for each, in your own context — never dispatch a subagent for them. " +
     HONOUR.replace("continuing", "Step 2") +
+    " While running them and choosing the workflow, open no source file: use the request or the task file and the skill list. A skill step of the workflow itself follows its own skill." +
     " Then continue to Step 2.",
   to_maestro_tasks: (list) =>
     "Run these start skills now, in this order, and no others: " +

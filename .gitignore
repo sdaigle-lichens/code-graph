@@ -28,3 +28,4 @@ plugin/evals/**/scribe-output/graph.db*
 **/.claude/maestro-tasks/views/
 **/.claude/settings.local.json
 **/.claude/logs/
+**/.claude/maestro-tasks/tested/

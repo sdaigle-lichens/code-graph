@@ -10,8 +10,9 @@
     }
   ],
   "notHandled": ["<case the implementation deliberately does not handle or left as an open decision, or 'none'>"],
-  "howToRun": ["<the project's own recipe or script that runs the relevant tests with their environment, never the raw tool under it; or 'none: no tests for this part yet' — never a test framework, runner or structure to create>"],
+  "howToRun": ["<the project's own recipe running these tests, never the raw tool or a new framework; or 'none: no tests for this part yet'>"],
   "preHandoffChecks": [{ "command": "<exact command run>", "result": "pass | fail | n/a" }],
-  "partialRequest": "<only when you end with the PARTIAL label that routes to test: the test file or test run you could not write or make, and why. Use that label at most once per task: a second need goes in notHandled and you end with success. Else 'none'>"
+  "partialRequest": "<only when you end with the PARTIAL label that routes to test: the test file or test run you could not write or make, and why. Use that label at most once per task: a second need goes in notHandled and you end with success. Else 'none'>",
+  "brokenTests": [{ "reason": "<why the change breaks these tests, e.g. they assert the rule it replaces; never a failure you can't explain: that is yours to fix>", "tests": ["<test file > test name>"] }]
 }
 ```

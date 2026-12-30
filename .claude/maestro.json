@@ -1456,34 +1456,34 @@
     "backend",
     "frontend"
   ],
-  "runtimeVersion": "0.16.169",
+  "runtimeVersion": "0.16.186",
   "reports": {
     "backend": {
       "id": "backend",
       "syncedFrom": {
-        "version": 8,
-        "hash": "d741a0d1b6d83fff5d35bf93220418c3f0b8d0213c113dc4b3aeef2f0db1b13c"
+        "version": 12,
+        "hash": "9bdfdf200a839fc10fa1243c5522845b0f402d5f6cac8dcf7edec7176d0cfde3"
       }
     },
     "scribe": {
       "id": "scribe",
       "syncedFrom": {
-        "version": 9,
-        "hash": "4f2b3e06d8f0c60cfe26b09d3765b3b056eab095849ebde6c4621933900a0604"
+        "version": 10,
+        "hash": "d241a6e377bb8840cc04aaaa2f8729f79c44cd4ecae5bfcb1cb496f40090b4a8"
       }
     },
     "test": {
       "id": "test",
       "syncedFrom": {
-        "version": 10,
-        "hash": "02c2cb4076e1140bbe77929586cae21a6c5684ed483a35415f641ccaf48f03a6"
+        "version": 14,
+        "hash": "5e5ad1a422ce3f819fb9102ceb551cdb6683ffa035a0f9e1c22e08eb34dbda3d"
       }
     },
     "frontend": {
       "id": "frontend",
       "syncedFrom": {
-        "version": 6,
-        "hash": "30355acc4b09a46dcfeafe140803fb585b862d516b7fc3a0fdb0c2545c4c628e"
+        "version": 9,
+        "hash": "c29c91f7347142ac3fa072f221bbbb0f4d41617cc98326f666213c299ccbf44a"
       }
     }
   },
@@ -1491,8 +1491,8 @@
     "backend/test": {
       "id": "backend/test",
       "syncedFrom": {
-        "version": 4,
-        "hash": "46919a672baecae26a176c93c7b9cb1c48315b3cf964017759d3d74156d96f52"
+        "version": 5,
+        "hash": "b8c1313399da268e9a12d5c99152e103dd8f96d03d50aa0792c1bcf2824ac331"
       }
     },
     "test/reviewer": {
@@ -1561,8 +1561,8 @@
     "frontend/test": {
       "id": "frontend/test",
       "syncedFrom": {
-        "version": 4,
-        "hash": "83e71405f2ac8c678651499b5d3d25cd16b5af50ac305f81084d623a1c15103d"
+        "version": 5,
+        "hash": "501bfe54c663dcbc3b927b43c52e85da310009a67106e2f5b50e1ecc97f58ce0"
       }
     },
     "reviewer/frontend": {
@@ -1634,5 +1634,6 @@
   "auto_spawn_workers": true,
   "manager_channels": true,
   "landing_skill": "maestro:land-the-task",
-  "pr_skill": "git:create-pr"
+  "pr_skill": "git:create-pr",
+  "secret_scan": true
 }

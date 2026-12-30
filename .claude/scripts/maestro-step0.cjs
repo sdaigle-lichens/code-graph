@@ -171,6 +171,8 @@ function inject(event, text) {
     // instruction to run /maestro-update (that would downgrade); one line for the user instead.
     lines.push(result.notice);
   }
+  // `432`: the secret scan is on but this clone has no scan copy: one line with the command, never a block.
+  if (result.secretScanNotice) lines.push(result.secretScanNotice);
   const forks = await forkNotice(projectDir);
   if (forks) lines.push(forks);
 

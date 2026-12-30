@@ -40,8 +40,14 @@ __export(maestro_skill_availability_exports, {
   PINNED_GIT_VAR: () => PINNED_GIT_VAR,
   RETIRED_EXCLUDED: () => RETIRED_EXCLUDED,
   SCRATCH_OBJECTS: () => SCRATCH_OBJECTS,
+  SECRET_SCAN_KEY: () => SECRET_SCAN_KEY,
+  SECRET_SCAN_MARKER: () => SECRET_SCAN_MARKER,
+  SECRET_SCAN_RUNNER: () => SECRET_SCAN_RUNNER,
+  SECRET_SCAN_SCRIPT: () => SECRET_SCAN_SCRIPT,
+  USER_HOOK_LINE: () => USER_HOOK_LINE,
   USER_RUN_IDS: () => USER_RUN_IDS,
   applyExcludedRun: () => applyExcludedRun,
+  applySecretScan: () => applySecretScan,
   checkoutHolding: () => checkoutHolding,
   darwinScratchParents: () => darwinScratchParents,
   driverOverrides: () => driverOverrides,
@@ -54,6 +60,7 @@ __export(maestro_skill_availability_exports, {
   hardenExcludedRun: () => hardenExcludedRun,
   hardenedGitEnvFor: () => hardenedGitEnvFor,
   hookDelivery: () => hookDelivery,
+  installerGitEnv: () => installerGitEnv,
   isContainerWorker: () => isContainerWorker,
   isOursAbsoluteExcluded: () => isOursAbsoluteExcluded,
   isProtectedCopy: () => isProtectedCopy,
@@ -77,8 +84,14 @@ __export(maestro_skill_availability_exports, {
   readSkillSources: () => readSkillSources,
   readUserSettingsStates: () => readUserSettingsStates,
   registersMaestroHooks: () => registersMaestroHooks,
+  removalCommand: () => removalCommand,
   removeMaestroHooks: () => removeMaestroHooks,
+  removeSecretScan: () => removeSecretScan,
+  repoDirs: () => repoDirs,
   safeGitEnv: () => safeGitEnv,
+  secretScanNotice: () => secretScanNotice,
+  secretScanSetting: () => secretScanSetting,
+  secretScanStatus: () => secretScanStatus,
   seedSkillsFor: () => seedSkillsFor,
   shellGitPlan: () => shellGitPlan,
   shellWord: () => shellWord,
@@ -984,7 +997,7 @@ var ENTRY_SHAPE = {
   "switch-back": { script: "maestro-task-status.cjs", pinned: (m) => `--project ${m} switch-back`, any: false },
   uninstall: { script: "maestro-uninstall.js", pinned: (m) => m, any: false }
 };
-var PINNED_COMMANDS_MIN_VERSION = "0.16.118";
+var PINNED_COMMANDS_MIN_VERSION = "0.16.177";
 function tooOldForPinnedCommands(version) {
   if (compareRuntimeVersions(version, PINNED_COMMANDS_MIN_VERSION) !== "older") return null;
   return `the installed maestro plugin ${version} is older than ${PINNED_COMMANDS_MIN_VERSION}, the first version that runs the commands maestro pins to it; update the plugin with /plugin, then run /reload-plugins`;
@@ -1377,6 +1390,9 @@ function programOverrides(configNames) {
     } else if (PROGRAM_SEGMENT.test(last)) add(key, /^(?:driver|[a-z0-9]*program)$/i.test(last) ? "false" : "");
   }
   return { pairs, refused: null };
+}
+function installerGitEnv(env) {
+  return safeGitEnv(env, GIT_FIXED);
 }
 function safeGitEnv(env, pairs) {
   const out = {};
@@ -2468,6 +2484,381 @@ function oldFormWorktrees(worktrees) {
     })
   );
 }
+
+// src/core/secret-scan-hook.ts
+var import_node_fs14 = __toESM(require("node:fs"), 1);
+var import_node_path17 = __toESM(require("node:path"), 1);
+var SECRET_SCAN_MARKER = "maestro-secret-scan";
+var SECRET_SCAN_SCRIPT = "maestro-secret-scan.mjs";
+var SECRET_SCAN_RUNNER = "maestro-secret-scan.sh";
+var SECRET_SCAN_KEY = "secret_scan";
+var VERSION_LINE = /maestro-secret-scan version: (\S+)/;
+var NODE_LINE = /^MAESTRO_NODE=.*$/m;
+function repoDirs(projectDir) {
+  let dir = import_node_path17.default.resolve(projectDir);
+  for (; ; ) {
+    const dotGit = import_node_path17.default.join(dir, ".git");
+    let st = null;
+    try {
+      st = import_node_fs14.default.statSync(dotGit);
+    } catch {
+      st = null;
+    }
+    if (st?.isDirectory()) return withCommon(dir, dotGit);
+    if (st?.isFile()) {
+      const m = /^gitdir:\s*(.+?)\s*$/m.exec(readOr(dotGit));
+      if (!m) return null;
+      return withCommon(dir, import_node_path17.default.resolve(dir, m[1]));
+    }
+    const up = import_node_path17.default.dirname(dir);
+    if (up === dir) return null;
+    dir = up;
+  }
+}
+function withCommon(root, gitDir) {
+  if (!isDir(gitDir)) return null;
+  const common = readOr(import_node_path17.default.join(gitDir, "commondir")).trim();
+  const commonDir = common ? import_node_path17.default.resolve(gitDir, common) : gitDir;
+  if (!isDir(commonDir)) return null;
+  return { root, gitDir, commonDir, hooks: import_node_path17.default.join(commonDir, "hooks") };
+}
+function isDir(p) {
+  try {
+    return import_node_fs14.default.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+function readOr(file) {
+  try {
+    return import_node_fs14.default.readFileSync(file, "utf8");
+  } catch {
+    return "";
+  }
+}
+function readHookFile(file, owned) {
+  let st;
+  try {
+    st = import_node_fs14.default.lstatSync(file);
+  } catch {
+    return null;
+  }
+  if (!st.isFile()) return { foreign: true };
+  const text = readOr(file);
+  if (!owned(text)) return { foreign: true, text };
+  return { text, version: VERSION_LINE.exec(text)?.[1] ?? null };
+}
+var ownsCopy = (text) => text.includes(SECRET_SCAN_MARKER);
+var ownsPreCommit = (text) => (text.split("\n")[1] ?? "").startsWith("# " + SECRET_SCAN_MARKER);
+var callsScan = (text) => text.includes(SECRET_SCAN_RUNNER) || text.includes(SECRET_SCAN_SCRIPT);
+var LOADER = [
+  'const fail = (e) => { process.stderr.write("secret scan: could not run: " + String((e && e.message) || e) + "\\n"); process.exit(2); };',
+  'process.on("uncaughtException", fail); process.on("unhandledRejection", fail);',
+  'import(require("node:url").pathToFileURL(process.argv[1]).href).catch(fail);'
+].join(" ");
+function shQuote(s) {
+  return "'" + s.replace(/'/g, "'\\''") + "'";
+}
+function scanCopyText(source, version) {
+  const nl = source.indexOf("\n");
+  const head = nl === -1 ? source : source.slice(0, nl);
+  const rest = nl === -1 ? "" : source.slice(nl + 1);
+  return head + "\n// " + SECRET_SCAN_MARKER + " version: " + version + " (copied by the Maestro install from the plugin; never edited by hand)\n" + rest;
+}
+function runnerText(version, node) {
+  return [
+    "#!/bin/sh",
+    "# " + SECRET_SCAN_MARKER + " version: " + version,
+    "# Maestro's secret scan runner, written by the Maestro install (the secret_scan setting in .claude/maestro.json).",
+    "# Node from PATH, else the node recorded at install time. Exit 0 passes the commit; anything else refuses it.",
+    "MAESTRO_NODE=" + shQuote(node),
+    'scan="$(dirname "$0")/' + SECRET_SCAN_SCRIPT + '"',
+    'node_bin="$(command -v node 2>/dev/null)"',
+    'if [ -z "$node_bin" ] && [ -n "$MAESTRO_NODE" ] && [ -x "$MAESTRO_NODE" ]; then node_bin="$MAESTRO_NODE"; fi',
+    'if [ -z "$node_bin" ]; then',
+    '  echo "secret scan: no node on PATH and no working recorded node (${MAESTRO_NODE:-none}), so the commit is refused. Put node on PATH, or run the Maestro update again to record one." >&2',
+    "  exit 1",
+    "fi",
+    '"$node_bin" -e ' + shQuote(LOADER) + ' "$scan" staged',
+    "status=$?",
+    'if [ "$status" -eq 0 ]; then exit 0; fi',
+    'if [ "$status" -ne 1 ]; then',
+    '  echo "secret scan: the scan could not run (exit $status), so the commit is refused. Check that node runs, then run the Maestro update again." >&2',
+    "fi",
+    "exit 1",
+    ""
+  ].join("\n");
+}
+function preCommitText(version) {
+  return [
+    "#!/bin/sh",
+    "# " + SECRET_SCAN_MARKER + " version: " + version,
+    "# Maestro's pre-commit hook: runs the secret scan. Written by the Maestro install, removed by the Maestro uninstall.",
+    'exec sh "$(dirname "$0")/' + SECRET_SCAN_RUNNER + '"',
+    ""
+  ].join("\n");
+}
+var USER_HOOK_LINE = 's="$(git rev-parse --git-common-dir)/hooks/' + SECRET_SCAN_RUNNER + `"; if [ -f "$s" ]; then sh "$s" || exit 1; else echo "secret scan: Maestro's scan is not installed in this clone; this commit is not scanned" >&2; fi`;
+function sameIgnoringNode(a, b) {
+  return a.replace(NODE_LINE, "MAESTRO_NODE=") === b.replace(NODE_LINE, "MAESTRO_NODE=");
+}
+function writeIfChanged(file, text, mode, same = (a) => a === text) {
+  const old = import_node_fs14.default.existsSync(file) ? readOr(file) : null;
+  if (old !== null && same(old)) {
+    try {
+      if ((import_node_fs14.default.statSync(file).mode & 511) !== mode) import_node_fs14.default.chmodSync(file, mode);
+    } catch {
+    }
+    return false;
+  }
+  const tmp = file + "." + process.pid + ".tmp";
+  import_node_fs14.default.writeFileSync(tmp, text, { mode, flag: "wx" });
+  try {
+    import_node_fs14.default.chmodSync(tmp, mode);
+    import_node_fs14.default.renameSync(tmp, file);
+  } catch (e) {
+    import_node_fs14.default.rmSync(tmp, { force: true });
+    throw e;
+  }
+  return true;
+}
+function configuredHooksPath(repo, run, env) {
+  const reads = [];
+  const worktreeConfig = import_node_path17.default.join(repo.gitDir, "config.worktree");
+  if (import_node_fs14.default.existsSync(worktreeConfig)) reads.push(["--file", worktreeConfig]);
+  reads.push(["--file", import_node_path17.default.join(repo.commonDir, "config")], ["--global"], ["--system"]);
+  for (const scope of reads) {
+    const r = run("git", ["config", "--includes", ...scope, "--get", "core.hooksPath"], { cwd: repo.root, env });
+    const value = r && r.status === 0 ? r.stdout.trim() : "";
+    if (value) return value;
+  }
+  return null;
+}
+function copyVersion(copy) {
+  if (copy.version) return copy.version;
+  try {
+    const v = JSON.parse(import_node_fs14.default.readFileSync(import_node_path17.default.join(copy.root, ".claude-plugin", "plugin.json"), "utf8")).version;
+    return typeof v === "string" ? v : null;
+  } catch {
+    return null;
+  }
+}
+function secretScanSetting(config) {
+  const v = config && typeof config === "object" ? config[SECRET_SCAN_KEY] : void 0;
+  return typeof v === "boolean" ? v : null;
+}
+function maestroFiles(hooks) {
+  const out = [];
+  const pre = readHookFile(import_node_path17.default.join(hooks, "pre-commit"), ownsPreCommit);
+  if (pre && !pre.foreign) out.push(import_node_path17.default.join(hooks, "pre-commit"));
+  for (const name of [SECRET_SCAN_RUNNER, SECRET_SCAN_SCRIPT]) {
+    const f = readHookFile(import_node_path17.default.join(hooks, name), ownsCopy);
+    if (f && !f.foreign) out.push(import_node_path17.default.join(hooks, name));
+  }
+  return out;
+}
+function removalCommand(files) {
+  return "rm -f " + files.map(shQuote).join(" ");
+}
+function applySecretScan(projectDir, opts) {
+  const env = opts.env ?? process.env;
+  const report = (state, lines2, more = {}) => ({
+    setting: opts.setting,
+    state,
+    lines: lines2,
+    findings: null,
+    hooksDir: null,
+    userHookLine: null,
+    ...more
+  });
+  if (opts.setting === null) return report("unset", []);
+  const repo = repoDirs(projectDir);
+  if (opts.setting === false) {
+    const files = repo ? maestroFiles(repo.hooks) : [];
+    if (files.length === 0) return report("off", [], { hooksDir: repo?.hooks ?? null });
+    return report(
+      "off-installed",
+      [
+        "secret scan: off in .claude/maestro.json, but Maestro's pre-commit secret scan is still installed for the whole repository (" + repo.hooks + "). To remove it, run: " + removalCommand(files)
+      ],
+      { hooksDir: repo.hooks }
+    );
+  }
+  if (isContainerWorker(env))
+    return report("skipped", [
+      "secret scan: skipped: not set up from a Docker worker's container; the install on the host sets it up."
+    ]);
+  if (!repo) return report("skipped", ["secret scan: skipped: " + projectDir + " is not in a git repository."]);
+  const copy = opts.copy ?? protectedPluginCopy(projectDir, { env });
+  if ("why" in copy)
+    return report(
+      "skipped",
+      ["secret scan: skipped: there is no protected Maestro plugin copy to take the scan from (" + copy.why + ")."],
+      { hooksDir: repo.hooks }
+    );
+  const source = copy.script(SECRET_SCAN_SCRIPT);
+  const version = copyVersion(copy);
+  if (!source || !version)
+    return report(
+      "skipped",
+      [
+        "secret scan: skipped: the installed Maestro plugin (" + copy.root + ") has no versioned secret scan; update the plugin, then run the Maestro update again."
+      ],
+      { hooksDir: repo.hooks }
+    );
+  const hooks = repo.hooks;
+  const scanFile = import_node_path17.default.join(hooks, SECRET_SCAN_SCRIPT);
+  const runnerFile = import_node_path17.default.join(hooks, SECRET_SCAN_RUNNER);
+  const preFile = import_node_path17.default.join(hooks, "pre-commit");
+  const scan = readHookFile(scanFile, ownsCopy);
+  const runner = readHookFile(runnerFile, ownsCopy);
+  for (const [file, own] of [
+    [scanFile, scan],
+    [runnerFile, runner]
+  ]) {
+    if (own?.foreign)
+      return report("skipped", ["secret scan: skipped: " + file + " is not Maestro's; it is left as it is."], {
+        hooksDir: hooks
+      });
+  }
+  const pre = readHookFile(preFile, ownsPreCommit);
+  for (const own of [scan, runner, pre]) {
+    if (own && !own.foreign && own.version && compareRuntimeVersions(own.version, version) === "newer")
+      return report(
+        "skipped",
+        [
+          "secret scan: kept the installed scan (version " + own.version + "), which is newer than this plugin's (" + version + ")."
+        ],
+        { hooksDir: hooks }
+      );
+  }
+  const hooksPath = configuredHooksPath(repo, opts.run, env);
+  const writeOwnHook = hooksPath === null && (pre === null || !pre.foreign);
+  let wrote = false;
+  try {
+    import_node_fs14.default.mkdirSync(hooks, { recursive: true });
+    const scanText = scanCopyText(import_node_fs14.default.readFileSync(source, "utf8"), version);
+    wrote = writeIfChanged(scanFile, scanText, 420) || wrote;
+    const runText = runnerText(version, opts.node);
+    wrote = writeIfChanged(runnerFile, runText, 493, (old) => sameIgnoringNode(old, runText)) || wrote;
+    if (writeOwnHook) wrote = writeIfChanged(preFile, preCommitText(version), 493) || wrote;
+  } catch (e) {
+    const code = e.code ?? "";
+    const why = /^(EACCES|EPERM|EROFS)$/.test(code) ? "is not writable" : "could not be written";
+    return report(
+      "skipped",
+      ["secret scan: skipped: " + hooks + " " + why + " (" + (code || String(e.message ?? e)) + ")."],
+      { hooksDir: hooks }
+    );
+  }
+  const lines = [];
+  const fresh = scan === null;
+  if (wrote)
+    lines.push(
+      "secret scan: " + (fresh ? "installed" : "refreshed") + " Maestro's pre-commit secret scan in " + hooks + " (version " + version + "), for the whole repository."
+    );
+  let userHookLine = null;
+  if (!writeOwnHook) {
+    const theirs = hooksPath !== null ? import_node_path17.default.join(import_node_path17.default.resolve(repo.root, hooksPath), "pre-commit") : preFile;
+    if (!callsScan(readOr(theirs))) {
+      userHookLine = USER_HOOK_LINE;
+      lines.push(
+        "secret scan: " + (hooksPath !== null ? "core.hooksPath is set (" + hooksPath + "), so git runs " + theirs : theirs + " is your own hook") + "; Maestro left it as it is. Add this line to it so commits are scanned: " + USER_HOOK_LINE
+      );
+    }
+  }
+  const findings = fresh ? firstScan(repo, scanFile, opts, env, lines) : null;
+  return report(fresh ? "installed" : wrote ? "refreshed" : "current", lines, {
+    findings,
+    hooksDir: hooks,
+    userHookLine
+  });
+}
+function firstScan(repo, scanFile, opts, env, lines) {
+  const node = opts.node || "node";
+  const gitEnv = installerGitEnv(env);
+  const head = opts.run("git", ["rev-parse", "--verify", "--quiet", "HEAD"], { cwd: repo.root, env: gitEnv });
+  if (head && head.status !== 0) {
+    lines.push("secret scan: no commit yet, so there were no committed files for the first scan.");
+    return [];
+  }
+  const r = opts.run(node, [scanFile, "tree"], { cwd: repo.root, env: gitEnv });
+  if (!r || r.status !== 0 && r.status !== 1) {
+    lines.push(
+      "secret scan: the first scan of the committed files could not run" + (r ? " (exit " + String(r.status) + ")" : "") + "; run it later with: node " + shQuote(scanFile) + " tree"
+    );
+    return null;
+  }
+  const findings = r.stderr.split("\n").map((l) => /^secret scan: (.+:\d+: \S+)$/.exec(l.trim())?.[1]).filter((l) => Boolean(l));
+  if (findings.length > 0) {
+    lines.push("secret scan: the first scan found " + findings.length + " possible secret(s) in committed files:");
+    for (const f of findings) lines.push("  " + f);
+  } else {
+    lines.push("secret scan: the first scan of the committed files found nothing.");
+  }
+  return findings;
+}
+function secretScanStatus(projectDir, opts) {
+  const env = opts.env ?? process.env;
+  const repo = repoDirs(projectDir);
+  if (!repo) return { state: "no-repo" };
+  const hooks = repo.hooks;
+  const scan = readHookFile(import_node_path17.default.join(hooks, SECRET_SCAN_SCRIPT), ownsCopy);
+  const runner = readHookFile(import_node_path17.default.join(hooks, SECRET_SCAN_RUNNER), ownsCopy);
+  const copy = opts.copy ?? protectedPluginCopy(projectDir, { env });
+  if ("why" in copy) {
+    const present = scan && !scan.foreign && runner && !runner.foreign;
+    return { state: present ? "present" : "absent", hooksDir: hooks, why: copy.why };
+  }
+  if (scan?.foreign || runner?.foreign) return { state: "foreign", hooksDir: hooks };
+  if (!scan || !runner) return { state: "missing", hooksDir: hooks };
+  const hooksPath = configuredHooksPath(repo, opts.run, env);
+  const preFile = hooksPath !== null ? import_node_path17.default.join(import_node_path17.default.resolve(repo.root, hooksPath), "pre-commit") : import_node_path17.default.join(hooks, "pre-commit");
+  const pre = readHookFile(preFile, ownsPreCommit);
+  const source = copy.script(SECRET_SCAN_SCRIPT);
+  const version = copyVersion(copy);
+  if (!source || !version) return { state: "missing", hooksDir: hooks };
+  const upToDate = scan.text === scanCopyText(readOr(source), version) && sameIgnoringNode(runner.text, runnerText(version, ""));
+  if (!pre) return { state: hooksPath !== null ? "not-called" : "missing", hooksDir: hooks };
+  if (pre.foreign) {
+    if (!callsScan(pre.text ?? "")) return { state: "not-called", hooksDir: hooks };
+    return { state: upToDate ? "current" : "outdated", hooksDir: hooks };
+  }
+  if (hooksPath !== null && !callsScan(pre.text)) return { state: "not-called", hooksDir: hooks };
+  return { state: upToDate && pre.text === preCommitText(version) ? "current" : "outdated", hooksDir: hooks };
+}
+function secretScanNotice(projectDir, config, env = process.env) {
+  if (secretScanSetting(config) !== true || isContainerWorker(env)) return null;
+  const repo = repoDirs(projectDir);
+  if (!repo) return null;
+  const scan = readHookFile(import_node_path17.default.join(repo.hooks, SECRET_SCAN_SCRIPT), ownsCopy);
+  if (scan && !scan.foreign) return null;
+  const copy = protectedPluginCopy(projectDir, { env });
+  if ("why" in copy)
+    return "secret scan: on in .claude/maestro.json, but this clone has no scan copy, and there is no protected Maestro plugin copy to install it from (" + copy.why + ").";
+  return "secret scan: on in .claude/maestro.json, but this clone has no scan copy; run /maestro-update to install it.";
+}
+function removeSecretScan(projectDir) {
+  const repo = repoDirs(projectDir);
+  if (!repo) return { removed: [], lines: [] };
+  const removed = [];
+  for (const file of maestroFiles(repo.hooks)) {
+    try {
+      import_node_fs14.default.rmSync(file, { force: true });
+      removed.push(file);
+    } catch {
+    }
+  }
+  const left = maestroFiles(repo.hooks);
+  const lines = [];
+  if (removed.length > 0)
+    lines.push(
+      "secret scan: removed Maestro's pre-commit secret scan for the whole repository (" + removed.map((f) => import_node_path17.default.basename(f)).join(", ") + " in " + repo.hooks + ")."
+    );
+  if (left.length > 0)
+    lines.push("secret scan: could not remove " + left.join(", ") + "; run: " + removalCommand(left));
+  return { removed, lines };
+}
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   EXCLUDED_IDS,
@@ -2477,8 +2868,14 @@ function oldFormWorktrees(worktrees) {
   PINNED_GIT_VAR,
   RETIRED_EXCLUDED,
   SCRATCH_OBJECTS,
+  SECRET_SCAN_KEY,
+  SECRET_SCAN_MARKER,
+  SECRET_SCAN_RUNNER,
+  SECRET_SCAN_SCRIPT,
+  USER_HOOK_LINE,
   USER_RUN_IDS,
   applyExcludedRun,
+  applySecretScan,
   checkoutHolding,
   darwinScratchParents,
   driverOverrides,
@@ -2491,6 +2888,7 @@ function oldFormWorktrees(worktrees) {
   hardenExcludedRun,
   hardenedGitEnvFor,
   hookDelivery,
+  installerGitEnv,
   isContainerWorker,
   isOursAbsoluteExcluded,
   isProtectedCopy,
@@ -2514,8 +2912,14 @@ function oldFormWorktrees(worktrees) {
   readSkillSources,
   readUserSettingsStates,
   registersMaestroHooks,
+  removalCommand,
   removeMaestroHooks,
+  removeSecretScan,
+  repoDirs,
   safeGitEnv,
+  secretScanNotice,
+  secretScanSetting,
+  secretScanStatus,
   seedSkillsFor,
   shellGitPlan,
   shellWord,

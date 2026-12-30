@@ -154,7 +154,12 @@ function landingVerdict(p, epics) {
       if (handed && handed.hint) messages.push(handed.hint);
     }
   }
-  return messages.length ? { deny: `Maestro landing gate: ${messages.join(" ")}` } : null;
+  if (!messages.length) return null;
+  // `427`: a refused Code Mode snippet names tools.Write, tools.Edit and the test-file route. An older lib
+  // bundle without the note adds nothing.
+  const note = typeof epics.landingRefusalNote === "function" ? epics.landingRefusalNote(p.tool_name) : "";
+  if (note) messages.push(note);
+  return { deny: `Maestro landing gate: ${messages.join(" ")}` };
 }
 
 // `235`: every manager scope, the epics and the task scopes; an older lib without task scopes lists epics only.

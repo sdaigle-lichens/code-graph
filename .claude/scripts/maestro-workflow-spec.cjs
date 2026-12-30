@@ -18,6 +18,8 @@
 //       config validation issues (config-validate.ts's `duplicateAgentTypes`, run over the
 //       resulting config on success) are reported in the JSON summary's `issues`, never used to
 //       block or repair a write; only `errors` do that, and only before anything is written.
+//       `issues` also names each pass route (a success route outside the steps chain) that an update
+//       removed because its spec left it out (kind "removed-pass-route").
 //
 //   node maestro-workflow-spec.cjs to-spec --name <workflow> [projectDir]
 //       Print the WorkflowSpec (JSON, one line) that would round-trip the named workflow as it
@@ -103,9 +105,19 @@ function readSpecFile(specFilePath) {
     const ok =
       Array.isArray(spec.conditions) &&
       spec.conditions.every(
-        (c) => c && typeof c.from === "string" && typeof c.to === "string" && typeof c.label === "string"
+        (c) =>
+          c &&
+          typeof c.from === "string" &&
+          typeof c.to === "string" &&
+          (c.label === undefined || typeof c.label === "string")
       );
-    if (!ok) die(`spec file "${specFilePath}"'s "conditions" must be an array of { from, to, label } strings`);
+    // Which entries need a label, and which `kind` is known, is applyWorkflowSpec's check.
+    if (!ok) {
+      die(
+        `spec file "${specFilePath}"'s "conditions" must be an array of { from, to, label } strings, ` +
+          `or { from, to, kind: "success" } for a pass route`
+      );
+    }
   }
   return spec;
 }

@@ -2215,10 +2215,11 @@ function secretFileDenyRules() {
   );
 }
 var GUARDRAILS_RULE_EXCLUDE = "**/.claude/rules/guardrails.md";
+var GUARDRAILS_WORKTREE_INSTALL_RULE_EXCLUDE = "**/.claude/rules/guardrails-worktree-install.md";
 function managedSettings() {
   return {
     sandbox: { enabled: false },
-    claudeMdExcludes: [GUARDRAILS_RULE_EXCLUDE],
+    claudeMdExcludes: [GUARDRAILS_RULE_EXCLUDE, GUARDRAILS_WORKTREE_INSTALL_RULE_EXCLUDE],
     permissions: { deny: secretFileDenyRules() }
   };
 }
@@ -3088,6 +3089,7 @@ function confirmFd(root, p, fd) {
     if (actual !== import_node_path23.default.join(rootReal(root), import_node_path23.default.relative(root, p))) throw new WorktreeLinkRefusal(p);
     return;
   }
+  if (import_node_fs22.default.lstatSync(root, { throwIfNoEntry: false })?.isSymbolicLink()) throw new WorktreeLinkRefusal(root);
   refuseLinkOnTheWay(root, p);
   const open = import_node_fs22.default.fstatSync(fd);
   const now = import_node_fs22.default.lstatSync(p);
@@ -3148,7 +3150,8 @@ function mkdirNoFollow(root, dir) {
   if (rel === "") return;
   let cur = root;
   for (const part of rel.split(import_node_path23.default.sep)) {
-    inFolder(root, cur, (at) => {
+    inFolder(root, cur, (at, recheck) => {
+      recheck();
       try {
         import_node_fs22.default.mkdirSync(at(part));
       } catch (err) {

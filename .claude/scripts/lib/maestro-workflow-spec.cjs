@@ -379,6 +379,65 @@ var succ = (from, to) => ({
   sourceHandle: "bottom",
   targetHandle: "top"
 });
+function tokenFor(wf, nodeId) {
+  const node = wf.nodes.find((n) => n.id === nodeId);
+  if (!node) return nodeId;
+  if (node.type === "human_review" || node.type === "manager_review") return node.id;
+  if (node.type === "skill") return `skill:${node.skill ?? node.id}`;
+  return node.instance ?? node.id;
+}
+function successChain(wf) {
+  const chain = [];
+  const seen = /* @__PURE__ */ new Set(["main-session"]);
+  let cur = "main-session";
+  for (; ; ) {
+    const next = wf.edges.find((e) => e.from === cur && e.kind === "success");
+    if (!next || seen.has(next.to)) return chain;
+    chain.push(next);
+    seen.add(next.to);
+    cur = next.to;
+  }
+}
+function stepId(token, wf) {
+  const parsed = parseStep(token);
+  if (parsed.type !== "skill") return parsed.id;
+  return wf?.nodes.find((n) => n.type === "skill" && (n.skill ?? n.id) === parsed.skill)?.id ?? parsed.id;
+}
+function appliedEnds(wf, e) {
+  return { from: stepId(tokenFor(wf, e.from), wf), to: stepId(tokenFor(wf, e.to), wf) };
+}
+function routeErrors(spec) {
+  const errors = [];
+  const chain = ["main-session", ...spec.steps.map((s) => parseStep(s).id)];
+  const nextOf = /* @__PURE__ */ new Map();
+  for (let i = 0; i < chain.length - 1; i++) nextOf.set(chain[i], chain[i + 1]);
+  for (const c of spec.conditions ?? []) {
+    const route = `Route "${c.from}" to "${c.to}"`;
+    const kind = c.kind;
+    if (kind !== void 0 && kind !== "success") {
+      errors.push(
+        `${route} has an unknown kind ${JSON.stringify(kind)}: use "success" for a pass route, or leave kind out for a condition route.`
+      );
+      continue;
+    }
+    if (c.kind !== "success") {
+      if (!c.label?.trim()) {
+        errors.push(`${route} is a condition route and needs a label (only a route of kind "success" can omit it).`);
+      }
+      continue;
+    }
+    const from = parseStep(c.from).id;
+    const next = nextOf.get(from);
+    if (next !== void 0) {
+      errors.push(
+        `${route} is a second success route: "${c.from}" already goes to "${next}" on success, and a step has one next step on success.`
+      );
+      continue;
+    }
+    nextOf.set(from, parseStep(c.to).id);
+  }
+  return errors;
+}
 function applyWorkflowSpec(cfg, spec, mode) {
   const existingWorkflow = cfg.workflows.find((w) => w.name === spec.name);
   const errors = [];
@@ -388,6 +447,7 @@ function applyWorkflowSpec(cfg, spec, mode) {
   if (mode === "update" && !existingWorkflow) {
     errors.push(`No workflow named "${spec.name}" exists to update. Use create mode, or check the name.`);
   }
+  errors.push(...routeErrors(spec));
   if (errors.length > 0) {
     return {
       config: cfg,
@@ -397,6 +457,7 @@ function applyWorkflowSpec(cfg, spec, mode) {
       errors
     };
   }
+  const idOf = (token) => stepId(token, existingWorkflow);
   const existingPositions = /* @__PURE__ */ new Map();
   if (existingWorkflow) {
     for (const n of existingWorkflow.nodes) if (n.position) existingPositions.set(n.id, n.position);
@@ -441,7 +502,7 @@ function applyWorkflowSpec(cfg, spec, mode) {
   const nodeById = /* @__PURE__ */ new Map();
   const placedBareAgents = /* @__PURE__ */ new Map();
   function buildNode(token, x, y) {
-    const parsed = parseStep(token);
+    const parsed = { ...parseStep(token), id: idOf(token) };
     if (parsed.unusableStep !== void 0) {
       errors.push(
         `Step "${token}": the step name "${parsed.unusableStep}" has no letters or digits, so it cannot name an agent.`
@@ -507,7 +568,7 @@ function applyWorkflowSpec(cfg, spec, mode) {
   let sideY = BASE_STEP;
   for (const c of spec.conditions ?? []) {
     for (const token of [c.from, c.to]) {
-      const id = parseStep(token).id;
+      const id = idOf(token);
       if (nodeById.has(id)) continue;
       const node = buildNode(token, SIDE_COLUMN_X, sideY);
       if (node) sideY += BASE_STEP + (node.type === "agent" ? skillCount(node.instance) : 0) * PER_SKILL_STEP;
@@ -522,20 +583,34 @@ function applyWorkflowSpec(cfg, spec, mode) {
       errors
     };
   }
-  const seq = ["main-session", ...spec.steps.map((s) => parseStep(s).id)];
+  const seq = ["main-session", ...spec.steps.map(idOf)];
   const edges = [];
   for (let i = 0; i < seq.length - 1; i++) edges.push(succ(seq[i], seq[i + 1]));
   const existingConditionSide = /* @__PURE__ */ new Map();
+  const existingSuccess = /* @__PURE__ */ new Map();
   if (existingWorkflow) {
     for (const e of existingWorkflow.edges) {
-      if (e.kind === "condition" && e.sourceHandle)
+      if (e.kind === "success") {
+        const ends = appliedEnds(existingWorkflow, e);
+        existingSuccess.set(`${ends.from}|${ends.to}`, e);
+      } else if (e.sourceHandle) {
         existingConditionSide.set(`${e.from}|${e.to}|${e.label ?? ""}`, e.sourceHandle);
+      }
     }
   }
   const side = sideTracker(nodes);
   for (const c of spec.conditions ?? []) {
-    const from = parseStep(c.from).id;
-    const to = parseStep(c.to).id;
+    const from = idOf(c.from);
+    const to = idOf(c.to);
+    if (c.kind === "success") {
+      const edge = succ(from, to);
+      const stored = existingSuccess.get(`${from}|${to}`);
+      if (stored?.sourceHandle) edge.sourceHandle = stored.sourceHandle;
+      if (stored?.targetHandle) edge.targetHandle = stored.targetHandle;
+      if (c.label) edge.label = c.label;
+      edges.push(edge);
+      continue;
+    }
     const computedSide = side(from, to);
     const sourceHandle = existingConditionSide.get(`${from}|${to}|${c.label}`) ?? computedSide;
     edges.push({ from, to, kind: "condition", label: c.label, sourceHandle, targetHandle: "top" });
@@ -548,28 +623,38 @@ function applyWorkflowSpec(cfg, spec, mode) {
     workflows
   };
   const issues = duplicateAgentTypes(config);
+  if (existingWorkflow) issues.push(...removedPassRoutes(existingWorkflow, workflow));
   return { config, workflow, createdInstances, issues, errors: [] };
 }
+function removedPassRoutes(before, after) {
+  const chain = new Set(successChain(before));
+  const issues = [];
+  for (const e of before.edges) {
+    if (e.kind !== "success" || chain.has(e)) continue;
+    const { from, to } = appliedEnds(before, e);
+    if (!after.nodes.some((n) => n.id === from) || !after.nodes.some((n) => n.id === to)) continue;
+    if (after.edges.some((a) => a.kind === "success" && a.from === from && a.to === to)) continue;
+    issues.push({
+      kind: "removed-pass-route",
+      workflow: after.name,
+      detail: `The update removed the pass route from "${tokenFor(before, e.from)}" to "${tokenFor(before, e.to)}" of workflow "${after.name}": the spec left it out. To keep it, add ${JSON.stringify({ from: tokenFor(before, e.from), to: tokenFor(before, e.to), kind: "success", label: e.label || void 0 })} to its conditions.`
+    });
+  }
+  return issues;
+}
 function workflowToSpec(wf, _instances) {
-  const nodeById = new Map(wf.nodes.map((n) => [n.id, n]));
-  function tokenFor(nodeId) {
-    const node = nodeById.get(nodeId);
-    if (!node) return nodeId;
-    if (node.type === "human_review" || node.type === "manager_review") return node.id;
-    if (node.type === "skill") return `skill:${node.skill ?? node.id}`;
-    return node.instance ?? node.id;
+  const chain = successChain(wf);
+  const onChain = new Set(chain);
+  const steps = chain.map((e) => tokenFor(wf, e.to));
+  const conditions = [];
+  for (const e of wf.edges) {
+    const ends = { from: tokenFor(wf, e.from), to: tokenFor(wf, e.to) };
+    if (e.kind === "success") {
+      if (!onChain.has(e)) conditions.push({ ...ends, kind: "success", ...e.label ? { label: e.label } : {} });
+    } else if (e.label) {
+      conditions.push({ ...ends, label: e.label });
+    }
   }
-  const steps = [];
-  const seen = /* @__PURE__ */ new Set(["main-session"]);
-  let cur = "main-session";
-  for (; ; ) {
-    const next = wf.edges.find((e) => e.from === cur && e.kind === "success");
-    if (!next || seen.has(next.to)) break;
-    steps.push(tokenFor(next.to));
-    seen.add(next.to);
-    cur = next.to;
-  }
-  const conditions = wf.edges.filter((e) => e.kind === "condition" && e.label).map((e) => ({ from: tokenFor(e.from), to: tokenFor(e.to), label: e.label }));
   return { name: wf.name, steps, conditions: conditions.length > 0 ? conditions : void 0 };
 }
 function deleteWorkflow(cfg, name) {

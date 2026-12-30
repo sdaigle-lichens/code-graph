@@ -266,6 +266,30 @@ function instructionsFor(projectDir, env = process.env, probe) {
  * already runs inside node.
  */
 function checkRuntime(projectDir, env = process.env) {
+  const result = checkRuntimeCore(projectDir, env);
+  if (result.action !== "install") {
+    const line = secretScanNoticeFor(projectDir, env);
+    if (line) result.secretScanNotice = line;
+  }
+  return result;
+}
+
+/**
+ * `432`: one line, never a block, when `secret_scan` is on in maestro.json but this clone has no copy of the scan
+ * in its git hooks folder (lib/maestro-skill-availability.cjs's secretScanNotice). Null in a Docker worker, outside
+ * git, when the lib is missing, and on any error.
+ */
+function secretScanNoticeFor(projectDir, env) {
+  try {
+    const config = readJsonSafe(path.join(projectDir, ".claude", "maestro.json"));
+    if (!config || config.secret_scan !== true) return null;
+    return require("./lib/maestro-skill-availability.cjs").secretScanNotice(projectDir, config, env);
+  } catch {
+    return null;
+  }
+}
+
+function checkRuntimeCore(projectDir, env = process.env) {
   const instructions = instructionsFor(projectDir, env);
   const answer = (value) => {
     const { action, ...rest } = value;
