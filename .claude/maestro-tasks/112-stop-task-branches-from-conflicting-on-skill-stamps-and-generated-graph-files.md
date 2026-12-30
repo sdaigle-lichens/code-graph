@@ -15,6 +15,12 @@ Measured on the maestro repository since 2026-12-08: of 303 merges, 57 conflicte
 
 Not in scope: the pause of the hook while another worktree has an unmerged branch (user decision 2026-12-30: keep it as it is; if skills on main are seen to fall too far behind, limit it to 24 hours), and any change to a consumer project.
 
+## Direction (manager review m021, round 1)
+
+- Stamps in a linked worktree: only a person's explicit flag overrides the rule. The update runner never supplies it by itself, so a hand-run `--finish-update` in a linked worktree leaves already stamped skills and the repo-level record for the main checkout and says so. A skill with no stamp yet still gets its initial one.
+- Every update run that starts self-stamps the covered concepts, a cleanup-only run included. Covered concepts alone still start no run.
+- Accepted as is: the ignore line is written also where `.ast.json` files are tracked, so a new concept's graph there stays out of git.
+
 ## Acceptance criteria
 
 - [ ] In a real linked worktree, stamping an already stamped concept skill, or the repo-level record, changes no file, exits 0 and prints one line naming the main checkout; an unstamped skill gets its initial stamp; the explicit flag stamps; the main checkout behaves as today
