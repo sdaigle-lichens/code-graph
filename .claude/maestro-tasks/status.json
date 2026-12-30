@@ -822,8 +822,9 @@
     }
   },
   "114-check-the-update-run-against-real-claude-output-and-close-the-test-gaps-left-by-task-113.md": {
-    "status": "ready",
+    "status": "done",
     "blockedBy": [],
-    "epic": "concept-skills-auto-update"
+    "epic": "concept-skills-auto-update",
+    "unmerged": true
   }
 }
