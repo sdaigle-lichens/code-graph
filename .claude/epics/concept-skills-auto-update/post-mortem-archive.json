@@ -1,0 +1,20 @@
+{
+  "items": [
+    {
+      "id": "p007",
+      "source": {
+        "kind": "worker",
+        "task": "112-stop-task-branches-from-conflicting-on-skill-stamps-and-generated-graph-files.md",
+        "session": "concept-skills-auto-update-112"
+      },
+      "at": "2026-12-30T17:07:11.968Z",
+      "description": "packages/code-graph/CLAUDE.md is stale after the task (behind count and selfStampable still say SKILL.md only): not in the ticket's touched surfaces, so no step updated it.",
+      "evidence": "maestro:scribe reply, doubt 1",
+      "topic": "package CLAUDE.md missed by task surfaces",
+      "priority": "low",
+      "status": "fix",
+      "decided_at": "2026-12-30T17:22:17.234Z",
+      "decision_note": "7742c13: packages/code-graph/CLAUDE.md now says sub-concept edits count for the behind count and the blind-stamp warning"
+    }
+  ]
+}
