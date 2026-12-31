@@ -562,7 +562,8 @@ function collectReportContext(cfg, projectDir, agentType, roleOf) {
         // Two kinds of failure, two outcomes: a code defect takes its condition route back to the
         // implementer; a problem only the user can fix stops the run for them.
         "\nIf only the user can fix what stops you (setup or environment: a port in use, missing credentials, a " +
-        "dependency you cannot install), end with `HANDOFF: blocked` and say exactly what they must do; never for a code defect.",
+        "dependency you cannot install), end with `HANDOFF: blocked` and say exactly what they must do; never for a code " +
+        "defect, and never for work simply left to do: finish it.",
       "required"
     );
   }

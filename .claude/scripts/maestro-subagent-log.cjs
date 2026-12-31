@@ -71,6 +71,7 @@ const {
   roleResolver,
   roleRoots,
   awaitLoadedSkills,
+  lastHandoffLabel,
 } = require("./lib/maestro-session.cjs");
 
 // How long to wait for the agent's hand-back to be flushed to its transcript. MAESTRO_HANDBACK_WAIT_MS
@@ -107,14 +108,13 @@ function offeredSkills(claudeDir, agentType, sessionStatePath) {
 //   HANDOFF: success
 //   `HANDOFF: success`
 //   **HANDOFF: tests_failed**
-// Takes the LAST occurrence so a model preamble doesn't shadow the terminal line.
+// Takes the LAST occurrence so a model preamble doesn't shadow the terminal line. Read through the
+// shared `lastHandoffLabel`, so quotes, trailing punctuation and (`453`) a payload note after the
+// label (`HANDOFF: success (payload: <path>)`) are dropped as everywhere else labels are read.
 function parseHandoff(msg) {
   if (!msg || typeof msg !== "string") return { status: "unknown", label: null };
-  const matches = [...msg.matchAll(/[`*]*HANDOFF:\s*([^\n`*]+)[`*]*/gi)];
-  if (matches.length === 0) return { status: "unknown", label: null };
-  const raw = matches[matches.length - 1][1].trim();
-  if (!raw) return { status: "unknown", label: null };
-  const label = raw;
+  const label = lastHandoffLabel(msg);
+  if (!label) return { status: "unknown", label: null };
   const status = label.toLowerCase() === "success" ? "success" : "condition";
   return { status, label };
 }

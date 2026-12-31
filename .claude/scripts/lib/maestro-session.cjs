@@ -4295,13 +4295,20 @@ var PATHS_ONLY_PAYLOAD = [
   '  "task_file": "<path of the active task file, .claude/maestro-tasks/NNN-*.md>",',
   `  "direction_brief": "<path of the manager review's direction brief, the round's review file>",`,
   `  "plan_review_notes": "<path of the task's plan-review notes, or null when it has none>",`,
-  '  "diff_range": "<base>..HEAD, the range the cold review reads (uncommitted work included when it ends at HEAD)"',
+  '  "diff_range": "<base>..HEAD, the range the cold review reads (uncommitted work included when it ends at HEAD)",',
+  '  "broken_tests": "<path of .claude/maestro-tasks/<active_task without .md>.broken-tests.md, which the orchestrator writes with only your brokenTests list and your test run (command, result, tree); null when you listed no broken test>"',
   "}",
   "```",
   "",
-  "Only these four paths. No summary of the change, no design notes, no areas of concern: the step reads the diff without the builder's account of it.",
+  "Only these paths. No summary of the change, no design notes, no areas of concern: the step reads the diff without the builder's account of it.",
   ""
 ].join("\n");
+var PREVIOUS_PATHS_ONLY_PAYLOADS = [
+  PATHS_ONLY_PAYLOAD.replace(/,\n {2}"broken_tests": [^\n]*/, "").replace(
+    "Only these paths.",
+    "Only these four paths."
+  )
+];
 function bare(name) {
   return name.slice(name.lastIndexOf(":") + 1);
 }
@@ -6031,8 +6038,10 @@ var HANDBACK_TOOLS = ["SubagentHandback", "SendMessage"];
 var HANDBACK_REFUSAL_MARKER = "[maestro-handback-gate]";
 var LABEL_EDGE_RE = /^[\s"'“”‘’]+|[\s"'“”‘’.,;:!]+$/g;
 var TRAILING_CLOSE_TAG_RE = /(?:\s*<\/[A-Za-z][\w.:-]*\s*>)+\s*$/;
+var PAYLOAD_NOTE_RE = /\s*\(\s*payload\s*:[^()]*\)$|\s*\(\s*payload(?:\s*:[^()]*)?$/i;
 function normalizeHandoffLabel(raw) {
-  return raw.replace(LABEL_EDGE_RE, "").replace(TRAILING_CLOSE_TAG_RE, "").replace(LABEL_EDGE_RE, "");
+  const bare3 = raw.replace(LABEL_EDGE_RE, "").replace(TRAILING_CLOSE_TAG_RE, "").replace(LABEL_EDGE_RE, "");
+  return bare3.replace(PAYLOAD_NOTE_RE, "").replace(LABEL_EDGE_RE, "");
 }
 function lastHandoffLabel(msg) {
   if (typeof msg !== "string") return null;
@@ -6238,6 +6247,7 @@ function resolvedEdgeLabel(label, routes, verdict) {
 }
 
 // src/core/handoff-check.ts
+var ASK_WHOM = "node .claude/scripts/maestro-task-status.cjs stop handoff-issues";
 var BLOCKED_LABEL = "blocked";
 var VERDICT_RE = /verdict["'*]*\s*[:=]\s*["'*]*\s*(SUCCESS|FAIL(?:URE|ED)?|PASS(?:ED)?)\b(?!\s*\|)/gi;
 function reportVerdict(msg) {
@@ -6280,7 +6290,7 @@ function checkRoute(msg, routes, workflow) {
       kind: "blocked",
       verdict: reportVerdict(msg),
       label,
-      message: "The subagent stopped on something only the user can fix (setup or environment), not a code defect. Stop: tell the user exactly what it says they must do. Once they confirm it is done, resume the same agent (SendMessage to its agent_id). Do not route to a fix loop and do not dispatch another agent."
+      message: "The subagent stopped on something only the user can fix (setup or environment), not a code defect. First check: if its reply names no setup or environment problem, only work left to do, it is not blocked: resume the same agent (SendMessage to its agent_id) with that remaining work and tell neither the user nor the manager to fix anything; when in doubt, treat it as blocked. Otherwise stop and ask whom `" + ASK_WHOM + "` names, saying exactly what the agent says must be done. Once it is done, resume the same agent (SendMessage to its agent_id). Do not route to a fix loop and do not dispatch another agent."
     };
   }
   if (res.kind === "near") {
@@ -6300,14 +6310,14 @@ function checkRoute(msg, routes, workflow) {
       verdict,
       label,
       candidates,
-      message: "The subagent ended HANDOFF: " + label + ', which is not the exact label of any condition edge in workflow "' + workflow + '" and fits more than one: ' + candidates.join("; ") + ". Stop: do not pick one yourself. Tell the user what the agent could not do and ask which edge applies (or switch workflow, dispatch an agent outside it, or stop). Do not dispatch another agent on your own."
+      message: "The subagent ended HANDOFF: " + label + ', which is not the exact label of any condition edge in workflow "' + workflow + '" and fits more than one: ' + candidates.join("; ") + ". Stop: do not pick one yourself. Stop and ask whom `" + ASK_WHOM + "` names: say what the agent could not do and ask which edge applies (or switch workflow, dispatch an agent outside it, or stop). Do not dispatch another agent on your own."
     };
   }
   return {
     kind: "unrouted",
     verdict,
     label,
-    message: "The subagent ended HANDOFF: " + label + ', which no condition edge in workflow "' + workflow + '" handles (its conditions: ' + (known.length ? known.join(", ") : "none") + "). Stop: tell the user what the agent could not do and let them choose (switch workflow, dispatch an agent outside it, or stop). Do not dispatch another agent on your own."
+    message: "The subagent ended HANDOFF: " + label + ', which no condition edge in workflow "' + workflow + '" handles (its conditions: ' + (known.length ? known.join(", ") : "none") + "). Stop and ask whom `" + ASK_WHOM + "` names: say what the agent could not do and let them choose (switch workflow, dispatch an agent outside it, or stop). Do not dispatch another agent on your own."
   };
 }
 function routedEdgeLabel(msg, routes) {
@@ -6374,7 +6384,7 @@ function handbackRefusalReason(issue, routes, workflow, toolName, agentType = ""
   const ends = !routes.some((r) => r.label.toLowerCase() === "success");
   const what = issue.kind === "missing" ? "your report has no `HANDOFF: <label>` line" : issue.kind === "contradiction" ? "your report's verdict is FAIL but it ends `HANDOFF: success`" : issue.candidates && issue.candidates.length ? `you wrote \`HANDOFF: ${issue.label}\`, which fits more than one route of this step in workflow "${workflow}" (${issue.candidates.join("; ")})` : `you wrote \`HANDOFF: ${issue.label}\`, which no route of this step in workflow "${workflow}" accepts`;
   const labels = acceptedLabels(routes, workflow, agentType).map(
-    (l) => l === BLOCKED_LABEL ? `- \`HANDOFF: ${l}\` (only when you cannot go on without the user: a setup or environment problem)` : l.toLowerCase() === "success" ? `- \`HANDOFF: ${l}\` (the work is done${ends ? "; this step ends the workflow's path" : ""})` : `- \`HANDOFF: ${l}\``
+    (l) => l === BLOCKED_LABEL ? `- \`HANDOFF: ${l}\` (only when you cannot go on without the user: a setup or environment problem; work simply left to do is never blocked: finish it)` : l.toLowerCase() === "success" ? `- \`HANDOFF: ${l}\` (the work is done${ends ? "; this step ends the workflow's path" : ""})` : `- \`HANDOFF: ${l}\``
   );
   const fix = issue.kind === "contradiction" ? " A FAIL verdict ends with the condition label for that defect; if the verdict itself is wrong, correct the verdict instead." : issue.kind === "unrouted" && isChannelPathLabel(issue.label) ? ` \`${issue.label}\` is a channel file path, not a label: your payload file stays where you wrote it, and the HANDOFF line names a route.` : "";
   return `${HANDBACK_REFUSAL_MARKER} Your hand-back was NOT delivered: ${what}.${fix}
@@ -6932,6 +6942,9 @@ function advanceOffPlan(plan, input, nowIso) {
   const none = { kind: "advanced", plan, marked: null, reset: null, offPlan: null };
   if (route.kind === "success") {
     const t2 = lastStepIndex(plan, input.successTarget ?? null);
+    if (t2 === -1 && input.successTarget?.startsWith("@")) {
+      return { ...none, plan: withOffPlanTarget(plan, input.successTarget, nowIso), offPlan: input.successTarget };
+    }
     if (t2 === -1 || pivot === -1 || t2 <= pivot || !isOpen(plan.steps[t2])) return none;
     return { ...none, plan: { ...plan, route_target: t2, updated_at: nowIso } };
   }
@@ -10233,7 +10246,7 @@ function settleHandback(i) {
         kind: "unrouted",
         verdict: null,
         label,
-        message: wf ? `"HANDOFF: ${label}" names no edge of @${bareAgentName(i.agentType)} in workflow "${wf.name}": decide the route with the user.` : `No workflow is recorded for this session, so "HANDOFF: ${label}" cannot be routed: record it with maestro-set-session-workflow.cjs, or decide with the user.`
+        message: wf ? `"HANDOFF: ${label}" names no edge of @${bareAgentName(i.agentType)} in workflow "${wf.name}": stop and ask whom ${stopCommand("handoff-issues")} names to decide the route.` : `No workflow is recorded for this session, so "HANDOFF: ${label}" cannot be routed: record it with maestro-set-session-workflow.cjs, or stop and ask whom ${stopCommand("handoff-issues")} names.`
       };
       note = `@${bareAgentName(i.agentType)}: not routed (${issue.kind}).`;
     } else {
@@ -10253,7 +10266,7 @@ function settleHandback(i) {
       } else if (res.kind === "advanced") {
         next.plan = res.plan;
         const routed = typeof res.plan.route_target === "number" && res.plan.route_target !== base.route_target ? res.plan.steps[res.plan.route_target]?.label : null;
-        note = res.reset ? `loop-back to ${res.reset} (round ${(res.plan.loopbacks ?? 0) + 1}).` : res.offPlan ? `edge "${route.kind === "edge" ? route.edge : ""}" leads to ${res.offPlan}, which is not on the plan.` : res.marked ? `${res.marked} done.` : routed ? `@${bareAgentName(i.agentType)} routes to ${routed}.` : "";
+        note = res.reset ? `loop-back to ${res.reset} (round ${(res.plan.loopbacks ?? 0) + 1}).` : res.offPlan ? `${route.kind === "edge" ? `edge "${route.edge}"` : "success"} leads to ${res.offPlan}, which is not on the plan.` : res.marked ? `${res.marked} done.` : routed ? `@${bareAgentName(i.agentType)} routes to ${routed}.` : "";
       }
     }
   } else note = `@${bareAgentName(i.agentType)}: handoff problem (${issue.kind}).`;
@@ -10264,7 +10277,10 @@ function settleHandback(i) {
     next.pending_interim = rest;
   }
   if (Array.isArray(next.handoff_issues)) {
-    next.handoff_issues = next.handoff_issues.filter((x) => !(x.kind === "missing" && x.agent_id === i.agentId));
+    const clean = !issue || issue.kind === "near_miss";
+    next.handoff_issues = next.handoff_issues.filter(
+      (x) => !(x.agent_id === i.agentId && (x.kind === "missing" || clean && x.kind === "unrouted"))
+    );
   }
   if (issue)
     next.handoff_issues = appendHandoffIssue(next.handoff_issues, issueRecord(issue, i.agentType, i.agentId, i.nowIso));
@@ -10329,7 +10345,7 @@ function nextAction(i) {
   if (issues.length) {
     const first = issues[0];
     return {
-      line: `ASK: ${issues.length} handoff problem(s), first @${bareAgentName(first.agent)} ${first.kind}: ${first.message} Route deliberately or ask the user, then run handoff-issues to clear them (how to handle each: ${stopCommand("handoff-issues")}).`,
+      line: `ASK: ${issues.length} handoff problem(s), first @${bareAgentName(first.agent)} ${first.kind}: ${first.message} Route deliberately, or stop and ask whom ${stopCommand("handoff-issues")} names (it says how to handle each), then run handoff-issues to clear them.`,
       state
     };
   }

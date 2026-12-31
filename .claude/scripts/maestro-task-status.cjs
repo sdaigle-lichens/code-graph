@@ -4915,7 +4915,7 @@ function handoffIssuesCommand(final = false) {
           : i.kind === "near_miss"
             ? `routed ${i.label} -> ${i.edge}`
             : i.kind === "blocked"
-              ? "BLOCKED on the user (setup or environment)"
+              ? "BLOCKED on the user (setup or environment; work simply left to do is not blocked: resume the same agent with it)"
               : "verdict FAIL but HANDOFF: success";
   const lines = issues.map(
     (i) => `  - ${i.agent}: ${what(i)}` + `${i.verdict ? ` (verdict ${i.verdict})` : ""}. ${i.message}`
