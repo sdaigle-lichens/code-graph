@@ -10,12 +10,12 @@
     {
       "name": "task-115",
       "task": ".claude/maestro-tasks/115-keep-the-terminal-s-herdr-variables-out-of-the-unattended-skills-update.md",
-      "pane": "w3:p8",
       "added_at": "2026-12-31T13:25:36.324Z",
       "runtime": "docker",
       "manager_approval": true,
       "approvals_in_manager": true,
-      "code_mode": true
+      "code_mode": true,
+      "finished_at": "2026-12-31T13:59:45.785Z"
     }
   ],
   "log": [
