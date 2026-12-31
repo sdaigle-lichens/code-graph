@@ -609,6 +609,18 @@ export function onPath(name: string, env: NodeJS.ProcessEnv = process.env): bool
   return false;
 }
 
+/** Variables of the terminal multiplexer herdr; it links a pane to a Claude session through them. */
+const HERDR_ENV_PREFIX = "HERDR_";
+
+/**
+ * A copy of `env` without any variable whose name starts with `HERDR_` (prefix match, no list of names).
+ * Unattended sessions must not inherit them: herdr links the terminal's pane to the session that reports
+ * these variables, and an update session hijacked the manager's pane link. `env` itself is not modified.
+ */
+export function withoutHerdrEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith(HERDR_ENV_PREFIX)));
+}
+
 /** The default spawner: the runner (`refresh-skills --run-update`) as a detached process the hook never waits on. */
 export function spawnDetachedRunner(launch: UpdateLaunch): void {
   const args = [
@@ -626,7 +638,7 @@ export function spawnDetachedRunner(launch: UpdateLaunch): void {
     cwd: launch.root,
     detached: true,
     stdio: "ignore",
-    env: { ...process.env, [UNATTENDED_ENV]: "1", [UNATTENDED_ROOT_ENV]: launch.root },
+    env: { ...withoutHerdrEnv(process.env), [UNATTENDED_ENV]: "1", [UNATTENDED_ROOT_ENV]: launch.root },
   });
   child.on("error", () => {}); // the runner records its own failure; a spawn error must not reach the hook
   child.unref();
