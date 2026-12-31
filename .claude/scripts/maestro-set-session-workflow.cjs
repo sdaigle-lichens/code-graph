@@ -44,6 +44,8 @@ const {
   planForWorkflow,
   renderPlan,
   highestLaneRound,
+  readSessionStrict,
+  writeSessionChange,
 } = require("./lib/maestro-session.cjs");
 
 // Parse args: the first non-flag positional is the workflow name; `--task <f>`
@@ -109,7 +111,9 @@ try {
   // Reported plainly rather than thrown: exit 0 so the orchestrator carries on, and say why the
   // workflow was not recorded, so a subagent later missing its injected skills has a stated cause
   // rather than looking like the hook failing.
-  const sess = ensureSessionPaths(claudeDir);
+  // `451`: Step 2 is the live session's own explicit act, so it makes the folder even for a session the app's sweep
+  // deleted (a hook firing late never does, `ensureSessionPaths`).
+  const sess = ensureSessionPaths(claudeDir, undefined, undefined, { revive: true });
   if (!sess) {
     process.stdout.write(
       `Maestro session: resolved workflow "${resolvedName}", but no Claude Code session id is ` +
@@ -119,12 +123,10 @@ try {
   }
   const sessionPath = sess.state;
 
-  let session = {};
-  try {
-    session = JSON.parse(fs.readFileSync(sessionPath, "utf8"));
-  } catch {
-    // Start fresh
-  }
+  // `451`: a missing file starts fresh; one that is there but does not parse stops here, non-zero, with nothing
+  // written (`SessionStateUnreadableError`, reported by the catch below): its workflow, task and plan can't be
+  // trusted, and replacing it would lose them.
+  const session = readSessionStrict(sessionPath) || {};
 
   // Preserve every existing key (generated_instances, active_task from a prior
   // call, etc.) and only override what this invocation sets.
@@ -177,9 +179,8 @@ try {
   // Likewise an owner-run marker (`081`): a workflow step must never be treated as an owner run.
   const { state: closed } = closeOwnerRuns(meetingClosed, projectDir, priorScope);
 
-  const tmp = sessionPath + ".tmp";
-  fs.writeFileSync(tmp, JSON.stringify(closed, null, 2));
-  fs.renameSync(tmp, sessionPath);
+  // `451`: only what this call changed, onto a fresh read under the session's lock (a unique temp name each write).
+  writeSessionChange(sessionPath, session, closed);
 
   // `147`: a switch to another task leaves the previous scope's lanes behind — retire them now
   // (never a scope another live session still owns), not at the 14-day age-out.

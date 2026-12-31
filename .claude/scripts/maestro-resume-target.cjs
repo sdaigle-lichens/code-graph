@@ -50,7 +50,7 @@ const {
   readJson,
   readLogLines,
   readSession,
-  writeSession,
+  writeSessionChange,
   ensureSessionRunId,
   resolveSessionPaths,
   resumeTarget,
@@ -104,6 +104,8 @@ try {
       try {
         const runId = ensureSessionRunId(sess.state);
         let state = readSession(sess.state);
+        // `451`: only what this run changes from `before` is written, onto a fresh read under the session's lock.
+        const before = JSON.parse(JSON.stringify(state));
         let changed = false;
         // `144`: this session's own channel scope — another session's lane is never delivered.
         const scope = channelScopeOf(projectDir, resolveSessionId());
@@ -185,7 +187,7 @@ try {
             changed = true;
           }
         }
-        if (changed) writeSession(sess.state, state);
+        if (changed) writeSessionChange(sess.state, before, state);
       } catch {
         // Keep whatever was gathered; the id line is what matters most.
       }

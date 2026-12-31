@@ -53,7 +53,8 @@ const {
   clearInterimStop,
   noteDispatch,
   runProfile,
-  writeSession,
+  updateSessionState,
+  writeSessionChange,
   ownerRunFor,
   ownerRunLeftovers,
   readLogLines,
@@ -144,6 +145,7 @@ function parseHandoff(msg) {
   // `session_id` (a subagent's payload carries the MAIN session's id, so one workflow run is one
   // directory), else CLAUDE_CODE_SESSION_ID, else nothing — and nothing means a silent no-op,
   // because a `run_id` minted into a shared file is exactly the cross-session bleed `064` removes.
+  // `451`: null for a session the app's sweep deleted: a late hook writes nothing and the folder stays gone.
   const sess = ensureSessionPaths(claudeDir, p);
   if (!sess) process.exit(0);
   // `144`: this session's channel scope. Stamping, the payload check, resume retirement and gap
@@ -172,29 +174,34 @@ function parseHandoff(msg) {
       // `275`: a resume starts a new run, so the hand-back gate may refuse this agent once again.
       if (agentId) {
         try {
-          const st = readSession(sess.state);
-          if (st.handback_refusals && st.handback_refusals[agentId]) {
+          // `451`: on a fresh read under the session's lock; an unreadable file is left as it is (throws, caught).
+          updateSessionState(sess.state, (st) => {
+            if (!st.handback_refusals || !st.handback_refusals[agentId]) return null;
             const rest = clearHandbackRefusal(st.handback_refusals, agentId);
             const next = { ...st };
             if (rest) next.handback_refusals = rest;
             else delete next.handback_refusals;
-            writeSession(sess.state, next);
-          }
+            return next;
+          });
         } catch {
           // Best-effort: the mark is also keyed by the run's start, which a resume changes.
         }
       }
       if (agentType && !inMeeting && !inOwnerRun) {
         try {
-          const st = readSession(sess.state);
-          if (st.pending_interim && Object.keys(st.pending_interim).length > 0) {
+          const seen = readSession(sess.state);
+          if (seen.pending_interim && Object.keys(seen.pending_interim).length > 0) {
             const workflowAgent = !!offeredSkills(claudeDir, agentType, sess.state);
-            writeSession(sess.state, {
-              ...st,
-              pending_interim: workflowAgent
-                ? noteDispatch(st.pending_interim, agentId)
-                : clearInterimStop(st.pending_interim, agentId),
-            });
+            updateSessionState(sess.state, (st) =>
+              st.pending_interim && Object.keys(st.pending_interim).length > 0
+                ? {
+                    ...st,
+                    pending_interim: workflowAgent
+                      ? noteDispatch(st.pending_interim, agentId)
+                      : clearInterimStop(st.pending_interim, agentId),
+                  }
+                : null
+            );
           }
         } catch {
           // Best-effort.
@@ -350,7 +357,8 @@ function parseHandoff(msg) {
               const before = readSession(sess.state);
               if (!before[field] || !before[field][agentId]) continue;
               const { session: after, retired } = retireResumeDeliveries(cwd, scope, before, agentId, agentType, field);
-              writeSession(sess.state, after);
+              // `451`: the lane moves ran outside the lock; only this run's change is written onto a fresh read.
+              writeSessionChange(sess.state, before, after);
               const receiver = bareAgentName(agentType);
               for (const e of retired) {
                 appendSessionLog(
@@ -497,23 +505,21 @@ function parseHandoff(msg) {
         // is a judged one, which settles whatever interim stop preceded it.
         if (agentId && !settledRun) {
           try {
-            const st = readSession(sess.state);
-            if (interim) {
-              writeSession(sess.state, {
-                ...st,
-                pending_interim: recordInterimStop(st.pending_interim, {
-                  ts: new Date().toISOString(),
-                  agent: agentType,
-                  agent_id: agentId,
-                  transcript_path: p.agent_transcript_path,
-                  run_since: runSince,
-                  cwd,
-                  scope,
-                }),
-              });
-            } else if (st.pending_interim && st.pending_interim[agentId]) {
-              writeSession(sess.state, { ...st, pending_interim: clearInterimStop(st.pending_interim, agentId) });
-            }
+            const stop = {
+              ts: new Date().toISOString(),
+              agent: agentType,
+              agent_id: agentId,
+              transcript_path: p.agent_transcript_path,
+              run_since: runSince,
+              cwd,
+              scope,
+            };
+            updateSessionState(sess.state, (st) => {
+              if (interim) return { ...st, pending_interim: recordInterimStop(st.pending_interim, stop) };
+              if (st.pending_interim && st.pending_interim[agentId])
+                return { ...st, pending_interim: clearInterimStop(st.pending_interim, agentId) };
+              return null;
+            });
           } catch {
             // Best-effort — the log entry above still carries `interim: true`.
           }
@@ -521,9 +527,7 @@ function parseHandoff(msg) {
 
         if (issue && !settledRun) {
           try {
-            const session = readSession(sess.state);
-            // The stop hook can fire twice for one resumed run: appendHandoffIssue lists an issue once.
-            const pending = appendHandoffIssue(session.handoff_issues, {
+            const entry = {
               ts: new Date().toISOString(),
               agent: agentType,
               agent_id: agentId,
@@ -534,8 +538,12 @@ function parseHandoff(msg) {
               ...(issue.files ? { files: issue.files } : {}),
               ...(issue.edge ? { edge: issue.edge } : {}),
               ...(issue.candidates ? { candidates: issue.candidates } : {}),
-            });
-            writeSession(sess.state, { ...session, handoff_issues: pending });
+            };
+            // The stop hook can fire twice for one resumed run: appendHandoffIssue lists an issue once.
+            updateSessionState(sess.state, (session) => ({
+              ...session,
+              handoff_issues: appendHandoffIssue(session.handoff_issues, entry),
+            }));
           } catch {
             // Best-effort — the log entry above still carries the issue.
           }

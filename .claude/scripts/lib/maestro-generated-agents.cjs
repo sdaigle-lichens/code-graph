@@ -57,9 +57,9 @@ __export(maestro_generated_agents_exports, {
 module.exports = __toCommonJS(maestro_generated_agents_exports);
 
 // src/core/generated-agents.ts
-var import_node_fs16 = __toESM(require("node:fs"), 1);
-var import_node_os = __toESM(require("node:os"), 1);
-var import_node_path17 = __toESM(require("node:path"), 1);
+var import_node_fs18 = __toESM(require("node:fs"), 1);
+var import_node_os2 = __toESM(require("node:os"), 1);
+var import_node_path19 = __toESM(require("node:path"), 1);
 
 // ../../packages/claude-fs/src/config/directories.ts
 var import_node_path = __toESM(require("node:path"), 1);
@@ -462,28 +462,43 @@ function pluginSourcesFor(plugins, projectRoot) {
 }
 
 // src/core/handoff-payload.ts
-var import_node_fs15 = __toESM(require("node:fs"), 1);
-var import_node_path16 = __toESM(require("node:path"), 1);
+var import_node_fs17 = __toESM(require("node:fs"), 1);
+var import_node_path18 = __toESM(require("node:path"), 1);
 
 // src/core/handoff-channels.ts
-var import_node_fs14 = __toESM(require("node:fs"), 1);
+var import_node_fs16 = __toESM(require("node:fs"), 1);
+var import_node_path17 = __toESM(require("node:path"), 1);
+
+// src/core/session-state.ts
+var import_node_fs12 = __toESM(require("node:fs"), 1);
 var import_node_path15 = __toESM(require("node:path"), 1);
 
-// src/core/session-runtime.ts
-var import_node_fs13 = __toESM(require("node:fs"), 1);
-
-// src/core/config.ts
+// src/core/dir-lock.ts
 var import_node_fs10 = __toESM(require("node:fs"), 1);
+var import_node_os = __toESM(require("node:os"), 1);
 var import_node_path13 = __toESM(require("node:path"), 1);
-
-// src/core/session-usage.ts
-var import_node_fs11 = __toESM(require("node:fs"), 1);
-var TAIL_CHUNK_BYTES = 64 * 1024;
-var MAX_TAIL_BYTES = 4 * 1024 * 1024;
+var DIR_LOCK_UNJUDGED_MS = 10 * 6e4;
+var NOFOLLOW = import_node_fs10.default.constants.O_NOFOLLOW ?? 0;
 
 // src/core/session-paths.ts
-var import_node_fs12 = __toESM(require("node:fs"), 1);
+var import_node_fs11 = __toESM(require("node:fs"), 1);
 var import_node_path14 = __toESM(require("node:path"), 1);
+var SESSION_STATE_NAME = "session.json";
+
+// src/core/session-state.ts
+var SESSION_STATE_LOCK_NAME = `${SESSION_STATE_NAME}.lock`;
+
+// src/core/session-runtime.ts
+var import_node_fs15 = __toESM(require("node:fs"), 1);
+
+// src/core/config.ts
+var import_node_fs13 = __toESM(require("node:fs"), 1);
+var import_node_path16 = __toESM(require("node:path"), 1);
+
+// src/core/session-usage.ts
+var import_node_fs14 = __toESM(require("node:fs"), 1);
+var TAIL_CHUNK_BYTES = 64 * 1024;
+var MAX_TAIL_BYTES = 4 * 1024 * 1024;
 
 // src/core/handoff-channels.ts
 var CHANNEL_AGE_CAP_MS = 14 * 24 * 60 * 60 * 1e3;
@@ -737,7 +752,7 @@ function listGeneratedAgents(cfg, projectRoot) {
       base: baseOfGenerated(name) ?? name,
       step: inst.step,
       payload: stepPayloadOf(inst),
-      fileExists: !!projectRoot && isPlainName(name) && import_node_fs16.default.existsSync(import_node_path17.default.join(projectRoot, ".claude", "agents", `${name}.md`))
+      fileExists: !!projectRoot && isPlainName(name) && import_node_fs18.default.existsSync(import_node_path19.default.join(projectRoot, ".claude", "agents", `${name}.md`))
     });
   }
   return out;
@@ -759,12 +774,12 @@ function handoffRel(sender, receiver) {
 function isPlainName(name) {
   return !!name && !/[\\/]/.test(name) && !name.startsWith(".");
 }
-var GENERATED_ROOTS = [import_node_path17.default.join(".claude", "agents"), import_node_path17.default.join(".claude", "handoffs")];
+var GENERATED_ROOTS = [import_node_path19.default.join(".claude", "agents"), import_node_path19.default.join(".claude", "handoffs")];
 function confinedPath(projectRoot, rel) {
-  const target = import_node_path17.default.resolve(projectRoot, rel);
+  const target = import_node_path19.default.resolve(projectRoot, rel);
   return GENERATED_ROOTS.some((root) => {
-    const inside = import_node_path17.default.relative(import_node_path17.default.resolve(projectRoot, root), target);
-    return !!inside && !inside.startsWith("..") && !import_node_path17.default.isAbsolute(inside);
+    const inside = import_node_path19.default.relative(import_node_path19.default.resolve(projectRoot, root), target);
+    return !!inside && !inside.startsWith("..") && !import_node_path19.default.isAbsolute(inside);
   });
 }
 function descriptionOf(contents) {
@@ -901,11 +916,11 @@ function planGeneratedAgents(cfg, sources) {
   return plan;
 }
 function agentFileExistsIn(projectRoot) {
-  return (agentName) => !!projectRoot && isPlainName(agentName) && import_node_fs16.default.existsSync(import_node_path17.default.join(projectRoot, ".claude", "agents", `${agentName}.md`));
+  return (agentName) => !!projectRoot && isPlainName(agentName) && import_node_fs18.default.existsSync(import_node_path19.default.join(projectRoot, ".claude", "agents", `${agentName}.md`));
 }
 function readOrNull(file) {
   try {
-    return import_node_fs16.default.readFileSync(file, "utf8");
+    return import_node_fs18.default.readFileSync(file, "utf8");
   } catch {
     return null;
   }
@@ -931,7 +946,7 @@ async function readGeneratedSources(projectRoot, cfg, opts = {}) {
     } else {
       let version = null;
       const bundledDir = bundled()?.agentsDir;
-      if (ref.source === "maestro" && bundledDir && import_node_path17.default.resolve(ref.file).startsWith(import_node_path17.default.resolve(bundledDir))) {
+      if (ref.source === "maestro" && bundledDir && import_node_path19.default.resolve(ref.file).startsWith(import_node_path19.default.resolve(bundledDir))) {
         version = bundled()?.version ?? null;
       } else {
         if (pluginVersions === null) {
@@ -948,25 +963,25 @@ async function readGeneratedSources(projectRoot, cfg, opts = {}) {
   }
   let handoffSenders = [];
   try {
-    handoffSenders = import_node_fs16.default.readdirSync(import_node_path17.default.join(projectRoot, ".claude", "handoffs"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+    handoffSenders = import_node_fs18.default.readdirSync(import_node_path19.default.join(projectRoot, ".claude", "handoffs"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
   } catch {
     handoffSenders = [];
   }
   return {
     base: (name) => bases.get(name) ?? null,
-    agentFile: (name) => isPlainName(name) ? readOrNull(import_node_path17.default.join(projectRoot, ".claude", "agents", `${name}.md`)) : null,
+    agentFile: (name) => isPlainName(name) ? readOrNull(import_node_path19.default.join(projectRoot, ".claude", "agents", `${name}.md`)) : null,
     records,
-    handoffFile: (rel) => readOrNull(import_node_path17.default.join(projectRoot, rel)),
+    handoffFile: (rel) => readOrNull(import_node_path19.default.join(projectRoot, rel)),
     handoffSenders
   };
 }
 function linkedOnPath(root, rel) {
   let cur = root;
   for (const part of rel.split(/[\\/]+/).filter(Boolean)) {
-    cur = import_node_path17.default.join(cur, part);
+    cur = import_node_path19.default.join(cur, part);
     let st;
     try {
-      st = import_node_fs16.default.lstatSync(cur);
+      st = import_node_fs18.default.lstatSync(cur);
     } catch {
       return null;
     }
@@ -980,7 +995,7 @@ async function syncGeneratedAgents(projectRoot, opts = {}) {
   let cfg = opts.config ?? null;
   if (!cfg) {
     try {
-      cfg = JSON.parse(import_node_fs16.default.readFileSync(import_node_path17.default.join(projectRoot, ".claude", "maestro.json"), "utf8"));
+      cfg = JSON.parse(import_node_fs18.default.readFileSync(import_node_path19.default.join(projectRoot, ".claude", "maestro.json"), "utf8"));
     } catch {
       return empty;
     }
@@ -994,23 +1009,23 @@ async function syncGeneratedAgents(projectRoot, opts = {}) {
       plan.problems.push(`${w.path} is outside .claude/agents and .claude/handoffs: it was not written.`);
       continue;
     }
-    const file = import_node_path17.default.join(projectRoot, w.path);
+    const file = import_node_path19.default.join(projectRoot, w.path);
     const link = linkedOnPath(projectRoot, w.path);
     if (link) {
       plan.problems.push(`${link} is a link; ${w.path} was not written.`);
       continue;
     }
-    import_node_fs16.default.mkdirSync(import_node_path17.default.dirname(file), { recursive: true });
-    import_node_fs16.default.writeFileSync(file, w.content, "utf8");
+    import_node_fs18.default.mkdirSync(import_node_path19.default.dirname(file), { recursive: true });
+    import_node_fs18.default.writeFileSync(file, w.content, "utf8");
   }
   for (const rel of plan.removals) {
     if (!confinedPath(projectRoot, rel)) {
       plan.problems.push(`${rel} is outside .claude/agents and .claude/handoffs: it was not removed.`);
       continue;
     }
-    if (linkedOnPath(projectRoot, import_node_path17.default.dirname(rel))) continue;
+    if (linkedOnPath(projectRoot, import_node_path19.default.dirname(rel))) continue;
     try {
-      import_node_fs16.default.unlinkSync(import_node_path17.default.join(projectRoot, rel));
+      import_node_fs18.default.unlinkSync(import_node_path19.default.join(projectRoot, rel));
     } catch {
     }
   }
@@ -1021,13 +1036,13 @@ async function syncGeneratedAgents(projectRoot, opts = {}) {
   Object.assign(next, plan.records);
   if (JSON.stringify(next) !== JSON.stringify(sources.records)) {
     const file = agentForksPath(projectRoot);
-    const link = linkedOnPath(projectRoot, import_node_path17.default.relative(projectRoot, file));
+    const link = linkedOnPath(projectRoot, import_node_path19.default.relative(projectRoot, file));
     if (link) {
       plan.problems.push(`${link} is a link; the generated agents' records were not written.`);
       return plan;
     }
-    import_node_fs16.default.mkdirSync(import_node_path17.default.dirname(file), { recursive: true });
-    import_node_fs16.default.writeFileSync(file, JSON.stringify(next, null, 2) + "\n", "utf8");
+    import_node_fs18.default.mkdirSync(import_node_path19.default.dirname(file), { recursive: true });
+    import_node_fs18.default.writeFileSync(file, JSON.stringify(next, null, 2) + "\n", "utf8");
   }
   return plan;
 }
@@ -1037,12 +1052,12 @@ function agentStepDenial(projectRoot, toolInput) {
   let cfg = null;
   let cfgUnreadable = false;
   try {
-    cfg = JSON.parse(import_node_fs16.default.readFileSync(import_node_path17.default.join(projectRoot, ".claude", "maestro.json"), "utf8"));
+    cfg = JSON.parse(import_node_fs18.default.readFileSync(import_node_path19.default.join(projectRoot, ".claude", "maestro.json"), "utf8"));
   } catch (e) {
     cfg = null;
     cfgUnreadable = e?.code !== "ENOENT";
   }
-  if (import_node_fs16.default.existsSync(import_node_path17.default.join(projectRoot, ".claude", "agents", `${type}.md`))) return null;
+  if (import_node_fs18.default.existsSync(import_node_path19.default.join(projectRoot, ".claude", "agents", `${type}.md`))) return null;
   const inst = (cfg?.workflow_instances ?? []).find((i) => isStepInstance(i) && bare2(i.agent) === type);
   let step = inst?.step ?? null;
   if (!step) {
@@ -1051,7 +1066,7 @@ function agentStepDenial(projectRoot, toolInput) {
   }
   if (!step) {
     if (!cfgUnreadable || !type.includes("--")) return null;
-    if (import_node_fs16.default.existsSync(import_node_path17.default.join(import_node_os.default.homedir(), ".claude", "agents", `${type}.md`))) return null;
+    if (import_node_fs18.default.existsSync(import_node_path19.default.join(import_node_os2.default.homedir(), ".claude", "agents", `${type}.md`))) return null;
     return `Maestro: .claude/maestro.json could not be read, and "${type}" looks like a named step's generated agent with no file in this checkout. Fix maestro.json, then save the workflow in the Maestro app or run /maestro-update.`;
   }
   return `Maestro: "${type}" is the generated agent for the "${step}" step and this checkout has no file for it. Save the workflow in the Maestro app or run /maestro-update, commit, then start a new session.`;

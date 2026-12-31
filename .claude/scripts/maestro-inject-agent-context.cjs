@@ -92,7 +92,7 @@ const {
   readJson,
   resolveWorkflowName,
   readSession,
-  writeSession,
+  updateSessionState,
   ensureSessionRunId,
   appendSessionLog,
   resolveSearchList,
@@ -254,15 +254,16 @@ function collect(cfg, sessionPath, agentType, roleOf) {
   // set (e.g. `active_task`, from maestro-set-session-workflow.cjs) must survive this write, or a
   // channel file stamped earlier in the SAME run stops matching what this hook mints next.
   try {
-    const generated = session.generated_instances || [];
-    for (const name of matchedInstances) if (!generated.includes(name)) generated.push(name);
     // `064`: `sessionPath` is null when no session id resolved. Nothing to write back then — the
     // injection itself still happens in full, which is this hook's existing safe direction.
     if (!sessionPath) throw new Error("no session");
-    writeSession(sessionPath, {
-      ...session,
-      workflow: activeWorkflowName || resolveWorkflowName(cfg),
-      generated_instances: generated,
+    const workflowName = activeWorkflowName || resolveWorkflowName(cfg);
+    // `451`: merged into a fresh read under the session's lock; an unreadable file is left as it is (throws, caught).
+    updateSessionState(sessionPath, (fresh, existed) => {
+      const base = existed ? fresh : { ...session };
+      const generated = Array.isArray(base.generated_instances) ? [...base.generated_instances] : [];
+      for (const name of matchedInstances) if (!generated.includes(name)) generated.push(name);
+      return { ...base, workflow: workflowName, generated_instances: generated };
     });
   } catch {
     // Don't fail the hook on session write errors.
@@ -370,6 +371,7 @@ function collectReportContext(cfg, projectDir, agentType, roleOf) {
   // much rather than too little, the same stance `hasCompletedRun` already takes on an unreadable
   // log. Everything downstream takes `sess && sess.<file>` and tolerates the null.
   const claudeDir = path.join(projectDir, ".claude");
+  // `451`: null for a session the app's sweep deleted: the hook still injects, writes no state, and never remakes it.
   const sess = ensureSessionPaths(claudeDir, payload);
   // `144`: this session's channel scope — `task-<NNN>` once Step 2 recorded the claimed task, else
   // `session-<id8>`. Every lane read, retire and payload path below is in this scope only.
@@ -380,7 +382,7 @@ function collectReportContext(cfg, projectDir, agentType, roleOf) {
   const add = (id, text, tier, extra) => parts.push({ id, text, tier, ...(extra || {}) });
   // Side effects that depend on whether a part stayed inline (retire, log, record): run after `fitContext`.
   const afterFit = [];
-  const updateSessionState = (p, fn) => writeSession(p, fn(readSession(p)));
+  // `451`: `updateSessionState` (core) applies each change below to a fresh read under the session's lock.
 
   // `074`, `426`: this session works in a git worktree (every run has its own). Said first and
   // on resumed runs too — a subagent that edits the main checkout instead would defeat the worktree.

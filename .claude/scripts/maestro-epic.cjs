@@ -76,6 +76,9 @@
 //       `284`: before it removes a clean worktree it runs the project's `landing.worktree_teardown`, read from the
 //       local default branch's committed maestro.json. A failure is a note. In a worker container it runs nothing,
 //       keeps the worktree and prints the host commands.
+//       `330`, `447`: when it cannot remove the worktree or branch (the sandbox), it names the sandbox-exempt form
+//       (`--project <main>` before the subcommand, `exemptFinish`), `! `-prefixed when the user has to run it.
+//       For a host worker whose launch record says Docker, which that form refuses, it prints `! git` lines instead.
 //   node maestro-epic.cjs of <NNN-task.md>
 //       Prints the slug of the epic the task belongs to, or nothing (exit 0) when it belongs to none.
 //       `303`: exits 1 with one stderr line naming the tracker when status.json is missing or cannot be
@@ -264,6 +267,7 @@ const {
   trustedTeardownCommand,
   teardownConfigRef,
   afterFailedRemoval,
+  teardownRanNote,
   commitStopRefusal,
   cleanFinishedScopes,
   gapReportNotice,
@@ -412,13 +416,22 @@ function need(value, usage) {
 // is lost; what stays is named with the command that removes it. Returns the text to print.
 // `284`: `branch -d` with a `.git/config` that is locked or cannot be written still deletes the ref and exits 0 (git only
 // warns about the leftover config section), so that case needs nothing here.
-function removeTaskCheckout(task, exempt = null) {
+// `330`, `447`: `exempt` is the sandbox-exempt command (`exemptFinishCommand`), named instead of raw git commands when
+// there is one. `runtime` is the worker's recorded one: a host worker's message also says that the teardown ran.
+// `mismatch` is why the exempt form refuses this worker for good (`hostLaunchDisagreement`): the git commands are then
+// printed as `! ` lines for the user, only for what is left to remove.
+function removeTaskCheckout(task, runtime, exempt = null, mismatch = null) {
   const num = (/^(\d+)-/.exec(path.basename(task)) || [])[1];
   if (!num) return "";
   const branch = `task-${num}`;
   const main = path.resolve(projectDir);
   const git = (args) => gitRunner(main, args);
   const quote = (v) => `'${String(v).replace(/'/g, "'\\''")}'`;
+  const userLines = (what, ...commands) =>
+    `${what} The sandbox-exempt finish-worker refuses this worker: ${mismatch}. For the user to run (git only, no --force):\n` +
+    commands.map((c) => `  ! git -C ${quote(main)} ${c}\n`).join("");
+  const removeLine = (wt) => `worktree remove ${quote(wt)}`;
+  const deleteLine = `branch -d ${branch}`;
   if (!git(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).ok) {
     // no branch: a worktree left on a detached head is not ours to guess at
     return "";
@@ -448,21 +461,35 @@ function removeTaskCheckout(task, exempt = null) {
     // `339`: under the sandbox git's worktree folders are read-only, and `git worktree remove` deletes the worktree's
     // files before it fails on its entry there, leaving a half-removed folder. When that entry cannot be written,
     // removal is never started: the worktree stays intact and the line that removes it is named.
+    const ran = runtime === "host" ? teardownRanNote(teardown) : "";
     const blocked = worktreeEntryUnwritable(wt);
+    if (blocked && mismatch)
+      return userLines(
+        `${text}Maestro epic: did not start removing worktree ${wt}: ${blocked}; ${ran}it is left intact.`,
+        removeLine(wt),
+        deleteLine
+      );
     if (blocked)
       return exempt
-        ? `${text}Maestro epic: did not start removing worktree ${wt}: ${blocked}; it is left intact. Remove it and its branch with the sandbox-exempt finish-worker (git only, no --force):\n  ${exempt}\n`
+        ? `${text}Maestro epic: did not start removing worktree ${wt}: ${blocked}; ${ran}it is left intact. Remove it and its branch with the sandbox-exempt finish-worker (git only, no --force):\n  ${exempt}\n`
         : `${text}Maestro epic: did not start removing worktree ${wt}: ${blocked}; it is left intact. To remove it yourself: git -C ${quote(main)} worktree remove ${quote(wt)}\n` +
             `  ${afterFailedRemoval(main, branch, teardown)}\n`;
     const rm = git(["worktree", "remove", wt]);
+    if (!rm.ok && mismatch)
+      return userLines(
+        `${text}Maestro epic: could not remove worktree ${wt} (it has changes or the sandbox blocked it)${ran ? `; ${ran.replace(/; $/, "")}` : ""}.`,
+        removeLine(wt),
+        deleteLine
+      );
     if (!rm.ok)
       return exempt
-        ? `${text}Maestro epic: could not remove worktree ${wt} (it has changes or the sandbox blocked it); remove it and its branch with the sandbox-exempt finish-worker (git only, no --force):\n  ${exempt}\n`
+        ? `${text}Maestro epic: could not remove worktree ${wt} (it has changes or the sandbox blocked it); ${ran}remove it and its branch with the sandbox-exempt finish-worker (git only, no --force):\n  ${exempt}\n`
         : `${text}Maestro epic: could not remove worktree ${wt} (it has changes or the sandbox blocked it); to remove it yourself: git -C ${quote(main)} worktree remove ${quote(wt)}\n` +
             `  ${afterFailedRemoval(main, branch, teardown)}\n`;
     text += `Maestro epic: removed worktree ${wt}\n`;
   }
   const del = git(["branch", "-d", branch]);
+  if (!del.ok && mismatch) return userLines(`${text}Maestro epic: kept branch ${branch}.`, deleteLine);
   text += del.ok
     ? `Maestro epic: deleted branch ${branch}\n`
     : exempt
@@ -490,7 +517,7 @@ function worktreeEntryUnwritable(wt) {
   return null;
 }
 
-// `330`: the pinned, sandbox-exempt `finish-worker` command for a Docker worker (`! `-prefixed when the exclusion is
+// `330`: the pinned, sandbox-exempt `finish-worker` command (`! `-prefixed when the exclusion is
 // not in effect, so the user runs it), or null when it cannot be printed.
 function exemptFinishCommand(slug, name) {
   const quote = (v) => `'${String(v).replace(/'/g, "'\\''")}'`;
@@ -505,12 +532,13 @@ function exemptFinishCommand(slug, name) {
   }
 }
 
-// `330`: the pinned `finish-worker` (a sandbox exclusion, so it runs unsandboxed): removes a merged Docker worker's
+// `330`: the pinned `finish-worker` (a sandbox exclusion, so it runs unsandboxed): removes a merged worker's
 // task worktree (`git worktree remove`, no --force) and deletes its branch (`git branch -d`), nothing else. It
 // runs no worktree teardown, no compose call and no other project command, and changes no epic record: every one
-// of those reads files a sandboxed session can write. It refuses a worker the epic does not record, a host worker,
-// a task not recorded as merged, a branch not merged into main's HEAD, and a worktree that is not the task's own
-// verified one. `331`: a worktree whose folder is already gone and that git lists prunable at exactly the task's
+// of those reads files a sandboxed session can write. It refuses a worker the epic does not record or records with
+// no runtime, a runtime the launch record contradicts, a host worker not recorded as finished or whose task has
+// another unfinished worker (`447`), a task not recorded as merged, a branch not merged into main's HEAD, and a
+// worktree that is not the task's own verified one. `331`: a worktree whose folder is already gone and that git lists prunable at exactly the task's
 // expected path has its stale entry pruned (`git worktree prune`) instead, then the branch is deleted the same way.
 // `339`: a folder there holding only OS junk counts as gone (`staleTaskWorktree`); its junk files are deleted first.
 // Returns the exit code.
@@ -1041,11 +1069,14 @@ try {
       );
       // `287`: a Docker worker's compose services go with their volumes, whatever becomes of its worktree.
       if (recorded.runtime === "docker") process.stdout.write(removeWorkerServicesOf(name));
-      // `330`: a Docker worker's leftover worktree and branch name the sandbox-exempt form, never raw git.
-      if (task)
-        process.stdout.write(
-          removeTaskCheckout(task, recorded.runtime === "docker" ? exemptFinishCommand(slug, name) : null)
-        );
+      // `330`, `447`: a leftover worktree and branch name the sandbox-exempt form, never raw git. A worker recorded
+      // with no runtime (before `181`) keeps the raw git lines: the exempt form refuses it. So does a host worker whose launch record says Docker:
+      // the exempt form is not named and the user gets `! git` lines.
+      if (task) {
+        const mismatch = recorded.runtime === "host" ? epics.hostLaunchDisagreement(projectDir, name, task) : null;
+        const exempt = recorded.runtime && !mismatch ? exemptFinishCommand(slug, name) : null;
+        process.stdout.write(removeTaskCheckout(task, recorded.runtime, exempt, mismatch));
+      }
       process.stdout.write(commitEpicState(slug, name));
       process.stdout.write(cleanTaskChannels(task));
       break;

@@ -32,7 +32,7 @@ const {
   readStdin,
   readJson,
   readSession,
-  writeSession,
+  writeSessionChange,
   readLogLines,
   resolveSessionPaths,
   resolveSessionId,
@@ -51,7 +51,6 @@ const {
   dispatchedAgentType,
   settleHandback,
   nextAction,
-  mergeSettledWrite,
 } = require("./lib/maestro-session.cjs");
 
 // The agent's own transcript: <dir>/<session>.jsonl -> <dir>/<session>/subagents/agent-<id>.jsonl.
@@ -165,9 +164,9 @@ function readText(file) {
       readGlobal: readGlobalHandoff,
     });
     // Re-read just before writing: the stop hook may have written this file meanwhile, for this agent or
-    // another (two parallel agents). Only what this hook changed is applied onto that fresh read.
-    if (settledAny)
-      writeSession(sess.state, mergeSettledWrite(readSession(sess.state), before, act.state, settledAgents));
+    // another (two parallel agents). Only what this hook changed is applied onto that fresh read, under the
+    // session's lock (`451`); an unreadable file is left as it is (throws, caught below: fail open).
+    if (settledAny) writeSessionChange(sess.state, before, act.state, settledAgents);
     const context = `${notes.length ? `Maestro: ${notes.join(" ")}\n` : ""}${act.line}`;
     process.stdout.write(
       JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: context } }) + "\n"

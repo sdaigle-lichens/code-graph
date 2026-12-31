@@ -93,21 +93,23 @@ function emitDeny(reason) {
     if (!verdict.refuse) process.exit(0);
 
     const runSince = lib.runStartedAt(lib.readLogLines(sess.log), agentId);
-    // Re-read just before the write, so a mark another hook wrote meanwhile is not lost.
-    const fresh = lib.readSession(sess.state);
-    if (!lib.mayRefuseAgain(fresh.handback_refusals, agentId, runSince, verdict.issue.label)) process.exit(0);
-    lib.writeSession(sess.state, {
-      ...fresh,
-      handback_refusals: lib.addHandbackRefusal(fresh.handback_refusals, {
-        ts: new Date().toISOString(),
-        agent: agentType,
-        agent_id: agentId,
-        run_since: runSince,
-        ...(typeof p.tool_use_id === "string" && p.tool_use_id ? { tool_use_id: p.tool_use_id } : {}),
-        label: verdict.issue.label,
-        kind: verdict.issue.kind,
-      }),
-    });
+    // `451`: decided and marked on a fresh read under the session's lock, so a mark another hook wrote meanwhile is
+    // neither lost nor refused past. An unreadable file or a busy lock throws: no mark, no refusal (fail open).
+    const refusal = {
+      ts: new Date().toISOString(),
+      agent: agentType,
+      agent_id: agentId,
+      run_since: runSince,
+      ...(typeof p.tool_use_id === "string" && p.tool_use_id ? { tool_use_id: p.tool_use_id } : {}),
+      label: verdict.issue.label,
+      kind: verdict.issue.kind,
+    };
+    const marked = lib.updateSessionState(sess.state, (fresh) =>
+      lib.mayRefuseAgain(fresh.handback_refusals, agentId, runSince, verdict.issue.label)
+        ? { ...fresh, handback_refusals: lib.addHandbackRefusal(fresh.handback_refusals, refusal) }
+        : null
+    );
+    if (!marked.written) process.exit(0);
     // Refuse only once the mark is written: a mark that cannot be written must never refuse twice.
     emitDeny(verdict.reason);
   } catch {

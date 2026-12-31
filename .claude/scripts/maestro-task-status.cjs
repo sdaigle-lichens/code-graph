@@ -332,7 +332,12 @@ const {
   removeNoFollow,
   unlinkNoFollow,
   readDirNoFollow,
-  writeAtomicNoFollow,
+  readSessionStrict,
+  isSessionStateUnreadable,
+  updateSessionState,
+  writeSessionChange,
+  withSessionStateLock,
+  SESSION_STATE_LOCK_NAME,
   ensureIgnoredFolderNoFollow,
   withLinkAdvice,
   WorktreeLinkRefusal,
@@ -566,9 +571,11 @@ function activeTaskFromSession() {
     // session id ⇒ null ⇒ the same "needs a filename" answer an absent `active_task` already gave.
     const sess = resolveSessionPaths(path.join(projectDir, ".claude"));
     if (!sess) return null;
-    const session = JSON.parse(fs.readFileSync(sess.state, "utf8"));
+    // `451`: a file that is there but does not parse is never read as "no active task": it stops the command.
+    const session = readSessionStrict(sess.state);
     if (session && typeof session.active_task === "string") return session.active_task;
-  } catch {
+  } catch (err) {
+    if (isSessionStateUnreadable(err)) throw err;
     // fall through: a session that was stopped and resumed has had its state directory removed
     // by SessionEnd, but the task's claim file (keyed by the same session id) survives it.
   }
@@ -1902,15 +1909,12 @@ function bindStartedInWorktree(command) {
 // `294`: set the `worktree` block in a session.json that has none, keeping every other key. An unreadable
 // (not missing) file is left alone rather than replaced. `429`: read and written no-follow below `root` (the
 // worktree): a link at the file or a folder above it throws a link refusal, never read or written through.
+// `451`: under the session's lock, against a fresh read (`updateSessionState`); the session folder must exist.
 function recordWorktreeBlock(root, stateFile, worktree) {
-  let state = {};
-  const text = readFileNoFollow(root, stateFile);
-  if (text !== null) {
-    state = JSON.parse(text);
-    if (!state || typeof state !== "object" || Array.isArray(state)) return;
-  }
-  if (state.worktree) return;
-  writeAtomicNoFollow(root, stateFile, `${JSON.stringify({ ...state, worktree }, null, 2)}\n`);
+  updateSessionState(stateFile, (state) => (state.worktree ? null : { ...state, worktree }), {
+    root,
+    redirect: false,
+  });
 }
 
 // The instructions printed whenever a session starts working in a worktree it was just given.
@@ -1966,13 +1970,28 @@ function bindSessionToWorktree({ sessionId, branch, wtPath, pointerTask, freefor
     // copied or main's session folder is cleared, so a refusal leaves main's state and pointer as they were.
     ensureIgnoredFolderNoFollow(projectDir, path.join(claudeDir, "maestro_sessions"));
     ensureIgnoredFolderNoFollow(wtPath, path.join(wtClaudeDir, "maestro_sessions"));
-    // `204`: the pointer file stays in main; a copy in the worktree would point the worktree at itself.
-    const skipped = copyStateTreeNoFollow(fromRoot, fromDir, wtPath, wtSessionDir, new Set([SESSION_WORKTREE_NAME]));
-    const stateFile = path.join(wtSessionDir, "session.json");
-    const state = readStateNoFollow(wtPath, stateFile);
-    state.worktree = { path: wtPath, branch, main_root: projectDir };
-    writeFileNoFollow(wtPath, stateFile, `${JSON.stringify(state, null, 2)}\n`);
-    writePointer({ mainSessionDir, wtPath, branch, pointerTask, freeform });
+    const move = () => {
+      // `204`: the pointer file stays in main; a copy in the worktree would point the worktree at itself. `451`: the
+      // source's lock is not state either.
+      const skipped = copyStateTreeNoFollow(
+        fromRoot,
+        fromDir,
+        wtPath,
+        wtSessionDir,
+        new Set([SESSION_WORKTREE_NAME, SESSION_STATE_LOCK_NAME])
+      );
+      const stateFile = path.join(wtSessionDir, "session.json");
+      const state = readStateNoFollow(wtPath, stateFile);
+      state.worktree = { path: wtPath, branch, main_root: projectDir };
+      writeFileNoFollow(wtPath, stateFile, `${JSON.stringify(state, null, 2)}\n`);
+      writePointer({ mainSessionDir, wtPath, branch, pointerTask, freeform });
+      return skipped;
+    };
+    // `451`: the copy, the worktree block and the pointer happen under the source folder's session lock, so no write
+    // lands in the source after it was copied: a writer waiting on the lock re-resolves the state file through the
+    // new pointer once it gets the lock (`updateSessionState`), and writes the worktree's copy. Nothing in `move`
+    // runs git, scans a log or waits on a prompt.
+    const skipped = fs.existsSync(fromDir) ? withSessionStateLock(fromDir, fromRoot, move) : move();
     return { skipped, fromDir };
   } catch (err) {
     if (!isLinkRefusal(err)) throw err;
@@ -1981,8 +2000,10 @@ function bindSessionToWorktree({ sessionId, branch, wtPath, pointerTask, freefor
 }
 
 // `429`: clear main's session folder and leave only the pointer there, no-follow with the main checkout as root.
+// `451`: the pointer is written first and the folder is never removed whole, so a writer that resolved main's state
+// file before the move finds the pointer (and the lock it may be waiting on) rather than a missing folder. The
+// session lock, held by the move, stays; its holder removes it.
 function writePointer({ mainSessionDir, wtPath, branch, pointerTask, freeform }) {
-  removeNoFollow(projectDir, mainSessionDir);
   mkdirNoFollow(projectDir, mainSessionDir);
   const pointer = {
     path: wtPath,
@@ -1992,11 +2013,17 @@ function writePointer({ mainSessionDir, wtPath, branch, pointerTask, freeform })
     created_at: new Date().toISOString(),
   };
   if (freeform) pointer.freeform = true;
+  // A planted link at the pointer's name is unlinked first, never written through (`429`).
+  removeNoFollow(projectDir, path.join(mainSessionDir, SESSION_WORKTREE_NAME));
   writeFileNoFollow(
     projectDir,
     path.join(mainSessionDir, SESSION_WORKTREE_NAME),
     `${JSON.stringify(pointer, null, 2)}\n`
   );
+  for (const entry of readDirNoFollow(projectDir, mainSessionDir) || []) {
+    if (entry.name === SESSION_WORKTREE_NAME || entry.name === SESSION_STATE_LOCK_NAME) continue;
+    removeNoFollow(projectDir, path.join(mainSessionDir, entry.name));
+  }
 }
 
 // `429`: what `worktree` and `freeform-check` print when the session's state could not be moved: the worktree stays,
@@ -2342,7 +2369,8 @@ const SANDBOX_DENIAL =
 // (.claude/scripts/lib/*.cjs) is never resolved by hand-merging the bundle text. Two tasks that both
 // rebuilt the same lib always collide there. The fix is mechanical: resolve the TypeScript source
 // conflicts first, then `pnpm refresh:runtime` rebuilds the plugin libs and copies each over its mirror.
-function generatedLibResolution(conflicts) {
+// `452`: the command names the task's own worktree, and who is asked has the same three cases as every refresh text.
+function generatedLibResolution(conflicts, worktree) {
   const generated = conflicts.every((f) => {
     const m = /^(plugins\/maestro|\.claude)\/scripts\/lib\/([^/]+\.cjs)$/.exec(f);
     return m && m[2] !== "maestro-tasks.cjs";
@@ -2352,7 +2380,7 @@ function generatedLibResolution(conflicts) {
   return (
     "Every conflicting file is a generated plugin lib or its tracked mirror, so do NOT edit the bundle text. Resolve like this in the worktree:\n" +
     "  1. resolve any conflict in apps/maestro/src/core/** first (none listed here means the sources merged cleanly);\n" +
-    "  2. run `pnpm refresh:runtime` (rebuilds the libs and copies each over its .claude/scripts/lib/ mirror; a sandboxed agent hands the user `! pnpm refresh:runtime`);\n" +
+    `  2. run \`pnpm --dir ${worktree || "<worktree>"} refresh:runtime\` for that worktree (rebuilds the libs and copies each over its .claude/scripts/lib/ mirror). A session that cannot run it (a sandboxed or containerized one) asks for exactly that command, run on the host with \`!\`: a worker whose questions go to its manager files it as a question to the manager; any other worker in an epic with a manager reports it to the manager first; with no epic or no reachable manager, ask the user;\n` +
     "  3. `git add` those files, run `pnpm --filter maestro exec vitest run test/core/parity.test.ts`, commit, then ask for the merge again.\n"
   );
 }
@@ -2789,7 +2817,7 @@ function mergeWorktreeTask(arg) {
                 ? `To resolve: in ${wtPath} run \`git merge ${base.out}\`, fix those files, commit, then ask for the merge again.`
                 : `To resolve: switch to ${branch}, run \`git rebase ${base.out}\` (or \`git merge ${base.out}\`), fix those files, commit, switch back, then ask for the merge again.`) +
               ` Do NOT resolve them for the user without asking.\n` +
-              (generatedLibResolution(conflicts) || "")) +
+              (generatedLibResolution(conflicts, wtPath) || "")) +
           stuck +
           left +
           leftover
@@ -4432,7 +4460,7 @@ function restoreSessionsFrom(wtPath) {
       if (!entry.isDirectory()) continue;
       const to = path.join(dest, entry.name);
       try {
-        skipped.push(...copyStateTreeNoFollow(wtPath, from, projectDir, to));
+        skipped.push(...copyStateTreeNoFollow(wtPath, from, projectDir, to, new Set([SESSION_STATE_LOCK_NAME])));
         const stateFile = path.join(to, "session.json");
         const state = readStateNoFollow(projectDir, stateFile);
         if (state.worktree && path.resolve(String(state.worktree.path)) === path.resolve(wtPath)) {
@@ -4487,18 +4515,22 @@ function sessionStateFile() {
   return sess ? sess.state : null;
 }
 
+// `451`: {} only when the file is missing. A file that is there but does not parse throws
+// `SessionStateUnreadableError` (its message names the file and says nothing in it can be trusted), which ends the
+// command non-zero through the top-level catch before anything is written.
 function readSessionState(file) {
-  try {
-    return JSON.parse(fs.readFileSync(file, "utf8")) || {};
-  } catch {
-    return {};
-  }
+  return readSessionStrict(file) || {};
 }
 
-function writeSessionState(file, state) {
-  const tmp = file + ".tmp";
-  fs.writeFileSync(tmp, JSON.stringify(state, null, 2));
-  fs.renameSync(tmp, file);
+// `451`: only what changed from `before` (the state as this command read it) to `after` is written, onto a fresh
+// read under the session's lock, so a change another command made meanwhile is kept (`writeSessionChange`).
+function writeSessionState(file, before, after) {
+  writeSessionChange(file, before, after);
+}
+
+// A deep copy of a state read, kept as the `before` of `writeSessionState`.
+function stateCopy(state) {
+  return JSON.parse(JSON.stringify(state));
 }
 
 // The recorded plan, or null when there is none (or no resolvable session).
@@ -4536,6 +4568,7 @@ function planCommand(labels) {
   }
   const file = requireSessionFile("record a plan");
   const state = readSessionState(file);
+  const before = stateCopy(state);
   const nowIso = new Date().toISOString();
   const workflow = typeof state.workflow === "string" ? state.workflow : null;
   // `359`: a re-record keeps each matching step's status; a stale lib without rerecordPlan builds it fresh.
@@ -4554,7 +4587,7 @@ function planCommand(labels) {
     }
   }
   state.plan = res.plan;
-  writeSessionState(file, state);
+  writeSessionState(file, before, state);
   const carried = res.kept.length
     ? ` Kept from the earlier plan: ${res.kept.map((l) => `"${l}"`).join(", ")} (finished).`
     : "";
@@ -4575,6 +4608,7 @@ function planStepCommand(label, status) {
   }
   const file = requireSessionFile("update the plan");
   const state = readSessionState(file);
+  const before = stateCopy(state);
   const plan = planOf(state);
   if (!plan) {
     process.stderr.write('maestro-task-status: no plan recorded for this session — run `plan "<step>" ...` first\n');
@@ -4586,7 +4620,7 @@ function planStepCommand(label, status) {
     process.exit(1);
   }
   state.plan = res.plan;
-  writeSessionState(file, state);
+  writeSessionState(file, before, state);
   // `395`: a step the orchestrator finishes itself (a review stop, a skill step) brings no subagent report,
   // so the UserPromptSubmit hook prints nothing after it. Print the next action here, so a `RUN:` line
   // (the cold-review check after the manager review, `346`) reaches the orchestrator. A loop-back
@@ -4598,7 +4632,8 @@ function planStepCommand(label, status) {
 // `348`/`395`: the one next-action computation `next` and `plan-step` share: `nextAction` over the
 // project's config, this session's log and channel scope, its state (with any resume deliveries) written
 // back. Returns `{ line, state }`.
-function printNextAction(file, state, cfgIn, linesIn) {
+// `beforeIn`: the state as last read or written, when the caller changed `state` since (`next`'s settled runs).
+function printNextAction(file, state, cfgIn, linesIn, beforeIn) {
   const claudeDir = path.join(projectDir, ".claude");
   let cfg = cfgIn;
   if (cfgIn === undefined) {
@@ -4620,6 +4655,7 @@ function printNextAction(file, state, cfgIn, linesIn) {
   } catch {
     scope = null;
   }
+  const before = beforeIn || stateCopy(state);
   const act = nextAction({
     projectDir,
     cfg,
@@ -4629,7 +4665,7 @@ function printNextAction(file, state, cfgIn, linesIn) {
     runId: typeof state.run_id === "string" ? state.run_id : null,
     readGlobal: readGlobalHandoff,
   });
-  writeSessionState(file, act.state);
+  writeSessionState(file, before, act.state);
   return act;
 }
 
@@ -4646,6 +4682,8 @@ function planShowCommand() {
 function nextCommand() {
   const file = requireSessionFile("compute the next action");
   let state = readSessionState(file);
+  // The state as last read or written: the settling below changes `state`, and printNextAction writes the difference.
+  let before = stateCopy(state);
   const claudeDir = path.join(projectDir, ".claude");
   const raw = readJsonFile(path.join(claudeDir, "maestro.json"));
   const cfg = raw && raw.version === 3 ? raw : null;
@@ -4653,7 +4691,8 @@ function nextCommand() {
   const interims = settleInterims(state, false);
   if (interims.hadPending || interims.settled.issues.length) {
     if (interims.recorded.length) state.handoff_issues = interims.recorded;
-    writeSessionState(file, state);
+    writeSessionState(file, before, state);
+    before = stateCopy(state);
     interims.logSettlements();
   }
   const sess = resolveSessionPaths(claudeDir);
@@ -4705,7 +4744,7 @@ function nextCommand() {
       }
     }
   }
-  const act = printNextAction(file, state, cfg, lines);
+  const act = printNextAction(file, state, cfg, lines, before);
   state = act.state;
   const shown = planOf(state);
   // The open hand-back issues, listed (not cleared: `handoff-issues` clears them once handled).
@@ -4811,6 +4850,7 @@ function settleInterims(state, final) {
 function handoffIssuesCommand(final = false) {
   const file = sessionStateFile();
   const state = file ? readSessionState(file) : {};
+  const before = stateCopy(state);
   const { stillPending, hadPending, recorded, logSettlements } = settleInterims(state, final);
   // A `missing_payload` whose files are all in their lane now, stamped with THIS run's id, is
   // resolved (a resumed agent's earlier file still exists): reporting it sends the orchestrator after
@@ -4855,8 +4895,9 @@ function handoffIssuesCommand(final = false) {
   }
   if (!issues.length) {
     if (recorded.length || hadPending) {
+      // `451`: removes only the issues this command read; one recorded meanwhile stays for the next check.
       delete state.handoff_issues;
-      writeSessionState(file, state);
+      if (file) writeSessionState(file, before, state);
       logSettlements();
     }
     process.stdout.write(`Maestro handoffs: no problems recorded.\n${pendingNote}`);
@@ -4901,7 +4942,7 @@ function handoffIssuesCommand(final = false) {
         "  - A file you write is unstamped, so the receiver's SubagentStart only mentions it. Name the file's path in the receiver's dispatch (or SendMessage) prompt and tell it to Read it first.\n"
       : "";
   delete state.handoff_issues;
-  writeSessionState(file, state);
+  if (file) writeSessionState(file, before, state);
   logSettlements();
   process.stdout.write(
     `Maestro handoffs: ${issues.length} problem(s) — route deliberately, never default to success:\n${lines.join("\n")}\n${worktreeNote}${pendingNote}`
@@ -4915,6 +4956,7 @@ function stopInstructionsCommand(args) {
   const { runStop } = require("./lib/maestro-stop-instructions.cjs");
   const file = sessionStateFile();
   const state = file ? readSessionState(file) : {};
+  const before = stateCopy(state);
   const r = runStop({
     projectRoot: projectDir,
     state,
@@ -4927,7 +4969,7 @@ function stopInstructionsCommand(args) {
     process.stderr.write(`maestro-task-status: ${r.error}\n`);
     process.exit(1);
   }
-  if (r.state && file) writeSessionState(file, r.state);
+  if (r.state && file) writeSessionState(file, before, r.state);
   process.stdout.write(r.output);
 }
 

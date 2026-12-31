@@ -1456,7 +1456,7 @@
     "backend",
     "frontend"
   ],
-  "runtimeVersion": "0.16.188",
+  "runtimeVersion": "0.16.192",
   "reports": {
     "backend": {
       "id": "backend",
@@ -1635,5 +1635,8 @@
   "manager_channels": true,
   "landing_skill": "maestro:land-the-task",
   "pr_skill": "git:create-pr",
-  "secret_scan": true
+  "secret_scan": true,
+  "worker_runtime": "docker",
+  "manager_approval": true,
+  "worker_code_mode": true
 }

@@ -51,9 +51,9 @@ __export(maestro_stop_instructions_exports, {
 module.exports = __toCommonJS(maestro_stop_instructions_exports);
 
 // src/core/epics.ts
-var import_node_fs31 = __toESM(require("node:fs"), 1);
-var import_node_os5 = __toESM(require("node:os"), 1);
-var import_node_path30 = __toESM(require("node:path"), 1);
+var import_node_fs33 = __toESM(require("node:fs"), 1);
+var import_node_os6 = __toESM(require("node:os"), 1);
+var import_node_path32 = __toESM(require("node:path"), 1);
 
 // src/core/worktree.ts
 var import_node_fs2 = __toESM(require("node:fs"), 1);
@@ -228,6 +228,7 @@ var import_node_path19 = __toESM(require("node:path"), 1);
 // src/core/session-paths.ts
 var import_node_fs17 = __toESM(require("node:fs"), 1);
 var import_node_path18 = __toESM(require("node:path"), 1);
+var SESSION_STATE_NAME = "session.json";
 
 // src/core/hook-registrations.ts
 var SCRIPTS_VAR = '$(git rev-parse --show-toplevel 2>/dev/null || echo "$CLAUDE_PROJECT_DIR")/.claude/scripts';
@@ -318,8 +319,8 @@ var import_node_path22 = __toESM(require("node:path"), 1);
 var TESTED_MAX_BYTES = 64 * 1024;
 
 // src/core/tasks.ts
-var import_node_fs27 = __toESM(require("node:fs"), 1);
-var import_node_path26 = __toESM(require("node:path"), 1);
+var import_node_fs29 = __toESM(require("node:fs"), 1);
+var import_node_path28 = __toESM(require("node:path"), 1);
 
 // src/core/landing-record.ts
 var text = (v) => typeof v === "string" && v.trim() !== "";
@@ -335,18 +336,32 @@ function parseLandingRecord(value) {
 }
 
 // src/core/claims.ts
+var import_node_fs28 = __toESM(require("node:fs"), 1);
+var import_node_path27 = __toESM(require("node:path"), 1);
+
+// src/core/handoff-channels.ts
 var import_node_fs26 = __toESM(require("node:fs"), 1);
 var import_node_path25 = __toESM(require("node:path"), 1);
 
-// src/core/handoff-channels.ts
-var import_node_fs24 = __toESM(require("node:fs"), 1);
+// src/core/session-state.ts
+var import_node_fs23 = __toESM(require("node:fs"), 1);
+var import_node_path24 = __toESM(require("node:path"), 1);
+
+// src/core/dir-lock.ts
+var import_node_fs22 = __toESM(require("node:fs"), 1);
+var import_node_os4 = __toESM(require("node:os"), 1);
 var import_node_path23 = __toESM(require("node:path"), 1);
+var DIR_LOCK_UNJUDGED_MS = 10 * 6e4;
+var NOFOLLOW = import_node_fs22.default.constants.O_NOFOLLOW ?? 0;
+
+// src/core/session-state.ts
+var SESSION_STATE_LOCK_NAME = `${SESSION_STATE_NAME}.lock`;
 
 // src/core/session-runtime.ts
-var import_node_fs23 = __toESM(require("node:fs"), 1);
+var import_node_fs25 = __toESM(require("node:fs"), 1);
 
 // src/core/session-usage.ts
-var import_node_fs22 = __toESM(require("node:fs"), 1);
+var import_node_fs24 = __toESM(require("node:fs"), 1);
 var TAIL_CHUNK_BYTES = 64 * 1024;
 var MAX_TAIL_BYTES = 4 * 1024 * 1024;
 
@@ -358,18 +373,18 @@ var HEARTBEAT_STALE_MS = 3 * 60 * 1e3;
 var EMPTY_DIR_GRACE_MS = 60 * 60 * 1e3;
 
 // src/core/session-heartbeat.ts
-var import_node_fs25 = __toESM(require("node:fs"), 1);
-var import_node_path24 = __toESM(require("node:path"), 1);
+var import_node_fs27 = __toESM(require("node:fs"), 1);
+var import_node_path26 = __toESM(require("node:path"), 1);
 
 // src/core/tasks.ts
 var TASKS_SUBDIR = ".claude/maestro-tasks";
 var STATUS_FILE = "status.json";
 function tasksDirFor(projectRoot) {
-  return import_node_path26.default.join(mainCheckoutRoot(projectRoot), TASKS_SUBDIR);
+  return import_node_path28.default.join(mainCheckoutRoot(projectRoot), TASKS_SUBDIR);
 }
 function readStatusMap(dir) {
   try {
-    return statusMapOf(import_node_fs27.default.readFileSync(import_node_path26.default.join(dir, STATUS_FILE), "utf8"));
+    return statusMapOf(import_node_fs29.default.readFileSync(import_node_path28.default.join(dir, STATUS_FILE), "utf8"));
   } catch {
     return {};
   }
@@ -400,25 +415,25 @@ function trackerEntries(map) {
 }
 
 // src/core/landing-guards.ts
-var import_node_fs28 = __toESM(require("node:fs"), 1);
-var import_node_path27 = __toESM(require("node:path"), 1);
+var import_node_fs30 = __toESM(require("node:fs"), 1);
+var import_node_path29 = __toESM(require("node:path"), 1);
 
 // src/core/session-name.ts
-var import_node_fs29 = __toESM(require("node:fs"), 1);
-var import_node_path28 = __toESM(require("node:path"), 1);
+var import_node_fs31 = __toESM(require("node:fs"), 1);
+var import_node_path30 = __toESM(require("node:path"), 1);
 
 // src/core/manager-channels.ts
-var import_node_fs30 = __toESM(require("node:fs"), 1);
-var import_node_os4 = __toESM(require("node:os"), 1);
-var import_node_path29 = __toESM(require("node:path"), 1);
+var import_node_fs32 = __toESM(require("node:fs"), 1);
+var import_node_os5 = __toESM(require("node:os"), 1);
+var import_node_path31 = __toESM(require("node:path"), 1);
 var MANAGER_AUTOCOMPACT = "140k";
 var MANAGER_AUTOCOMPACT_ARGS = ["--autocompact", MANAGER_AUTOCOMPACT];
 var MANAGER_AUTOCOMPACT_FLAG = MANAGER_AUTOCOMPACT_ARGS.join(" ");
-var CHANNELS_BLOCKED_FILE = import_node_path29.default.join(".claude", "maestro_channels_blocked.json");
+var CHANNELS_BLOCKED_FILE = import_node_path31.default.join(".claude", "maestro_channels_blocked.json");
 
 // src/core/epics.ts
-var EPICS_DIR = import_node_path30.default.join(".claude", "epics");
-var MANAGED_TASKS_DIR = import_node_path30.default.join(".claude", "managed-tasks");
+var EPICS_DIR = import_node_path32.default.join(".claude", "epics");
+var MANAGED_TASKS_DIR = import_node_path32.default.join(".claude", "managed-tasks");
 var STATE_FILE = "state.json";
 var SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
 function isValidEpicSlug(slug) {
@@ -432,16 +447,16 @@ function isTaskScope(scope) {
   return TASK_SCOPE.test(scope);
 }
 function taskScopeFor(filename) {
-  const num = /^(\d{1,6})-/.exec(import_node_path30.default.basename(filename))?.[1];
+  const num = /^(\d{1,6})-/.exec(import_node_path32.default.basename(filename))?.[1];
   return num ? `task:${num}` : null;
 }
 function canonicalScope(projectRoot, scope) {
   const num = taskScopeNumber(scope);
   if (!num) return scope;
-  const root = import_node_path30.default.join(mainCheckoutRoot(projectRoot), MANAGED_TASKS_DIR);
-  if (import_node_fs31.default.existsSync(import_node_path30.default.join(root, num, STATE_FILE))) return scope;
+  const root = import_node_path32.default.join(mainCheckoutRoot(projectRoot), MANAGED_TASKS_DIR);
+  if (import_node_fs33.default.existsSync(import_node_path32.default.join(root, num, STATE_FILE))) return scope;
   try {
-    const match = import_node_fs31.default.readdirSync(root).filter((d) => /^\d{1,6}$/.test(d) && Number(d) === Number(num) && import_node_fs31.default.existsSync(import_node_path30.default.join(root, d, STATE_FILE))).sort()[0];
+    const match = import_node_fs33.default.readdirSync(root).filter((d) => /^\d{1,6}$/.test(d) && Number(d) === Number(num) && import_node_fs33.default.existsSync(import_node_path32.default.join(root, d, STATE_FILE))).sort()[0];
     return match ? `task:${match}` : scope;
   } catch {
     return scope;
@@ -449,9 +464,9 @@ function canonicalScope(projectRoot, scope) {
 }
 function epicDirFor(projectRoot, slug) {
   const num = taskScopeNumber(canonicalScope(projectRoot, slug));
-  if (num) return import_node_path30.default.join(mainCheckoutRoot(projectRoot), MANAGED_TASKS_DIR, num);
+  if (num) return import_node_path32.default.join(mainCheckoutRoot(projectRoot), MANAGED_TASKS_DIR, num);
   if (!isValidEpicSlug(slug)) return null;
-  return import_node_path30.default.join(mainCheckoutRoot(projectRoot), EPICS_DIR, slug);
+  return import_node_path32.default.join(mainCheckoutRoot(projectRoot), EPICS_DIR, slug);
 }
 function readEpicStateLoose(projectRoot, slug) {
   const dir = epicDirFor(projectRoot, slug);
@@ -460,7 +475,7 @@ function readEpicStateLoose(projectRoot, slug) {
 function parseEpicState(dir, slug) {
   let text2;
   try {
-    text2 = import_node_fs31.default.readFileSync(import_node_path30.default.join(dir, STATE_FILE), "utf8");
+    text2 = import_node_fs33.default.readFileSync(import_node_path32.default.join(dir, STATE_FILE), "utf8");
   } catch {
     return null;
   }
@@ -473,7 +488,7 @@ function parseEpicStateText(dir, slug, text2) {
     const s = data;
     return {
       // `235`: a task scope is named by its folder, whatever spelling of its number the caller used.
-      slug: isTaskScope(slug) ? `task:${import_node_path30.default.basename(dir)}` : slug,
+      slug: isTaskScope(slug) ? `task:${import_node_path32.default.basename(dir)}` : slug,
       created_at: typeof s.created_at === "string" ? s.created_at : "",
       manager: s.manager && typeof s.manager.name === "string" ? s.manager : null,
       workers: Array.isArray(s.workers) ? s.workers : [],
@@ -495,19 +510,19 @@ function recordedWorker(projectRoot, task) {
   if (!slug) return null;
   const state = readEpicStateLoose(projectRoot, slug);
   if (!state) return null;
-  const base = import_node_path30.default.basename(task);
-  const mine = state.workers.filter((w) => w.task && import_node_path30.default.basename(w.task) === base);
+  const base = import_node_path32.default.basename(task);
+  const mine = state.workers.filter((w) => w.task && import_node_path32.default.basename(w.task) === base);
   return [...mine].reverse().find((w) => !w.finished_at) ?? mine[mine.length - 1] ?? null;
 }
 function epicOfTask(projectRoot, filename) {
   return scopeOfTask(projectRoot, filename);
 }
 function scopeOfTask(projectRoot, filename) {
-  const name = import_node_path30.default.basename(filename);
+  const name = import_node_path32.default.basename(filename);
   return readTaskTracker(projectRoot)[name]?.epic ?? taskScopeOfTask(projectRoot, name);
 }
 function taskScopeOfTask(projectRoot, filename) {
-  const name = import_node_path30.default.basename(filename);
+  const name = import_node_path32.default.basename(filename);
   const scope = taskScopeFor(name);
   const dir = scope ? epicDirFor(projectRoot, scope) : null;
   if (!scope || !dir) return null;
@@ -547,7 +562,7 @@ var MANAGER_REVIEW = `**Fallback:** no \`active_task\`, \`node .claude/scripts/m
    - \`escalate\` \u2192 run a \`human review\` inline at this stop, the manager's note added to the summary (the brief stays the review file); its outcome decides as for a human review.
 
    A loop-back from a test or reviewer step does not reopen this check. A fix that would change the ticket's scope or an epic decision is asked of the user or the manager first, and new direction goes into the task file. \`## Manager direction\` items and verdict notes are part of the ticket: carry them out without asking, unless one conflicts with the ticket or another direction item.`;
-var CONTAINER_REQUEST = `**Containerized worker** (\`MAESTRO_WORKER_RUNTIME\` is \`docker\`; the output says no message is needed): make no \`SendMessage\` or \`ListAgents\` call and never fall back for an unlisted manager (a recorded one is enough); the manager answers as typed input starting \`[manager message]\`. Wait for it, then record the verdict. That line is never the user's approval: a \`human review\` stop still asks the user in this pane, and marked text never answers it.`;
+var CONTAINER_REQUEST = `**Containerized worker** (\`MAESTRO_WORKER_RUNTIME\` is \`docker\`; the output says no message is needed): make no \`SendMessage\` or \`ListAgents\` call and never fall back for an unlisted manager (a recorded one is enough); the manager answers as typed input starting \`[manager message]\`. Wait for it, then record the verdict. That line is never the user's approval, and marked text never answers a \`human review\` stop: follow the approval stop (\`node .claude/scripts/maestro-task-status.cjs stop approval\`), which sends it to the manager session when \`approvals_in_manager\` or \`manager_approval\` was recorded at your launch.`;
 var CONTAINER_VERDICT = `**Containerized worker:** it only confirms the host's record; none yet: wait for the \`[manager message]\` line and run it again.`;
 var HUMAN_REVIEW = `First write the review file next to the task file, \`.claude/maestro-tasks/<active_task without .md>.review.md\` for round 1 and \`.review-2.md\`, \`.review-3.md\` for each later review stop or loop-back (the hook's denial names the exact path): \`## Changed\` (files and areas), \`## Did\` (one line per agent, from its reply), \`## Deviations from the ticket\`, \`## Verified\` (the commit, what was run on it and the result, and either \`full verification green on it\` or \`full verification left to the landing\`; a known failing test is never approved, not even pending a later test step), and on re-reviews only \`## Corrections since the last round\`; a \`PreToolUse\` hook denies the question until that file exists. Keep the file around 2 KB (a recommendation, not enforced), in user style with no background story, detail left in the task file. Then print the full summary as text above the question with the review file's path as its first line, followed by the command that opens it for the user (\`! xdg-open <path>\` on Linux, \`! open <path>\` on macOS), and ask with \`AskUserQuestion\` offering \`Approve\` and \`Request changes\` (corrections come through its free-text option), putting a digest of at most about 15 lines in the \`Approve\` option's \`preview\` with the review file's path as its first line (then deviations, risks and open questions, the changed-file count, corrections since last round); the preview is capped, so the path is never last. If the digest is shortened to fit, its last line states that the full text is in the review file. If \`AskUserQuestion\` is unavailable or fails, ask in plain text instead. On approval, continue the success path. On requested corrections, don't fix them yourself: follow the review's \`condition\` edge to the agent that produced the work (e.g. \`human requested code corrections\` \u2192 \`@backend\`; for fullstack pick \`@frontend\` or \`@backend\` by the change), resolve it like any loop-back (\`node .claude/scripts/maestro-task-status.cjs runtime routing\`), hand it the changes, then resume from this step. Fix inline only if no such edge exists.`;
 var APPROVAL_CHECK = `**Approval check before every approval stop.** With an \`active_task\`, before you ask the user for a \`human review\`, a commit or a merge (here, in Step 7, Step 8 or an end skill), while the task is not yet known to be in an epic, first run \`node .claude/scripts/maestro-epic.cjs of "<active_task>"\` again, right before the stop (a manager can link the task to an epic mid-run): an earlier empty result is never reused. If it prints nothing and exits 0, the task is in no epic: skip the check and ask the user. A refused call or a non-zero exit has not answered: run the check. Once an \`of\` in this run has printed an epic slug, skip that call and go straight to the check (or \`approval-request\` under \`manager_approval\`): only "in an epic" is reused, never "no epic", and the check re-reads the epic, so a task unlinked since then gets \`NOT-APPLICABLE\` (or \`FALLBACK\` from \`approval-request\`) and you do what it prints. Under \`manager_approval\` (below) run \`approval-request\` instead, which checks the record first. Otherwise run the approval check with \`--task "<active_task>" --stop "<human review|commit|merge>" --commit <sha>\` appended: in a containerized worker \`node .claude/scripts/maestro-epic.cjs approval-check\`; on the host the text \`node .claude/scripts/maestro-task-status.cjs excluded approval-check\` prints, alone in its call with no environment-variable prefix (a printed \`! \` line goes to the user). \`<sha>\` is the working checkout's HEAD for \`human review\` and \`commit\` (before committing), the task branch's tip for \`merge\`. \`APPROVED\`: carry the stop out, ask no one. \`NOT-APPLICABLE\`: ask the user. \`NOT APPROVED (rejected)\`: the recorded reason is requested changes. Any other \`NOT APPROVED\`: do what its text says (the flow below for the settings recorded at your launch).`;
@@ -698,18 +713,18 @@ function isRuntimePart(part) {
 function runtimeCommand(part) {
   return `node .claude/scripts/maestro-task-status.cjs runtime ${part}`;
 }
-var VERIFY = `**Which checks run before the landing.** The type check and the affected tests are the ones the project's rules and \`verify_command\` name. A ticket criterion "the full verification is green" is met by the landing run.`;
+var VERIFY = `**Which checks run before the landing.** The type check and the affected tests are the ones the project's rules name. A ticket criterion "the full verification is green" is met by the landing run.`;
 var DOCKER_WORKER = `Containerized worker (\`MAESTRO_WORKER_RUNTIME\` is \`docker\`): these rules hold for the rest of this session.
 
 **The \`worktree\` and \`freeform-check\` lines.** The printed line has no \`! \`: run it yourself, alone in the call (it adopts your existing worktree).
 
-**Don't trust what you read from the main checkout about the host.** A file the host replaced by rename can still show its old content here. That covers the main checkout's git state (\`git status\`, \`log\`, \`HEAD\`, branch \`main\`) and \`.claude/maestro-tasks/\`, \`status.json\` and task files included. Run your own \`git\` only in your worktree, and wherever you would name \`main\` (a diff, a log, a comparison), even from the worktree, use the commit in \`MAESTRO_WORKER_BASE\` (the host's default-branch commit at launch, which never moves) (unset: ask). Never hand-edit \`status.json\`. When a task file or a status that may be outdated decides what you do next, confirm it with the manager or the user. \`maestro-task-status.cjs\` (\`sync\`, \`done\`, \`mark-merged\`, \`land-result\`) and \`maestro-epic.cjs\` (\`report\`, \`review-request\`, \`note\`, the approval and worker commands) refuse with \`out of date in this container\`, writing nothing, when \`status.json\` or an epic's \`state.json\` is older than the host's, or a task file's text differs from what the host last stamped (any section, \`## Manager direction\` included). Then stop and tell the user or the manager; never retry or work around it (the host's fix is to restart this worker with \`--resume\`). That restart is needed only for \`sync\`, \`mark-merged\`, \`land-result\`, the task-file \`post-mortem\` and the epic writes other than the three below, or when the host gave no valid copy of the newer text (a task file edited by hand and not yet synced, or a host plugin from before \`391\`): \`done\` after the manager answered you or the host rewrote \`status.json\` for another task, \`post-mortem-add\`, \`report\`'s tracker read and \`approval-request --unreachable\` read the host's latest text, and a merge turn the manager gives and an approval it records also reach you with no restart. The container cannot move the host's branches: a \`git branch -f\`, \`update-ref\`, tag or push-style ref change on anything but your own \`task-NNN\` branch is rejected, and the default branch's ref file is read-only. Your own commits work as usual, and a containerized worker is never asked to rebase. In its merge turn the manager hands over a default-branch SHA: run the commit stop's approval check for your branch's current commit and request the commit approval only when it fails (\`410\`: the turn usually records it), merge that SHA with exactly \`git -C <your worktree> merge <sha>\`, run \`maestro-task-status.cjs tested <task> --base <sha>\` for the full suite (a red suite goes to the manager, never retried alone), then ask for the merge approval. A done report's commit must be your own work: a commit already on the default branch (including after you rebased onto, or merged, a newer one) is refused.
+**Don't trust what you read from the main checkout about the host.** A file the host replaced by rename can still show its old content here. That covers the main checkout's git state (\`git status\`, \`log\`, \`HEAD\`, branch \`main\`) and \`.claude/maestro-tasks/\`, \`status.json\` and task files included. Run your own \`git\` only in your worktree, and wherever you would name \`main\` (a diff, a log, a comparison), even from the worktree, use the commit in \`MAESTRO_WORKER_BASE\` (the host's default-branch commit at launch, which never moves) (unset: ask). Never hand-edit \`status.json\`. When a task file or a status that may be outdated decides what you do next, confirm it with the manager or the user. \`maestro-task-status.cjs\` (\`sync\`, \`done\`, \`mark-merged\`, \`land-result\`) and \`maestro-epic.cjs\` (\`report\`, \`review-request\`, \`note\`, the approval and worker commands) refuse with \`out of date in this container\`, writing nothing, when \`status.json\` or an epic's \`state.json\` is older than the host's, or a task file's text differs from what the host last stamped (any section, \`## Manager direction\` included). Then stop and tell the user or the manager; never retry or work around it (the host's fix is to restart this worker with \`--resume\`). That restart is needed only for \`sync\`, \`mark-merged\`, \`land-result\`, the task-file \`post-mortem\` and the epic writes other than the three below, or when the host gave no valid copy of the newer text (a task file edited by hand and not yet synced, or a host plugin from before \`391\`): \`done\` after the manager answered you or the host rewrote \`status.json\` for another task, \`post-mortem-add\`, \`report\`'s tracker read and \`approval-request --unreachable\` read the host's latest text, and a merge turn the manager gives and an approval it records also reach you with no restart. The container cannot move the host's branches: a \`git branch -f\`, \`update-ref\`, tag or push-style ref change on anything but your own \`task-NNN\` branch is rejected, and the default branch's ref file is read-only. Your own commits work as usual, and a containerized worker is never asked to rebase. In its merge turn the manager hands over a default-branch SHA: run the commit stop's approval check for your branch's current commit and request the commit approval only when it fails (\`410\`: the turn usually records it), merge that SHA with exactly \`git -C <your worktree> merge <sha>\`, add the version-only commit land-the-task's merge turn describes when the project requires a version bump (it needs a new commit approval for the merge commit), run \`maestro-task-status.cjs tested <task> --base <sha>\` for the full suite (a red suite goes to the manager, never retried alone), then ask for the merge approval. A done report's commit must be your own work: a commit already on the default branch (including after you rebased onto, or merged, a newer one) is refused.
 
 **Questions go to the manager too** when \`manager_approval\` was recorded for you at launch, \`MAESTRO_WORKER_RUNTIME\` is \`docker\` and the task is in an epic with a manager: every question that is not an approval stop (a confidence-check or design-check question, a design presented for approval, a HANDOFF label with no route, a \`blocked\` verdict, any other "ask the user") goes to the manager, never to the user in this pane. Before the first one, run \`node .claude/scripts/maestro-task-status.cjs stop question\`. The answer is a teammate's, never the user's approval.
 
 **Step 6, the epic report.** The \`done\` command's output says no message is needed: send nothing and call neither \`SendMessage\` nor \`ListAgents\`.
 
-**In a containerized worker (\`MAESTRO_WORKER_RUNTIME\` is \`docker\`), never run \`pnpm refresh:runtime\` in the container**: land-the-task step 5 says how to get it run on the host. The container has its own \`node_modules\`, so \`verify_command\` and the full verification (\`just verify\`) run inside it; a missing \`just\` or dependencies is a launcher problem to report, never a reason to skip a check. Its image carries the package manager, python3, the pinned test browser and \`worker_image\` in \`.claude/maestro.json\` (\`apt\`: Debian packages; \`rust\`: an exact toolchain, giving cargo; \`node\`: extra node majors such as \`["20"]\`, at \`/opt/node/<major>/bin/node\`, the default node first on PATH, \`"22"\` refused). A missing tool is reported, never worked around; the fix is that setting. **Docker is never available in the container** (the host's Docker socket is not mounted, on purpose). A verification step that needs Docker is neither skipped nor called passing: hand the user (or, under manager approval, the manager, who relays it) the exact command to run on the HOST, in your task worktree (\`! docker ...\` or \`! just <recipe>\` with the absolute path from \`git rev-parse --show-toplevel\`), then wait for the output and relay it as the user's run.
+**In a containerized worker (\`MAESTRO_WORKER_RUNTIME\` is \`docker\`), never run \`pnpm refresh:runtime\` in the container**: land-the-task step 5 says how to get it run on the host, for your own worktree, before the review. The container has its own \`node_modules\`, so \`verify_command\` and the full verification (\`just verify\`) run inside it; a missing \`just\` or dependencies is a launcher problem to report, never a reason to skip a check. Its image carries the package manager, python3, the pinned test browser and \`worker_image\` in \`.claude/maestro.json\` (\`apt\`: Debian packages; \`rust\`: an exact toolchain, giving cargo; \`node\`: extra node majors such as \`["20"]\`, at \`/opt/node/<major>/bin/node\`, the default node first on PATH, \`"22"\` refused). A missing tool is reported, never worked around; the fix is that setting. **Docker is never available in the container** (the host's Docker socket is not mounted, on purpose). A verification step that needs Docker is neither skipped nor called passing: hand the user (or, under manager approval, the manager, who relays it) the exact command to run on the HOST, in your task worktree (\`! docker ...\` or \`! just <recipe>\` with the absolute path from \`git rev-parse --show-toplevel\`), then wait for the output and relay it as the user's run.
 
 ${VERIFY}`;
 var HOST_WORKER = `Host session (\`MAESTRO_WORKER_RUNTIME\` is not \`docker\`): this rule holds for the rest of this session.
@@ -717,7 +732,7 @@ var HOST_WORKER = `Host session (\`MAESTRO_WORKER_RUNTIME\` is not \`docker\`): 
 **A commit on your \`task-NNN\` branch fails because the branch ref cannot be updated** (a host worker under the Linux sandbox: \`couldn't set 'refs/heads/task-NNN'\`, or \`Unable to create '\u2026/refs/heads/task-NNN.lock': Read-only file system\`): the branch did not move. Run \`git switch --detach\` and the same \`git commit\` in one call, then, alone in its call, the \`\u2026 maestro-advance-branch.cjs --task NNN --worktree \u2026\` command from \`sandbox.excludedCommands\` in your worktree's \`.claude/settings.local.json\`, copied exactly (none listed: the user commits for you). It fast-forwards only your branch to that commit and puts HEAD back on it. Never move a branch any other way; on a refusal, tell the user.
 
 ${VERIFY}`;
-var DOCKER_MERGE = `**Containerized worker (\`MAESTRO_WORKER_RUNTIME\` is \`docker\`): the merge runs on the host.** Never run \`git\` on the main checkout here (its state can be stale); \`merge\` and \`switch-back\` refuse here. Commit pending work (step 1), get the merge approval (the user here, or an \`APPROVED\` record), then run step 2's \`merge\`: it changes nothing and prints the exact host command. In an epic, send the manager a report starting \`Merge request:\` naming the task, the commit and that command, in user style with no background story (\`maestro-epic.cjs report\`, as in Step 6): the epic manager or the user runs it on the host. Outside an epic, give the user the command. Wait for the host's output, relay its \`VERIFY\` line, and never call the task merged before you have it. A refusal, conflict or ignored-file list it prints is resolved as steps 2 and 3 say, in this worktree where it can be (commit, then ask for the merge again).
+var DOCKER_MERGE = `**Containerized worker (\`MAESTRO_WORKER_RUNTIME\` is \`docker\`): the merge runs on the host.** Never run \`git\` on the main checkout here (its state can be stale); \`merge\` and \`switch-back\` refuse here. One procedure: in an epic, do your merge turn first (land-the-task's merge turn: commit approval, merge of the handed commit, \`tested\`, merge approval), then send the manager a report starting \`Merge request:\` naming the task and the commit, in user style with no background story (\`maestro-epic.cjs report\`, as in Step 6). The manager runs the docker-merge step that \`merge-plan\` prints, and the merge types its outcome to you as a \`[manager message]\` line: wait for it and never call the task merged before you have it. A task outside an epic: link it to an epic first, as the refusal prints, then follow the same procedure. A fallback a command prints (a \`!\` line for an older plugin, a stash apply command) still applies as printed. A refusal, conflict or ignored-file list the merge reports is resolved as steps 2 and 3 say, in this worktree where it can be (commit, then ask for the merge again).
 
 Steps 1 to 3 below run on the host, never in this container.`;
 var HOST_MERGE = `Host session (\`MAESTRO_WORKER_RUNTIME\` is not \`docker\`): Step 8's steps 1 to 3 apply as written.`;
@@ -752,11 +767,7 @@ Write each problem as the bullets below, in user style (the user reads them), to
 
 **Post-mortem question (only if you wrote a \`## Post-Mortem\` section, and \`done\` printed no epic report command).** Ask once whether to run \`/maestro-post-mortem\` now.`;
 var REPORT_RUN = `Run the exact command \`done\` printed, with the report (from the replies) on stdin: outcome, the commit, what was run on it and the result, and either \`full verification green on it\` or \`full verification left to the landing\` (required), findings, post-mortem notes, suggested ticket changes, in agent style (a report that is a merge request is in user style). If it then names a manager session, send it ONE short \`SendMessage\` line naming the report file, never its contents. A done report needs no reply: never wait for one (the manager writes only when it needs something, as a \`[manager message]\` line, never the user's approval). Then complete the mark-task-done task.`;
-var REPORT = `Step 6, the epic report.
-
-${REPORT_RUN}
-**On \`report REFUSED\` for naming no commit on the task branch** (nothing written; the work is uncommitted): if an end skill (Step 7) lands the task, leave the report and the mark-task-done task to it; otherwise offer the commit (user-approved) and report again with that SHA.`;
-var DOCKER_REPORT_ONCE = `Step 6, the epic report.
+var REPORT_ONCE = `Step 6, the epic report.
 
 **An end skill (Step 7) commits the work** (a \`landing_skill\`, merge or pull request): run no report now, on uncommitted work. Step 5's post-mortem still runs first; the landing skill then writes the done report once, after its commit, naming that commit, and the mark-task-done task completes after that report. The later \`Merge request:\` report still goes. A commit refused or impossible: send a blocked report instead (no \`Outcome: done\` line), saying the commit was refused or could not be made and why.
 
@@ -783,9 +794,9 @@ var TEXT = {
     ),
     host: POST_MORTEM.replace("{{CONTAINER}}", "")
   },
-  report: { docker: `${DOCKER_REPORT_ONCE}
+  report: { docker: `${REPORT_ONCE}
 
-${DOCKER_REPORT}`, host: REPORT },
+${DOCKER_REPORT}`, host: REPORT_ONCE },
   merge: { docker: `${DOCKER_MERGE}
 
 ${MERGE_STEPS}`, host: `${HOST_MERGE}

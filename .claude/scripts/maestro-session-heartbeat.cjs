@@ -148,7 +148,8 @@ async function runHook() {
   if (!sessionId) return;
 
   // Create the session directory now so the watcher has somewhere to write; the watcher itself never recreates one.
-  const paths = ensureSessionPaths(claudeDir, p);
+  // `451`: the session's own start revives a folder the app's sweep deleted (a session resumed after a week idle).
+  const paths = ensureSessionPaths(claudeDir, p, undefined, { revive: true });
   if (!paths) return;
 
   // `443`: a final SessionEnd kept the folder but marked it ended; the same session starting again (a resume)
