@@ -301,6 +301,7 @@ The runner sets `CODE_GRAPH_UNATTENDED=1` and `CODE_GRAPH_UNATTENDED_ROOT` (the 
 `enrich prune --yes`, `delete-concept --yes` (without `--keep-enriched`), `refresh-skills --install-staged`
 (without `--print`) and a `--root` outside that project exit 1
 with one stderr line and change no file; the same commands work in a normal session.
+The runner and every session it starts get no `HERDR_*` variable (herdr pane link; a prefix match, `withoutHerdrEnv`); the hook's own process env is unchanged.
 The hook returns at once; the message lists the run under "Running in the background".
 
 **The command (0.3.49, plain `node` since 0.3.53).** A Bash rule matches the command text as the session types it, so the quoted

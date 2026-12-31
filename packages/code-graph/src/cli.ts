@@ -438,12 +438,14 @@ program
         return;
       }
       if (opts.runUpdate) {
-        const { runUpdate } = await import("./scribe/update-run.js");
+        const { runUpdate, withoutHerdrEnv } = await import("./scribe/update-run.js");
         const { runCleanupOnly } = await import("./scribe/cleanup-run.js");
+        // Every `claude -p` session of this run is built from this env: no HERDR_* (process.env is left alone).
+        const env = withoutHerdrEnv(process.env);
         try {
           const code = opts.cleanupOnly
-            ? await runCleanupOnly(process.cwd(), opts.runUpdate)
-            : await runUpdate(process.cwd(), opts.runUpdate, concepts);
+            ? await runCleanupOnly(process.cwd(), opts.runUpdate, { env })
+            : await runUpdate(process.cwd(), opts.runUpdate, concepts, { env });
           if (code !== 0) process.exitCode = 1;
         } catch (err) {
           // runUpdate ends its own failures INCOMPLETE; this is the last net for a detached runner.
