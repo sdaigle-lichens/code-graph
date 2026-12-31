@@ -3,8 +3,8 @@ name: concept-skills-layer
 description: How the code-graph skills command group (layer 1) stamps versioned concept-skill markers, tracks git freshness, and resolves a concept's SKILL.md. Read before changing packages/code-graph/src/skills.
 metadata:
   type: concept-skill
-  version: "1.12"
-  last-update: 5ccc6782cc736498f869d4e1cfb07763a47abbc4
+  version: "1.13"
+  last-update: 58468718357dc4ae313a01497e9f16fe3a6bb587
 ---
 
 # Concept skills layer
@@ -15,9 +15,10 @@ Layer 1 is the `code-graph skills` command group. It needs no graph, no TypeScri
 
 A concept skill is `.claude/skills/<id>/SKILL.md` whose `metadata:` map carries `type: concept-skill`, a `major.minor` version and the `last-update` commit sha. Stamping rewrites those lines in place and keeps the file's line endings and the other keys (`cleaned-size`, `cleaned-sub-size`, see "Skill size").
 
+- **Target lookup** (`findMarkedSkill`, `skills/commands.ts`): `skills stamp` and `skills cleaned` accept the frontmatter `name`, the directory name or the SKILL.md path. Do not call `findConceptSkill` alone there: it misses a directory name that differs from `name`, and the stamp would then reset the version to 1.0.
 - **Blocked write** (EROFS/EPERM/EACCES): `skills stamp` exits 9 and prints the lines to set by hand (`planStamp`, `isWriteBlocked`). `--print` prints them on demand.
 - **Several targets** (`skills stamp a b c`, `stampBatch`): every target is planned first (any failure exits 1, nothing written), then written in turn. A blocked write does not stop the rest; output is `{ stamped, blocked, failed }` with JSON. Exit 9 if any was blocked, 1 on another write error, 0 with `--print`.
-- **Linked worktree** (`MAIN_STAMPS` / `reportNotStamped`, `skills/commands.ts`): in a linked git worktree a skill that already has a `last-update` and the repo-level record are left alone: exit 0, no write, one line `not stamped: ... (linked worktree: the main checkout stamps after the merge; --in-worktree stamps here)`. `--print` on such a skill prints the same. A skill with no stamp yet still gets its initial one. Only the explicit `--in-worktree` flag overrides; the update runner never passes it. Stamping by directory name is kept too. The main checkout is unchanged.
+- **Linked worktree** (`MAIN_STAMPS` / `reportNotStamped`, `skills/commands.ts`): in a linked git worktree a skill that already has a `last-update` and the repo-level record are left alone: exit 0, no write, one line `not stamped: ... (linked worktree: the main checkout stamps after the merge; --in-worktree stamps here)`. `--print` on such a skill prints the same. A skill with no stamp yet still gets its initial one. Only the explicit `--in-worktree` flag overrides; the update runner never passes it. The main checkout is unchanged.
 - **Refusal (exit 16, `EXIT_STAMP_NO_COMMIT`):** `stampCommit` resolves the commit before planning, in every form. No `--sha` and no readable HEAD (no commit yet, or outside git) → 16. A `--sha` failing `isCommitSha` (hex only, `git cat-file -e <sha>^{commit}`) → 16. Abbreviated hex is accepted; `HEAD~1` and other refs are refused. Exit 16 wins over other stamp errors such as a missing `--bump`. Non-git projects cannot stamp.
 
 ## Freshness
@@ -64,7 +65,7 @@ The mode lives in that record, not in `scribe.config.json`. The runner and the h
 
 - `skills status <skill>` (resolved like `stamp`): per-file commit counts (`filesChangedCounts`, one `git log --name-only` pass in `gitWindow`) and unchanged mapped files (`filesUnchanged`, `mappedFiles`). The text view prints covered files as `covered  <file>  (changed with the SKILL.md)` and an `unextracted (working tree vs last extract)` section (cap 10), dropping those paths from `unchanged`. JSON `filesUnchanged` stays raw.
 - `skills status --summary` (implies JSON) is the compact form the update flows read: `summarizeStatus` keeps `head`, `list {v, at, commits}` and per concept `id, v, at, commits, files, graph?`. `commits: null` means the window is not countable.
-- **Blind stamp warning.** `skills stamp <skill>` runs `blindStampWarning` first: mapped files changed since the previous `last-update` while the SKILL.md did not, in that window or in the working tree. It warns on stderr (`warning` in JSON), still writes, never refuses, and rides with exit 9. `--reviewed` suppresses it. Skipped for unstamped, glob-less or malformed-sha skills.
+- **Blind stamp warning.** `skills stamp <skill>` runs `blindStampWarning` first: mapped files changed since the previous `last-update` while the skill's text (SKILL.md and `sub-concepts/*.md`) did not, in that window or in the working tree. It warns on stderr (`warning` in JSON), still writes, never refuses, and rides with exit 9. `--reviewed` suppresses it. Skipped for unstamped, glob-less or malformed-sha skills.
 - **`selfStampable(projectRoot, concepts)`** (the opposite check): a concept qualifies when it is behind HEAD, every commit touching a mapped file in the window was a covered one (a real update of its SKILL.md or `sub-concepts/*.md`), and the mapped files have no uncommitted change. Undecidable concepts are left out. The update runner stamps qualifying concepts itself, with no `claude -p` session.
 - **`behindOnlyBySubject(projectRoot, concepts, prefixes)`** returns concepts whose every counted commit has a subject starting with one of `prefixes`. `conceptsBehindHead` drops those for the runner's own commit prefixes (update, re-extract, cleanup), so the run's own commits do not start the next run. `skills status` still counts them.
 - **`globPathspecs(globs)`** turns globs into git `:(glob)` pathspecs. Every git-side match of files to a concept goes through it: `gitWindow`, `conceptWindow`, `mappedFiles`, `selfStampable`, `snapshotBeforeRefresh`.

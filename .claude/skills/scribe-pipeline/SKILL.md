@@ -3,8 +3,8 @@ name: scribe-pipeline
 description: The code-graph write path — extract a concept to .ast.json, apply it to the SQLite store with drift detection, enrichment, the refresh hook and the unattended update run. Use when changing packages/code-graph/src/scribe.
 metadata:
   type: concept-skill
-  version: "1.37"
-  last-update: 5ccc6782cc736498f869d4e1cfb07763a47abbc4
+  version: "1.38"
+  last-update: 58468718357dc4ae313a01497e9f16fe3a6bb587
   cleaned-size: 12834
   cleaned-sub-size: 18507
 ---

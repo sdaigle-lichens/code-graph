@@ -3,8 +3,8 @@ name: plugin-skills
 description: "The plugin's skill flows under plugin/skills (Markdown only, no TypeScript) and how they chain: install, create, update, single-concept update, scribe, retrieval, refactor-scout. Use when editing plugin/skills or a flow's steps; the editing rules are in .claude/rules/plugin-skills.md."
 metadata:
   type: concept-skill
-  version: "1.7"
-  last-update: 5ccc6782cc736498f869d4e1cfb07763a47abbc4
+  version: "1.8"
+  last-update: 58468718357dc4ae313a01497e9f16fe3a6bb587
 ---
 
 # Plugin skills
