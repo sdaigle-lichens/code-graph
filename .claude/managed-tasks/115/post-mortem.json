@@ -1,0 +1,43 @@
+{
+  "items": [
+    {
+      "id": "p001",
+      "source": {
+        "kind": "manager",
+        "session": "maestro-mgr-3972a42c"
+      },
+      "at": "2026-12-31T13:34:40.989Z",
+      "description": "A Docker worker's approval request pointed at a file in its container's /tmp, which the host manager cannot read; the evidence had to be read from the worker's pane",
+      "evidence": "r001 names /tmp/claude-501/task115-commit-request.md; cat on the host: No such file or directory",
+      "topic": "container-only evidence file",
+      "priority": "normal",
+      "status": "unreviewed"
+    },
+    {
+      "id": "p002",
+      "source": {
+        "kind": "manager",
+        "session": "maestro-mgr-3972a42c"
+      },
+      "at": "2026-12-31T13:41:15.716Z",
+      "description": "Merge-turn just verify went red because a task worktree's gitignored graph.db held only the concept the worker had extracted; the desktop real-store tests need all four concepts",
+      "evidence": "r003: 8 of 132 code-graph-desktop tests red, log .claude/logs/verify-20261231T134032.log; worktree scribe-output/ had only scribe-pipeline.ast.json",
+      "topic": "worktree graph store",
+      "priority": "normal",
+      "status": "unreviewed"
+    },
+    {
+      "id": "p003",
+      "source": {
+        "kind": "manager",
+        "session": "maestro-mgr-3972a42c"
+      },
+      "at": "2026-12-31T13:46:07.553Z",
+      "description": "update-command-guardrails.test.ts can never pass in a Docker worker: its mirror exempts the system binary folders, and the worker image's node lives in one of them, so just verify is always red there",
+      "evidence": "r004; log .claude/logs/verify-20261231T134523.log; packages/code-graph/src/scribe/update-command-guardrails.test.ts line 84, unchanged since e5cf241",
+      "topic": "suite red in container",
+      "priority": "high",
+      "status": "unreviewed"
+    }
+  ]
+}

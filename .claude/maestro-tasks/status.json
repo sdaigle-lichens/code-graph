@@ -832,7 +832,8 @@
     }
   },
   "115-keep-the-terminal-s-herdr-variables-out-of-the-unattended-skills-update.md": {
-    "status": "ready",
-    "blockedBy": []
+    "status": "done",
+    "blockedBy": [],
+    "unmerged": true
   }
 }

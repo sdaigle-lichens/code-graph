@@ -1,0 +1,152 @@
+{
+  "slug": "task:115",
+  "created_at": "2026-12-31T13:23:56.421Z",
+  "manager": {
+    "name": "maestro-mgr-3972a42c",
+    "set_at": "2026-12-31T13:23:56.422Z",
+    "session_id": "3972a42c-02b5-408c-93ec-e8992072127b"
+  },
+  "workers": [
+    {
+      "name": "task-115",
+      "task": ".claude/maestro-tasks/115-keep-the-terminal-s-herdr-variables-out-of-the-unattended-skills-update.md",
+      "pane": "w3:p8",
+      "added_at": "2026-12-31T13:25:36.324Z",
+      "runtime": "docker",
+      "manager_approval": true,
+      "approvals_in_manager": true,
+      "code_mode": true
+    }
+  ],
+  "log": [
+    {
+      "kind": "launch-failed",
+      "id": "f001",
+      "task": "115-keep-the-terminal-s-herdr-variables-out-of-the-unattended-skills-update.md",
+      "file": "inbox/f001-115-keep-the-terminal-s-herdr-variables-out-of-the-unattended-skills-update.md",
+      "reason": "setup",
+      "worker": "task-115",
+      "at": "2026-12-31T13:24:16.179Z"
+    },
+    {
+      "kind": "ack",
+      "id": "f001",
+      "file": "inbox/f001-115-keep-the-terminal-s-herdr-variables-out-of-the-unattended-skills-update.md",
+      "at": "2026-12-31T13:26:05.976Z",
+      "by": "maestro-mgr-3972a42c"
+    },
+    {
+      "kind": "review",
+      "id": "m001",
+      "task": "115-keep-the-terminal-s-herdr-variables-out-of-the-unattended-skills-update.md",
+      "round": 1,
+      "file": ".claude/maestro-tasks/115-keep-the-terminal-s-herdr-variables-out-of-the-unattended-skills-update.review.md",
+      "at": "2026-12-31T13:29:24.286Z",
+      "from": "task-115"
+    },
+    {
+      "kind": "verdict",
+      "id": "m001",
+      "task": "115-keep-the-terminal-s-herdr-variables-out-of-the-unattended-skills-update.md",
+      "verdict": "on-track",
+      "effective": "on-track",
+      "at": "2026-12-31T13:29:34.959Z",
+      "by": "maestro-mgr-3972a42c"
+    },
+    {
+      "kind": "report",
+      "id": "r001",
+      "task": "115-keep-the-terminal-s-herdr-variables-out-of-the-unattended-skills-update.md",
+      "file": "inbox/r001-115-keep-the-terminal-s-herdr-variables-out-of-the-unattended-skills-update.md",
+      "at": "2026-12-31T13:34:22.257Z",
+      "from": "task-115"
+    },
+    {
+      "kind": "ack",
+      "id": "r001",
+      "file": "inbox/r001-115-keep-the-terminal-s-herdr-variables-out-of-the-unattended-skills-update.md",
+      "at": "2026-12-31T13:38:48.873Z",
+      "by": "maestro-mgr-3972a42c"
+    },
+    {
+      "kind": "report",
+      "id": "r002",
+      "task": "115-keep-the-terminal-s-herdr-variables-out-of-the-unattended-skills-update.md",
+      "file": "inbox/r002-115-keep-the-terminal-s-herdr-variables-out-of-the-unattended-skills-update.md",
+      "at": "2026-12-31T13:38:59.219Z",
+      "from": "task-115"
+    },
+    {
+      "kind": "ack",
+      "id": "r002",
+      "file": "inbox/r002-115-keep-the-terminal-s-herdr-variables-out-of-the-unattended-skills-update.md",
+      "at": "2026-12-31T13:39:51.782Z",
+      "by": "maestro-mgr-3972a42c"
+    },
+    {
+      "kind": "report",
+      "id": "r003",
+      "task": "115-keep-the-terminal-s-herdr-variables-out-of-the-unattended-skills-update.md",
+      "file": "inbox/r003-115-keep-the-terminal-s-herdr-variables-out-of-the-unattended-skills-update.md",
+      "at": "2026-12-31T13:40:53.159Z",
+      "from": "task-115"
+    },
+    {
+      "kind": "ack",
+      "id": "r003",
+      "file": "inbox/r003-115-keep-the-terminal-s-herdr-variables-out-of-the-unattended-skills-update.md",
+      "at": "2026-12-31T13:41:15.672Z",
+      "by": "maestro-mgr-3972a42c"
+    },
+    {
+      "kind": "report",
+      "id": "r004",
+      "task": "115-keep-the-terminal-s-herdr-variables-out-of-the-unattended-skills-update.md",
+      "file": "inbox/r004-115-keep-the-terminal-s-herdr-variables-out-of-the-unattended-skills-update.md",
+      "at": "2026-12-31T13:45:30.051Z",
+      "from": "task-115"
+    },
+    {
+      "kind": "ack",
+      "id": "r004",
+      "file": "inbox/r004-115-keep-the-terminal-s-herdr-variables-out-of-the-unattended-skills-update.md",
+      "at": "2026-12-31T13:54:17.722Z",
+      "by": "maestro-mgr-3972a42c"
+    },
+    {
+      "kind": "report",
+      "id": "r005",
+      "task": "115-keep-the-terminal-s-herdr-variables-out-of-the-unattended-skills-update.md",
+      "file": "inbox/r005-115-keep-the-terminal-s-herdr-variables-out-of-the-unattended-skills-update.md",
+      "at": "2026-12-31T13:58:47.304Z",
+      "from": "task-115"
+    },
+    {
+      "kind": "ack",
+      "id": "r005",
+      "file": "inbox/r005-115-keep-the-terminal-s-herdr-variables-out-of-the-unattended-skills-update.md",
+      "at": "2026-12-31T13:59:12.272Z",
+      "by": "maestro-mgr-3972a42c"
+    }
+  ],
+  "merge_turn": {
+    "task": "115-keep-the-terminal-s-herdr-variables-out-of-the-unattended-skills-update.md",
+    "base": "b9e773f87cb9c927d80f597e412606556927738d",
+    "at": "2026-12-31T13:54:21.709Z"
+  },
+  "tested": {
+    "115-keep-the-terminal-s-herdr-variables-out-of-the-unattended-skills-update.md": {
+      "commit": "21391f85c1efe6695217df295ff69443eae991ae",
+      "base": "b9e773f87cb9c927d80f597e412606556927738d",
+      "result": "green",
+      "at": "2026-12-31T13:58:42.017Z"
+    }
+  },
+  "suite_attempts": {
+    "115-keep-the-terminal-s-herdr-variables-out-of-the-unattended-skills-update.md": 2
+  },
+  "suite_routes": {
+    "115-keep-the-terminal-s-herdr-variables-out-of-the-unattended-skills-update.md": "user"
+  },
+  "task": "115-keep-the-terminal-s-herdr-variables-out-of-the-unattended-skills-update.md"
+}
