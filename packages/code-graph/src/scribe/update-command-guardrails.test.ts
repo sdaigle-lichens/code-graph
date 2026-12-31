@@ -78,10 +78,13 @@ describe("the command the run types passes the guardrails-style check", () => {
     fs.writeFileSync(path.join(dir, "node"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     const cmd = unattendedCommand(DIST, { env: { PATH: dir }, cwd: base });
     assert.notEqual(cmd.startsWith("node "), true);
-    // The runner's binary lives under the home directory's nvm tree, outside these roots, so the mirror
-    // denies the absolute form here. The report names it; the run does not pretend the form is plain.
+    // A runner under the home directory's nvm tree is outside these roots, so the mirror denies the
+    // absolute form. The report names it; the run does not pretend the form is plain. A runner in a
+    // system bin folder (a container image's node) is exempt in the mirror, so that form is allowed.
     const denied = guardrailDeny(cmd, base);
-    if (!RUNNER.startsWith(os.tmpdir()) && !RUNNER.startsWith(path.join(os.homedir(), ".claude"))) {
+    if (SYSTEM_BIN.some((dir) => RUNNER.startsWith(dir))) {
+      assert.equal(denied, null);
+    } else if (!RUNNER.startsWith(os.tmpdir()) && !RUNNER.startsWith(path.join(os.homedir(), ".claude"))) {
       assert.ok(denied !== null, `expected the mirror to deny ${cmd}`);
     }
   });
